@@ -1,0 +1,56 @@
+import type { Timestamp } from "firebase/firestore";
+
+export type PlanId = "free" | "pro" | "coding" | "max";
+export type PaymentStatus = "pending" | "confirmed" | "rejected";
+export type KnowledgeStatus = "canon" | "theory" | "pending";
+
+export interface Plan { id: PlanId; name: string; monthlyPriceQ: number; models: string[]; features: string[] }
+
+export interface UserProfile {
+  displayName?: string; username?: string; photoURL?: string; email?: string;
+  plan?: PlanId; planExpiresAt?: Timestamp | null; suspended?: boolean;
+  settings?: { theme?: "system" | "dark" | "light" }; unlimited?: boolean; role?: "admin";
+}
+export interface Attachment { name: string; url: string; type: string; size: number; kind: "image" | "audio" | "video" | "file" }
+export interface Takeover { by: string; sinceMs: number; heartbeatMs: number }
+export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string }
+export interface ChatMessage {
+  id: string; role: "user" | "assistant"; content: string;
+  provider?: string; model?: string; partial?: boolean;
+  /** Escrito por una persona del equipo (modo operador), no por la IA. */
+  human?: boolean; monModel?: string; createdAt?: Timestamp;
+  /** Imagen adjunta por el usuario (data URL comprimida). */
+  image?: string;
+  /** Imágenes asociadas a entradas de la enciclopedia, mostradas junto a la respuesta. */
+  images?: string[];
+  /** Imagen generada por Mon Pics, referenciada desde users/{uid}/pics. */
+  generatedPicId?: string;
+  /** Fotos, audio, video o archivos que envió una persona del equipo (modo operador). */
+  attachments?: Attachment[];
+  /** Mensaje de //learn//: propuesta para la enciclopedia. */
+  kind?: "learn"; proposalId?: string;
+}
+export interface ManualPaymentRequest {
+  id: string; uid: string; requestedPlan: Exclude<PlanId, "free">; amountQ: number; status: PaymentStatus;
+  createdAt?: Timestamp; paymentReference?: string; reviewNote?: string;
+}
+export interface ProviderDoc {
+  id: string; name: string; baseUrl: string; capability: string; enabled: boolean; freeTierConfirmed: boolean;
+  requiresBilling: boolean; limits: { rpm?: number; rpd?: number; tpd?: number }; status: string; models: string[];
+  restrictions: string; freeLimitNote: string; lastFreeTermsCheckAt?: Timestamp | null; lastModelCheckAt?: Timestamp | null; cooldownUntilMs?: number | null;
+}
+export interface Route { providerId: string; modelId: string; supportsVision?: boolean }
+export type GameStatus = "released" | "beta" | "in_dev";
+export interface Game {
+  id: string; title: string; tagline: string; description: string; genres: string[]; platforms: string[];
+  players: string; ageRating: string; duration: string; status: GameStatus; playUrl: string; coverUrl: string;
+  featured: boolean; published: boolean; order: number;
+}
+export interface UsageSummary {
+  day: number; perDay: number; month: number; perMonth: number; unlimited: boolean; left: number; resetAtMs: number; level: "ok" | "near" | "last" | "out";
+}
+export interface MyUsage {
+  usage?: UsageSummary;
+  plan: PlanId; planExpiresAtMs: number | null; unlimited?: boolean; guestLeft?: number; messagesToday: number; messagesThisMonth: number; models: string[];
+  limits: { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages?: boolean };
+}

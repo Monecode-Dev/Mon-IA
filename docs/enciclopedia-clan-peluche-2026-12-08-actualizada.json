@@ -1,0 +1,2139 @@
+{
+  "format": "mon-ia-enciclopedia",
+  "exportedAt": "2026-12-08T22:23:19Z",
+  "categories": [],
+  "entries": [
+    {
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "imageIds": [],
+      "category": "Relaciones",
+      "searchTokens": [
+        "amistad entre mone y palito",
+        "amistad",
+        "mone",
+        "palito",
+        "mone y palito",
+        "amistad de mone",
+        "alianzas"
+      ],
+      "sources": "Canon establecido por el propietario del proyecto.",
+      "description": "Mone y Palito son muy buenos amigos. Palito pertenece a su propio universo y también es aliado e integrante del Clan Peluche.",
+      "status": "canon",
+      "id": "amistad-mone-palito",
+      "relations": [
+        {
+          "type": "amigo de",
+          "targetId": "mone"
+        },
+        {
+          "type": "amigo de",
+          "targetId": "palito"
+        }
+      ],
+      "name": "Amistad entre Mone y Palito",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767601,
+        "nanoseconds": 28000000
+      },
+      "tags": [
+        "amistad",
+        "alianzas",
+        "mone",
+        "palito",
+        "alianza"
+      ],
+      "aliases": [
+        "Mone y Palito",
+        "amistad de Mone"
+      ]
+    },
+    {
+      "aliases": [],
+      "status": "canon",
+      "description": "Uno de los cuatro poderes originales de Mone. Es un poder separado, conectado por su concepto con Masa, Control del espacio y El Infinito.",
+      "id": "antigravedad",
+      "relations": [
+        {
+          "type": "poder original de",
+          "targetId": "mone"
+        }
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "imageIds": [],
+      "category": "Poderes",
+      "name": "Antigravedad",
+      "searchTokens": [
+        "antigravedad",
+        "poder original",
+        "mone"
+      ],
+      "tags": [
+        "poder original",
+        "mone"
+      ]
+    },
+    {
+      "searchTokens": [
+        "autoridad del canon",
+        "autoridad",
+        "canon",
+        "reglas"
+      ],
+      "name": "Autoridad del canon",
+      "status": "canon",
+      "aliases": [],
+      "description": "El propietario del proyecto es la autoridad absoluta sobre el canon de Clan Peluche. Mon IA no puede modificar el canon por iniciativa propia.",
+      "tags": [
+        "canon",
+        "reglas"
+      ],
+      "id": "autoridad-del-canon",
+      "imageIds": [],
+      "category": "Reglas",
+      "relations": [],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026)."
+    },
+    {
+      "relations": [
+        {
+          "type": "Arma de",
+          "targetId": "mone-telarana"
+        }
+      ],
+      "imageIds": [],
+      "category": "Artefactos",
+      "description": "Es un baston con la capacidad de almacenar, descargar y contener y manipular cargas eléctricas y el arma actual de Mone telaraña y se clasifica de grado Galaxia.",
+      "aliases": [
+        "Nhyoy"
+      ],
+      "status": "canon",
+      "sources": "Clan peluche",
+      "searchTokens": [
+        "baston nhyoy",
+        "baston",
+        "nhyoy"
+      ],
+      "id": "baston-nhyoy",
+      "tags": [
+        "baston"
+      ],
+      "name": "Baston Nhyoy"
+    },
+    {
+      "aliases": [],
+      "imageIds": [],
+      "category": "Rangos y jerarquías",
+      "searchTokens": [
+        "calamidad alto",
+        "calamidad",
+        "alto",
+        "rango"
+      ],
+      "description": "Rango al que ascendió Zorry, como Calamidad Alto #2. El orden completo de los rangos está pendiente de información del propietario.",
+      "id": "calamidad-alto",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "status": "canon",
+      "relations": [
+        {
+          "type": "rango actual de (#2)",
+          "targetId": "zorry"
+        }
+      ],
+      "name": "Calamidad Alto",
+      "tags": [
+        "rango",
+        "calamidad"
+      ]
+    },
+    {
+      "name": "Calamidad Alto #2",
+      "tags": [],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767604,
+        "nanoseconds": 282000000
+      },
+      "relations": [],
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "imageIds": [],
+      "category": "Rangos y jerarquías",
+      "id": "calamidad-alto-numero-2",
+      "description": "Zorry ascendió a Calamidad Alto #2. El registro original de la enciclopedia identifica este rango como su rango actual. No se debe inferir una lista completa de posiciones de Calamidad Alto si no ha sido proporcionada.",
+      "searchTokens": [
+        "calamidad alto #2",
+        "calamidad",
+        "alto"
+      ],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "status": "canon",
+      "aliases": []
+    },
+    {
+      "sources": "Mone",
+      "id": "clan-esponja",
+      "name": "Clan Esponja",
+      "imageIds": [],
+      "category": "Clanes",
+      "tags": [
+        "marcos",
+        "esponja"
+      ],
+      "description": "Es el clan de Esponja,su rey y el tiene este clan con muchos integrantes y es muy próspero",
+      "searchTokens": [
+        "clan esponja",
+        "clan",
+        "esponja",
+        "marcos"
+      ],
+      "relations": [
+        {
+          "type": "Rey es",
+          "targetId": "esponja"
+        }
+      ],
+      "aliases": [
+        "Marcos",
+        "esponja"
+      ],
+      "status": "canon"
+    },
+    {
+      "relations": [],
+      "imageIds": [],
+      "category": "Clanes",
+      "sources": "",
+      "id": "clan-leon",
+      "tags": [
+        "leon"
+      ],
+      "name": "Clan leon",
+      "searchTokens": [
+        "clan leon",
+        "clan",
+        "leon"
+      ],
+      "description": "El clan leon está dirigido por el jefe y rey del clan llamado león,y los leones son fuertes y leon le ganaria a todos los palito, melenas,esponja si estuviera al 100%",
+      "aliases": [],
+      "status": "canon"
+    },
+    {
+      "status": "canon",
+      "imageIds": [],
+      "category": "Clanes",
+      "description": "El clan Melena es un clan de las melenas de pelo y su economía está basada en pelos y los poderes de las melenas normales son pelos y pueden comprar poderes",
+      "aliases": [],
+      "searchTokens": [
+        "clan melena",
+        "clan",
+        "melena",
+        "melenas"
+      ],
+      "tags": [
+        "melenas"
+      ],
+      "name": "Clan Melena",
+      "relations": [],
+      "id": "clan-melena",
+      "sources": ""
+    },
+    {
+      "imageIds": [],
+      "category": "Clanes",
+      "description": "El gran palito está gobernado por palito su rey y los palitos serían todo por salvarlo pueden hacer todo y son muy fuertes los palitos y su país tiene prosperidad y está aliado con el clan peluche y los Palitos machos estan siempre sonrojados y las hembras no",
+      "id": "clan-palito",
+      "sources": "",
+      "searchTokens": [
+        "clan palito",
+        "clan",
+        "palito",
+        "clanpalito",
+        "clanes",
+        "palitos"
+      ],
+      "name": "Clan Palito",
+      "tags": [
+        "clanes",
+        "palitos"
+      ],
+      "relations": [],
+      "aliases": [
+        "ClanPalito"
+      ],
+      "status": "canon"
+    },
+    {
+      "id": "clan-peluche",
+      "description": "Clan Peluche es una organización protectora. No es un universo.",
+      "aliases": [],
+      "imageIds": [],
+      "category": "Organizaciones",
+      "searchTokens": [
+        "clan peluche",
+        "clan",
+        "peluche",
+        "organizacion"
+      ],
+      "name": "Clan Peluche",
+      "tags": [
+        "organizacion",
+        "clan"
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "relations": [
+        {
+          "targetId": "mone",
+          "type": "liderada por"
+        }
+      ],
+      "status": "canon"
+    },
+    {
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "aliases": [
+        "A-1",
+        "Peluche A-1"
+      ],
+      "imageIds": [],
+      "category": "Organizaciones",
+      "description": "Clan Peluche-A-1 es la unidad más fuerte del Clan Peluche.",
+      "sources": "Canon establecido por el propietario del proyecto.",
+      "relations": [
+        {
+          "type": "unidad de",
+          "targetId": "clan-peluche"
+        }
+      ],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767600,
+        "nanoseconds": 277000000
+      },
+      "searchTokens": [
+        "clan peluche-a-1",
+        "clan",
+        "peluche-a-1",
+        "a-1",
+        "peluche a-1",
+        "peluche",
+        "fuerza",
+        "unidad"
+      ],
+      "id": "clan-peluche-a-1",
+      "status": "canon",
+      "tags": [
+        "a-1",
+        "fuerza",
+        "unidad"
+      ],
+      "name": "Clan Peluche-A-1"
+    },
+    {
+      "status": "canon",
+      "description": "Clan perteneciente al Universo Marcos. No se han añadido poderes, estructura ni detalles adicionales porque no están especificados en el canon disponible.",
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "searchTokens": [
+        "clan pica pica",
+        "clan",
+        "pica"
+      ],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "imageIds": [],
+      "category": "Clanes",
+      "tags": [],
+      "name": "Clan Pica Pica",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767604,
+        "nanoseconds": 822000000
+      },
+      "relations": [],
+      "aliases": [],
+      "id": "clan-pica-pica"
+    },
+    {
+      "sources": "",
+      "id": "clan-pingui",
+      "relations": [],
+      "name": "Clan Pingüi",
+      "tags": [
+        "pingüi",
+        "dictadura",
+        "debiles"
+      ],
+      "status": "canon",
+      "description": "El Clan Pingüi es un clan que es dirigido por su rey Pingüi y es un clan de grado 1 Medio y Pingüi es su combatiente mas fuerte y su economia se basa en Pingüi monedas, pero tienen un pleito con los otros clanes por afirmar ser los mas fuertes aunque eso no sea verdad y el clan mas fuerte sea el Mone o El clan peluche y actualmente es una dictadura",
+      "imageIds": [],
+      "category": "Clanes",
+      "aliases": [],
+      "searchTokens": [
+        "clan pingui",
+        "clan",
+        "pingui",
+        "dictadura",
+        "debiles"
+      ]
+    },
+    {
+      "searchTokens": [
+        "control del espacio",
+        "control",
+        "espacio",
+        "poder original",
+        "mone"
+      ],
+      "name": "Control del espacio",
+      "tags": [
+        "poder original",
+        "mone",
+        "espacio"
+      ],
+      "aliases": [],
+      "imageIds": [],
+      "category": "Poderes",
+      "id": "control-del-espacio",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "description": "Uno de los cuatro poderes originales de Mone. Es un poder separado, conectado por su concepto con Antigravedad, Masa y El Infinito.",
+      "relations": [
+        {
+          "type": "poder original de",
+          "targetId": "mone"
+        }
+      ],
+      "status": "canon"
+    },
+    {
+      "searchTokens": [
+        "cosmologia de clan peluche",
+        "cosmologia",
+        "clan",
+        "peluche",
+        "jerarquia cosmologica",
+        "jerarquia",
+        "cosmologica",
+        "universos",
+        "multiverso",
+        "cosmoverso"
+      ],
+      "description": "Según el canon existen 68,947 universos. La jerarquía cosmológica es: universo < multiverso < cosmoverso.",
+      "aliases": [
+        "cosmologia",
+        "jerarquia cosmologica"
+      ],
+      "relations": [],
+      "name": "Cosmología de Clan Peluche",
+      "tags": [
+        "universos",
+        "multiverso",
+        "cosmoverso",
+        "cosmologia"
+      ],
+      "id": "cosmologia",
+      "status": "canon",
+      "imageIds": [],
+      "category": "Cosmología",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026)."
+    },
+    {
+      "searchTokens": [
+        "cremita",
+        "primera-clase-de-lucha",
+        "buenos",
+        "lucha",
+        "maestros"
+      ],
+      "aliases": [
+        "Primera-clase-de-lucha"
+      ],
+      "description": "Cremita es el septimo maestro en el clan peluche y sus tecnicas son, tecnica de crema,tecnica de Parry perfecto y su tecnica especial que el creo se llama \"Parte universos\" donde cremita se lanza a gran velocidad y toma carrera por 10 segundos y cuando esta tomando carrera en el segundo 8 junta sus manos y hace una implosion sonica y puede partir lo que este adelante suyo al hacer la implosion sonica, incluso un universo pero no a Mone ni a Zorry Ni a Mone telaraña pero si les haria un poco de daño y es el numero 1 siempre en todos los torneos que va de lucha y si todos lucharan sin usar kunan y solo con golpes y tecnicas de combate cremita le podria ganar incluso a Mone",
+      "imageIds": [],
+      "category": "Personajes",
+      "relations": [
+        {
+          "targetId": "clan-peluche",
+          "type": "Oficio y clan"
+        }
+      ],
+      "status": "canon",
+      "tags": [
+        "buenos",
+        "lucha",
+        "maestros"
+      ],
+      "name": "Cremita",
+      "sources": "Clan Peluche",
+      "id": "cremita"
+    },
+    {
+      "name": "Divisiones A, B y C",
+      "tags": [],
+      "id": "clan-peluche-a-b-c",
+      "searchTokens": [
+        "divisiones a b y c",
+        "divisiones"
+      ],
+      "imageIds": [],
+      "category": "Organizaciones",
+      "relations": [],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767604,
+        "nanoseconds": 463000000
+      },
+      "aliases": [],
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "status": "canon",
+      "description": "El Clan Peluche está organizado en divisiones. La división A es la central; la B se dedica al entrenamiento; y la C brinda apoyo. Clan Peluche-A-1 es la unidad más fuerte."
+    },
+    {
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "status": "canon",
+      "description": "El Clan Peluche tiene divisiones con funciones diferenciadas: la división A es la central y la más importante; la división B se dedica al entrenamiento; y la división C brinda apoyo. Clan Peluche-A-1 es la unidad más fuerte.",
+      "sources": "Canon establecido por el propietario del proyecto.",
+      "name": "Divisiones A, B y C del Clan Peluche",
+      "tags": [
+        "divisiones",
+        "organizacion",
+        "a",
+        "b",
+        "c"
+      ],
+      "imageIds": [],
+      "category": "Organizaciones",
+      "aliases": [
+        "divisiones del clan",
+        "A-1",
+        "division A"
+      ],
+      "id": "divisiones-clan-peluche",
+      "searchTokens": [
+        "divisiones a b y c del clan peluche",
+        "divisiones",
+        "clan",
+        "peluche",
+        "divisiones del clan",
+        "a-1",
+        "division a",
+        "division",
+        "organizacion",
+        "a",
+        "b",
+        "c"
+      ],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767600,
+        "nanoseconds": 85000000
+      },
+      "relations": [
+        {
+          "targetId": "clan-peluche",
+          "type": "divisiones de"
+        }
+      ]
+    },
+    {
+      "aliases": [
+        "Muerte-Dividida"
+      ],
+      "relations": [
+        {
+          "targetId": "mone",
+          "type": "Mejor amigo de"
+        },
+        {
+          "type": "Ocupacion y clan",
+          "targetId": "clan-peluche"
+        }
+      ],
+      "status": "canon",
+      "imageIds": [],
+      "category": "Personajes",
+      "name": "Don Ardilla",
+      "id": "don-ardilla",
+      "sources": "Clan Peluche",
+      "tags": [
+        "loco",
+        "buenos",
+        "maestros"
+      ],
+      "searchTokens": [
+        "don ardilla",
+        "don",
+        "ardilla",
+        "muerte-dividida",
+        "loco",
+        "buenos",
+        "maestros"
+      ],
+      "description": "Don Ardilla es el mejor amigo de Mone y sus tecnicas son, el santuario,flamas divinas,10 sombras y tiene 300 mas que no usa o usa poco y actualmente da clases de control de maldiciones y Destruccion y actualmente es el 6to maestro"
+    },
+    {
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "tags": [
+        "poder original",
+        "mone"
+      ],
+      "name": "El Infinito",
+      "imageIds": [],
+      "category": "Poderes",
+      "searchTokens": [
+        "el infinito",
+        "infinito",
+        "poder original",
+        "mone"
+      ],
+      "relations": [
+        {
+          "type": "poder original de",
+          "targetId": "mone"
+        }
+      ],
+      "aliases": [
+        "Infinito"
+      ],
+      "id": "el-infinito",
+      "description": "Uno de los cuatro poderes originales de Mone. Su funcionamiento se inspira en el Infinito de Jujutsu Kaisen. Es un poder separado, conectado por su concepto con Antigravedad, Masa y Control del espacio.",
+      "status": "canon"
+    },
+    {
+      "id": "esponja",
+      "sources": "Mone",
+      "imageIds": [],
+      "category": "Personajes",
+      "description": "Esponja es el rey y creador del clan Esponja y amigo de palito,sus poderes están basados en esponjas y es muy fuerte y su grado es grado 1 alto y es amigo y integrante del clan peluche y el personaje fue creado y es de Marcos Álvarez. Y si usará el 100% le ganaría a palito y melena si usarán su 50% ellos pero perdería contra león 100% o palito y melena 100%",
+      "name": "Esponja",
+      "tags": [
+        "esponja",
+        "marcos"
+      ],
+      "aliases": [
+        "Esponja100%"
+      ],
+      "relations": [
+        {
+          "type": "Amigo de",
+          "targetId": "clan-peluche"
+        },
+        {
+          "type": "Aliado de",
+          "targetId": "mone"
+        },
+        {
+          "type": "Amigo de",
+          "targetId": "mone"
+        }
+      ],
+      "searchTokens": [
+        "esponja",
+        "esponja100",
+        "marcos"
+      ],
+      "status": "canon"
+    },
+    {
+      "imageIds": [],
+      "category": "Familias",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "status": "canon",
+      "relations": [
+        {
+          "type": "incluye",
+          "targetId": "zorry"
+        },
+        {
+          "type": "incluye",
+          "targetId": "sirris"
+        },
+        {
+          "targetId": "zorris",
+          "type": "incluye"
+        },
+        {
+          "type": "incluye",
+          "targetId": "zorrus"
+        }
+      ],
+      "searchTokens": [
+        "familia de zorry",
+        "familia",
+        "zorry"
+      ],
+      "id": "familia-de-zorry",
+      "tags": [
+        "familia"
+      ],
+      "aliases": [],
+      "description": "Familia de Zorry: su hermana Sirris y sus padres Zorris y Zorrus.",
+      "name": "Familia de Zorry"
+    },
+    {
+      "id": "familia-pusheen",
+      "aliases": [
+        "Pusheen",
+        "Puschenk"
+      ],
+      "searchTokens": [
+        "familia pusheen",
+        "familia",
+        "pusheen",
+        "puschenk",
+        "colonia"
+      ],
+      "imageIds": [],
+      "category": "Familias",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "description": "«Pusheen» es la escritura oficial; «Puschenk» es una variante o errata que se refiere a lo mismo y no debe usarse como nombre oficial. La familia Pusheen funciona como una colonia. Es la familia de Leopardito, que es su rey.",
+      "relations": [
+        {
+          "targetId": "leopardito",
+          "type": "gobernada por"
+        }
+      ],
+      "name": "Familia Pusheen",
+      "tags": [
+        "colonia"
+      ],
+      "status": "canon"
+    },
+    {
+      "name": "Fundación del Clan Peluche",
+      "imageIds": [],
+      "category": "Historia",
+      "tags": [
+        "historia",
+        "fundacion",
+        "origen"
+      ],
+      "id": "fundacion-clan-peluche",
+      "description": "El Clan Peluche fue fundado en el año 14 d. C. También se describe como una organización existente desde la creación del multiverso.",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767599,
+        "nanoseconds": 710000000
+      },
+      "relations": [
+        {
+          "type": "fecha de fundación de",
+          "targetId": "clan-peluche"
+        }
+      ],
+      "sources": "Canon establecido por el propietario del proyecto.",
+      "searchTokens": [
+        "fundacion del clan peluche",
+        "fundacion",
+        "clan",
+        "peluche",
+        "origen del clan",
+        "origen",
+        "ano de fundacion",
+        "ano",
+        "historia"
+      ],
+      "status": "canon",
+      "aliases": [
+        "origen del clan",
+        "año de fundación"
+      ],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282"
+    },
+    {
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "relations": [
+        {
+          "targetId": "zorry",
+          "type": "rango anterior de"
+        }
+      ],
+      "name": "Grado 4",
+      "tags": [
+        "rango"
+      ],
+      "imageIds": [],
+      "category": "Rangos y jerarquías",
+      "description": "Rango que tenía Zorry antes de ascender. El orden completo de los rangos está pendiente de información del propietario.",
+      "id": "grado-4",
+      "aliases": [],
+      "status": "canon",
+      "searchTokens": [
+        "grado 4",
+        "grado",
+        "rango"
+      ]
+    },
+    {
+      "sources": "Mone",
+      "name": "Ice Mone",
+      "status": "canon",
+      "tags": [
+        "buenos",
+        "hielo",
+        "pingui"
+      ],
+      "id": "ice-mone",
+      "description": "Ice Mone es el Octavo Maestro y sus tecnicas son, Criokinesis y Manipulacion de Pusheens Divinos y da clases de Defensa contra Maldiciones y  Domacion y siempre cumplira con una promesa o deber. (y es mucho mas fuerte que pingui en el hielo",
+      "searchTokens": [
+        "ice mone",
+        "ice",
+        "mone",
+        "muerte-helada",
+        "buenos",
+        "hielo",
+        "pingui"
+      ],
+      "imageIds": [],
+      "category": "Personajes",
+      "aliases": [
+        "Muerte-Helada"
+      ],
+      "relations": [
+        {
+          "type": "oficio y clan",
+          "targetId": "clan-peluche"
+        }
+      ]
+    },
+    {
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "status": "canon",
+      "id": "jerarquia-cosmologica",
+      "description": "La jerarquía confirmada es universo < multiverso < cosmoverso. La enciclopedia original registra 68,947 universos.",
+      "aliases": [],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767606,
+        "nanoseconds": 318000000
+      },
+      "relations": [],
+      "name": "Jerarquía cosmológica",
+      "tags": [],
+      "imageIds": [],
+      "category": "Cosmología",
+      "searchTokens": [
+        "jerarquia cosmologica",
+        "jerarquia",
+        "cosmologica"
+      ]
+    },
+    {
+      "status": "canon",
+      "aliases": [
+        "lema",
+        "frase del clan",
+        "proteger es nuestra labor"
+      ],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "searchTokens": [
+        "lema oficial del clan peluche",
+        "lema",
+        "oficial",
+        "clan",
+        "peluche",
+        "frase del clan",
+        "frase",
+        "proteger es nuestra labor",
+        "proteger",
+        "nuestra",
+        "labor",
+        "identidad",
+        "mision",
+        "proteccion"
+      ],
+      "description": "El lema oficial del Clan Peluche es: «Proteger es nuestra Labor, Salvar al Multiverso es la Misión!». Resume su propósito protector y su misión multiversal.",
+      "tags": [
+        "lema",
+        "identidad",
+        "mision",
+        "proteccion"
+      ],
+      "name": "Lema oficial del Clan Peluche",
+      "id": "lema-clan-peluche",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767599,
+        "nanoseconds": 507000000
+      },
+      "relations": [
+        {
+          "type": "lema de",
+          "targetId": "clan-peluche"
+        }
+      ],
+      "imageIds": [],
+      "category": "Organizaciones",
+      "sources": "Canon establecido por el propietario del proyecto."
+    },
+    {
+      "sources": "",
+      "description": "Esuy fuerte y sus poderes son de garras y cortes de león y su poder más fuerte se llama rugido y puede lanzar cosas volando con su rugido sonico y a su 100% es muy fuerte y le ganaría a melena,palito y esponja y es un personaje de Marcos Álvarez y creado por marcos alvarez",
+      "relations": [
+        {
+          "type": "Rey y jefe del",
+          "targetId": "clan-leon"
+        },
+        {
+          "type": "Aliado y amigo del",
+          "targetId": "clan-peluche"
+        },
+        {
+          "type": "Amigo de",
+          "targetId": "mone"
+        }
+      ],
+      "searchTokens": [
+        "leon",
+        "leon100"
+      ],
+      "name": "Leon",
+      "tags": [
+        "leon"
+      ],
+      "id": "leon",
+      "aliases": [
+        "Leon100%"
+      ],
+      "status": "canon",
+      "imageIds": [],
+      "category": "Personajes"
+    },
+    {
+      "searchTokens": [
+        "leopardito",
+        "rey",
+        "familia pusheen"
+      ],
+      "id": "leopardito",
+      "imageIds": [
+        "YMb53HvQXeoDUpNmhESE",
+        "KrBbnPYCZdAaqJ2NVrvz",
+        "NP9pjn3K5j10cCtqr66k",
+        "GFYRnSb4ofnY3H9IpRRp"
+      ],
+      "category": "Personajes",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "relations": [
+        {
+          "targetId": "familia-pusheen",
+          "type": "rey de"
+        }
+      ],
+      "status": "canon",
+      "description": "Leopardito es el rey de la familia Pusheen, que es su familia.y tiene la técnica de transfiguración y técnica de cortes y rebotes que consiste en que cada rebote que acierte al enemigo se multiplica el poder del próximo golpe exponencialmente. y es el 3er maestro",
+      "aliases": [],
+      "name": "Leopardito",
+      "tags": [
+        "rey",
+        "familia pusheen"
+      ]
+    },
+    {
+      "id": "los-ocho-maestros",
+      "description": "Los ocho maestros son Mone,Zorry, Leopardito,Mone telaraña,Mone chocolate,Don ardilla,Cremita y Ice Mone",
+      "name": "Los ocho maestros",
+      "tags": [
+        "maestros"
+      ],
+      "imageIds": [],
+      "category": "Maestros",
+      "searchTokens": [
+        "los ocho maestros",
+        "ocho",
+        "maestros",
+        "ocho maestros"
+      ],
+      "aliases": [
+        "ocho maestros",
+        "maestros"
+      ],
+      "relations": [],
+      "status": "canon",
+      "sources": "Los ocho maestros son Mone,Zorry, Leopardito,Mone telaraña,Mone chocolate,Don ardilla,Cremita y Ice Mone"
+    },
+    {
+      "status": "canon",
+      "searchTokens": [
+        "marcos melena puesto #22",
+        "marcos",
+        "melena",
+        "puesto",
+        "#22"
+      ],
+      "relations": [],
+      "description": "En el registro de jerarquía mencionado por el propietario, Melena de Marcos aparece en el puesto #22 del Clan Peluche. No se deben deducir otros puestos a partir de este dato.",
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "id": "marcos-melena-numero-22",
+      "imageIds": [],
+      "category": "Personajes",
+      "aliases": [],
+      "name": "Marcos / Melena — puesto #22",
+      "tags": []
+    },
+    {
+      "tags": [
+        "poder original",
+        "mone"
+      ],
+      "name": "Masa",
+      "relations": [
+        {
+          "type": "poder original de",
+          "targetId": "mone"
+        }
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "imageIds": [],
+      "category": "Poderes",
+      "status": "canon",
+      "description": "Uno de los cuatro poderes originales de Mone. Es un poder separado, conectado por su concepto con Antigravedad, Control del espacio y El Infinito.",
+      "id": "masa",
+      "searchTokens": [
+        "masa",
+        "poder original",
+        "mone"
+      ],
+      "aliases": []
+    },
+    {
+      "imageIds": [],
+      "category": "Personajes",
+      "sources": "",
+      "description": "Melena es un humano con pelo largo y que crece infinitamente cada día y su pelo es de muchos kilómetros y sus poderes están basados con el pelo y puede controlarlo con libertad y manipular sus propiedades es muy fuerte es de grado especial medio y es amigo de Mone y del Clan peluche y de palito de Esponja y de León y son aliados estos y está creado por Marcos Álvarez y si usaras su 100% podría ganarle a palito León y Esponja",
+      "id": "melena",
+      "relations": [
+        {
+          "type": "Amigo y el del",
+          "targetId": "clan-peluche"
+        }
+      ],
+      "name": "Melena",
+      "status": "canon",
+      "searchTokens": [
+        "melena",
+        "melena100",
+        "marcos"
+      ],
+      "tags": [
+        "melena",
+        "marcos"
+      ],
+      "aliases": [
+        "Melena100%"
+      ]
+    },
+    {
+      "imageIds": [
+        "8nUCTq1kr5uOaABuuv18",
+        "zWfpqFDn6exfZl4nnwQp",
+        "KF09kCfdNtTnxRIa0KeZ",
+        "gf9qtOOKwg0CN2jSmJ4q"
+      ],
+      "category": "Personajes",
+      "name": "Mone",
+      "aliases": [],
+      "tags": [
+        "lider",
+        "personaje principal"
+      ],
+      "description": "Mone es el líder de Clan Peluche y el personaje más poderoso. Posee numerosos poderes. Tiene cuatro poderes originales separados, conectados por sus conceptos (no deben fusionarse en una sola habilidad): Antigravedad, Masa, Control del espacio y El Infinito. Tiene la Expansión de Dominio «Vacío Infinito» y la Sobrecarga Mágica. Tiene otros poderes ocultos que no se han revelado: no se debe inventar cuáles son. Y además tiene Todos los poderes que existen,pueden existir y existiran y tiene una quemadura de cicatriz en su espalda en su pelea contra el rey del fuego. y es el 1er maestro",
+      "status": "canon",
+      "id": "mone",
+      "relations": [
+        {
+          "type": "líder de",
+          "targetId": "clan-peluche"
+        },
+        {
+          "type": "tiene el poder",
+          "targetId": "antigravedad"
+        },
+        {
+          "targetId": "masa",
+          "type": "tiene el poder"
+        },
+        {
+          "type": "tiene el poder",
+          "targetId": "control-del-espacio"
+        },
+        {
+          "type": "tiene el poder",
+          "targetId": "el-infinito"
+        },
+        {
+          "targetId": "vacio-infinito",
+          "type": "tiene la expansión de dominio"
+        },
+        {
+          "targetId": "sobrecarga-magica",
+          "type": "tiene la habilidad"
+        },
+        {
+          "type": "Es grado",
+          "targetId": "calamidad-alto"
+        }
+      ],
+      "searchTokens": [
+        "mone",
+        "lider",
+        "personaje principal"
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026)."
+    },
+    {
+      "name": "Mone Chocolate",
+      "description": "Mone Chocolate es un hechicero y antes se dedicaba a curar personas con su magia de curacion tan buena y poderosa que tenia y tiene la tercer mejor curacion por debajo de zorry y mone,puede curar a otros o a el mismo y Conoce y puede usar todas las tecnicas de curacion existenes he incluso revivir a alguien pero le gasta todo el Kunan y tarda mucho,actualmente es el 5to maestro y da clases de Magia Curativa y pociones. y es grado dios alto #1",
+      "tags": [
+        "mago",
+        "buenos",
+        "maestros"
+      ],
+      "id": "mone-chocolate",
+      "imageIds": [],
+      "category": "Personajes",
+      "aliases": [
+        "Mago-curativo"
+      ],
+      "searchTokens": [
+        "mone chocolate",
+        "mone",
+        "chocolate",
+        "mago-curativo",
+        "mago",
+        "buenos",
+        "maestros"
+      ],
+      "status": "canon",
+      "relations": [
+        {
+          "type": "Profecion actual y clan:",
+          "targetId": "clan-peluche"
+        }
+      ],
+      "sources": "Clan Peluche"
+    },
+    {
+      "id": "mone-telarana",
+      "description": "Mone telaraña es el 4to maestro de los 8 maestros que hay,mide 2,3 metros y porta un baston como arma llamado baston nhyoy el cual posee la habilidad de mantener y expulsar y manipular cargas electricas, y sus poderes son ratio/Proporcion y Tecnica de rayo,en su pasado era un maestro de su propio dojo de lucha y le enseño a mone a usar y controlar sus poderes y a ser el mas fuerte y es el maestro de zorry,cremita,tigry,zebri y conejita actualmente.",
+      "relations": [
+        {
+          "type": "Clan y Profesion:",
+          "targetId": "clan-peluche"
+        },
+        {
+          "type": "es grado calamidad #4",
+          "targetId": "calamidad-alto"
+        },
+        {
+          "type": "pelea mas dificil que el ha ganado contra el",
+          "targetId": "rey-de-los-monstruos"
+        }
+      ],
+      "status": "canon",
+      "sources": "Clan Peluche",
+      "searchTokens": [
+        "mone telarana",
+        "mone",
+        "telarana",
+        "el-hechicero-7 3",
+        "el-hechicero-7",
+        "fuertes",
+        "buenos",
+        "maestro"
+      ],
+      "name": "Mone telaraña",
+      "tags": [
+        "fuertes",
+        "buenos",
+        "maestro"
+      ],
+      "aliases": [
+        "El-hechicero-7:3"
+      ],
+      "imageIds": [],
+      "category": "Personajes"
+    },
+    {
+      "searchTokens": [
+        "mundo pingui",
+        "mundo",
+        "pingui"
+      ],
+      "description": "Pingüi es el rey del Mundo Pingüi. El propietario indicó que no cuenta con reconocimiento de UCR. El Mundo Pingüi tiene como aliados a Popcats y a las melenas. Pingüi está registrado como Grado 2. No se debe atribuirle manipulación de gravedad.",
+      "aliases": [],
+      "status": "canon",
+      "relations": [],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767605,
+        "nanoseconds": 778000000
+      },
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "imageIds": [],
+      "category": "Universos",
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "tags": [],
+      "name": "Mundo Pingüi",
+      "id": "pingui-mundo-pingui"
+    },
+    {
+      "status": "canon",
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "tags": [],
+      "description": "Regla absoluta del canon: nadie le gana a Mone. Mon IA debe respetarla en comparaciones, torneos e hipótesis y no declarar que otro personaje derrota a Mone.",
+      "relations": [],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767605,
+        "nanoseconds": 194000000
+      },
+      "name": "Nadie puede derrotar a Mone",
+      "aliases": [],
+      "searchTokens": [
+        "nadie puede derrotar a mone",
+        "nadie",
+        "puede",
+        "derrotar",
+        "mone"
+      ],
+      "id": "mone-no-puede-ser-derrotado",
+      "imageIds": [],
+      "category": "Reglas",
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282"
+    },
+    {
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "name": "No inventar información del canon",
+      "tags": [],
+      "imageIds": [],
+      "category": "Reglas",
+      "relations": [],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767606,
+        "nanoseconds": 499000000
+      },
+      "id": "regla-no-inventar-canon",
+      "aliases": [],
+      "description": "El propietario del proyecto es la autoridad absoluta del canon. Mon IA debe distinguir entre datos confirmados, datos pendientes e hipótesis. No debe inventar poderes, nombres, requisitos de rangos, historias o relaciones para llenar vacíos.",
+      "searchTokens": [
+        "no inventar informacion del canon",
+        "inventar",
+        "informacion",
+        "canon"
+      ],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "status": "canon"
+    },
+    {
+      "tags": [
+        "familias",
+        "padres"
+      ],
+      "description": "Todos los peluches y personajes buenos o del clan peluche tienen padres o familiares",
+      "name": "Padres y familiares",
+      "id": "padres-y-familiares",
+      "relations": [],
+      "aliases": [],
+      "searchTokens": [
+        "padres y familiares",
+        "padres",
+        "familiares",
+        "familias"
+      ],
+      "sources": "",
+      "imageIds": [],
+      "category": "Personajes",
+      "status": "canon"
+    },
+    {
+      "aliases": [
+        "Palito",
+        "palito-transformado"
+      ],
+      "relations": [
+        {
+          "type": "Rey del",
+          "targetId": "clan-palito"
+        },
+        {
+          "type": "Amigo de",
+          "targetId": "mone"
+        },
+        {
+          "targetId": "clan-peluche",
+          "type": "Integrante del"
+        },
+        {
+          "targetId": "clan-palito",
+          "type": "Integrante del"
+        }
+      ],
+      "status": "canon",
+      "sources": "Clan peluche oficial",
+      "tags": [
+        "árbol",
+        "palito",
+        "palo",
+        "ramas",
+        "grados-fuertes",
+        "personajes-de-marcos"
+      ],
+      "description": "Palito es un palo de paleta con vida del universo del Clan peluche es grado especial alto y sus poderes tienen el concepto de naturaleza y palos algunos poderes que tiene son crear palos tiene también poderes de enredaderas de palos puede crear palitos más palitos y tiene y vive en su propio universo llamado universo palito y su tiene un plan es líder del plan palito y es amigo de Money son muy buenos amigos y el personaje es de Marcos Álvarez.creditos a el por el personaje. y lo creo Marcos Alvarez",
+      "name": "Palito",
+      "searchTokens": [
+        "palito",
+        "palito-transformado",
+        "arbol",
+        "palo",
+        "ramas",
+        "grados-fuertes",
+        "personajes-de-marcos"
+      ],
+      "imageIds": [],
+      "category": "Personajes",
+      "id": "palito"
+    },
+    {
+      "searchTokens": [
+        "peluches y juguetes",
+        "peluches",
+        "juguetes",
+        "tamano",
+        "especie"
+      ],
+      "description": "En promedio, los peluches y juguetes tienen el doble de altura y el doble de peso que los humanos adultos.",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "status": "canon",
+      "id": "peluches-y-juguetes",
+      "relations": [],
+      "aliases": [
+        "peluches",
+        "juguetes"
+      ],
+      "imageIds": [],
+      "category": "Especies",
+      "name": "Peluches y juguetes",
+      "tags": [
+        "tamaño",
+        "especie"
+      ]
+    },
+    {
+      "status": "canon",
+      "aliases": [
+        "dictador",
+        "pingui"
+      ],
+      "searchTokens": [
+        "pingui",
+        "dictador",
+        "malos-de-la-temorada-3",
+        "malo",
+        "hielo",
+        "grados2"
+      ],
+      "id": "pingui",
+      "relations": [
+        {
+          "type": "rey y dictador del",
+          "targetId": "clan-pingui"
+        }
+      ],
+      "imageIds": [],
+      "category": "Personajes",
+      "description": "Pingüi es el rey y jefe(dictador) del clan Pingüi, los Pingüis tienen una tienda de poderes y Pingüi tiene estos poderes y algunos mas:agujero negro artifical(debil),que hace dañño y atrae,Hielo:puede crear hielo pero sin tanta maestria,garrapata:te atrapa con las alas y te hace daño de veneno,bloqueo:te da un golpe en un hombro rapidamente,estiramiento pingui:se puede estirar sus alas pero no tanto y es grado 2",
+      "tags": [
+        "malos-de-la-temorada-3",
+        "malo",
+        "hielo",
+        "grados2"
+      ],
+      "sources": "Mone",
+      "name": "Pingüi"
+    },
+    {
+      "aliases": [],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "id": "restriccion-pingui-gravedad",
+      "searchTokens": [
+        "pingui no manipula la gravedad",
+        "pingui",
+        "manipula",
+        "gravedad"
+      ],
+      "imageIds": [],
+      "category": "Reglas",
+      "description": "Pingüi no puede manipular la gravedad. Mon IA no debe atribuirle ese poder.",
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "tags": [],
+      "name": "Pingüi no manipula la gravedad",
+      "status": "canon",
+      "relations": [],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767605,
+        "nanoseconds": 957000000
+      }
+    },
+    {
+      "status": "canon",
+      "id": "poblacion-clan-peluche",
+      "sources": "Canon establecido por el propietario del proyecto.",
+      "imageIds": [],
+      "category": "Organizaciones",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767599,
+        "nanoseconds": 901000000
+      },
+      "relations": [
+        {
+          "type": "población de",
+          "targetId": "clan-peluche"
+        }
+      ],
+      "description": "El Clan Peluche cuenta con exactamente 11.57 millones de miembros.",
+      "aliases": [
+        "miembros del clan",
+        "cantidad de integrantes"
+      ],
+      "name": "Población del Clan Peluche",
+      "searchTokens": [
+        "poblacion del clan peluche",
+        "poblacion",
+        "clan",
+        "peluche",
+        "miembros del clan",
+        "miembros",
+        "cantidad de integrantes",
+        "cantidad",
+        "integrantes",
+        "estadisticas"
+      ],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "tags": [
+        "poblacion",
+        "miembros",
+        "estadisticas"
+      ]
+    },
+    {
+      "status": "canon",
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "searchTokens": [
+        "regla canonica nadie derrota a mone",
+        "regla",
+        "canonica",
+        "nadie",
+        "derrota",
+        "mone",
+        "nadie le gana a mone",
+        "gana",
+        "mone invencible",
+        "invencible",
+        "poder",
+        "canon"
+      ],
+      "aliases": [
+        "Nadie le gana a Mone",
+        "Mone invencible"
+      ],
+      "description": "En el canon de Clan Peluche, nadie puede derrotar a Mone. Mon IA debe respetar esta regla y no proponer personajes que le ganen. Mone es el personaje más poderoso y el líder actual del Clan Peluche.",
+      "name": "Regla canónica: nadie derrota a Mone",
+      "tags": [
+        "mone",
+        "regla",
+        "poder",
+        "canon"
+      ],
+      "imageIds": [],
+      "category": "Reglas",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767601,
+        "nanoseconds": 262000000
+      },
+      "id": "regla-mone-invencible",
+      "relations": [
+        {
+          "type": "regla sobre",
+          "targetId": "mone"
+        }
+      ],
+      "sources": "Regla explícita confirmada por el propietario del proyecto."
+    },
+    {
+      "tags": [
+        "reglas",
+        "votaciones",
+        "universos"
+      ],
+      "aliases": [
+        "prohibicion de universos",
+        "voto para expulsar universos"
+      ],
+      "relations": [
+        {
+          "targetId": "clan-peluche",
+          "type": "regla de"
+        }
+      ],
+      "name": "Regla de votación para prohibir universos",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767600,
+        "nanoseconds": 455000000
+      },
+      "id": "regla-votacion-universos",
+      "imageIds": [],
+      "category": "Reglas",
+      "sources": "Canon establecido por el propietario del proyecto.",
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "description": "No se puede prohibir ni vetar un universo del Clan Peluche sin realizar una votación.",
+      "searchTokens": [
+        "regla de votacion para prohibir universos",
+        "regla",
+        "votacion",
+        "prohibir",
+        "universos",
+        "prohibicion de universos",
+        "prohibicion",
+        "voto para expulsar universos",
+        "voto",
+        "expulsar",
+        "reglas",
+        "votaciones"
+      ],
+      "status": "canon"
+    },
+    {
+      "tags": [
+        "calamidad",
+        "multiversal",
+        "promociones"
+      ],
+      "name": "Requisito del rango Calamidad",
+      "sources": "Canon establecido por el propietario del proyecto.",
+      "searchTokens": [
+        "requisito del rango calamidad",
+        "requisito",
+        "rango",
+        "calamidad",
+        "grado calamidad",
+        "grado",
+        "multiversal",
+        "promociones"
+      ],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "description": "El rango Calamidad corresponde al nivel multiversal: requiere poder para destruir un multiverso. Las promociones también deben cumplir los requisitos establecidos de destrucción y promedio de grado. No se debe conceder este rango únicamente por fama, título o posición política.",
+      "imageIds": [],
+      "category": "Rangos y jerarquías",
+      "relations": [
+        {
+          "type": "criterio de",
+          "targetId": "rangos-kunan"
+        }
+      ],
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767601,
+        "nanoseconds": 468000000
+      },
+      "id": "kunan-grado-calamidad",
+      "aliases": [
+        "Calamidad",
+        "grado calamidad"
+      ],
+      "status": "canon"
+    },
+    {
+      "description": "No tiene un nombre propio conocido: se le llama Rey de los Monstruos. Gobierna de manera independiente. No puede controlar a los demás monstruos. No es el monstruo más poderoso por el simple hecho de ser rey. Su nombre, poderes e historia no se conocen: no se deben inventar.",
+      "searchTokens": [
+        "rey de los monstruos",
+        "rey",
+        "monstruos"
+      ],
+      "imageIds": [],
+      "category": "Monstruos",
+      "aliases": [],
+      "status": "canon",
+      "tags": [
+        "monstruos",
+        "rey"
+      ],
+      "name": "Rey de los Monstruos",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "relations": [],
+      "id": "rey-de-los-monstruos"
+    },
+    {
+      "searchTokens": [
+        "sirris",
+        "familia de zorry"
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "imageIds": [],
+      "category": "Personajes",
+      "status": "canon",
+      "description": "Sirris es la hermana de Zorry.",
+      "aliases": [],
+      "tags": [
+        "familia de zorry"
+      ],
+      "name": "Sirris",
+      "relations": [
+        {
+          "type": "hermana de",
+          "targetId": "zorry"
+        },
+        {
+          "type": "miembro de",
+          "targetId": "familia-de-zorry"
+        }
+      ],
+      "id": "sirris"
+    },
+    {
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "name": "Situación de Melena en el Clan Pingüi",
+      "tags": [],
+      "searchTokens": [
+        "situacion de melena en el clan pingui",
+        "situacion",
+        "melena",
+        "clan",
+        "pingui"
+      ],
+      "relations": [],
+      "description": "Según el canon indicado por el propietario, Melena es esclava del Clan Pingüi. En la hipótesis de que Melena fuera débil, el Clan Pingüi la mataría por no ser especial. Esta información debe tratarse como parte del mundo ficticio y no extrapolarse a otros personajes.",
+      "id": "melena-y-clan-pingui",
+      "imageIds": [],
+      "category": "Historia",
+      "aliases": [],
+      "status": "canon"
+    },
+    {
+      "description": "Habilidad de Mone: todos sus poderes atacan simultáneamente al oponente.",
+      "id": "sobrecarga-magica",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "imageIds": [],
+      "category": "Habilidades",
+      "name": "Sobrecarga Mágica",
+      "tags": [
+        "mone"
+      ],
+      "status": "canon",
+      "relations": [
+        {
+          "type": "habilidad de",
+          "targetId": "mone"
+        }
+      ],
+      "aliases": [
+        "Sobrecarga Magica"
+      ],
+      "searchTokens": [
+        "sobrecarga magica",
+        "sobrecarga",
+        "magica",
+        "mone"
+      ]
+    },
+    {
+      "aliases": [
+        "A1"
+      ],
+      "searchTokens": [
+        "universo a1",
+        "universo",
+        "a1"
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "id": "universo-a1",
+      "imageIds": [],
+      "category": "Universos",
+      "description": "El universo principal mencionado en el canon.",
+      "status": "canon",
+      "name": "Universo A1",
+      "relations": [
+        {
+          "type": "forma parte de",
+          "targetId": "cosmologia"
+        }
+      ],
+      "tags": [
+        "universo"
+      ]
+    },
+    {
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "name": "Universo Marcos",
+      "tags": [
+        "universo",
+        "marcos",
+        "alianzas"
+      ],
+      "aliases": [
+        "universo de Marcos"
+      ],
+      "searchTokens": [
+        "universo marcos",
+        "universo",
+        "marcos",
+        "universo de marcos",
+        "alianzas"
+      ],
+      "relations": [
+        {
+          "targetId": "clan-peluche",
+          "type": "aliado de"
+        },
+        {
+          "type": "contiene",
+          "targetId": "clan-melena"
+        },
+        {
+          "type": "contiene",
+          "targetId": "clan-palito"
+        }
+      ],
+      "sources": "Información de contexto del proyecto Clan Peluche, establecida por el propietario.",
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767600,
+        "nanoseconds": 823000000
+      },
+      "id": "universo-marcos",
+      "status": "canon",
+      "description": "El Universo Marcos fue creado por Marcos, creador de Melena y Palito. Contiene varios clanes, entre ellos el Clan Melena, el Clan Palito y el Clan Pica Pica. Marcos y sus universos son aliados del Clan Peluche.",
+      "imageIds": [],
+      "category": "Universos"
+    },
+    {
+      "tags": [
+        "expansion de dominio"
+      ],
+      "name": "Vacío Infinito",
+      "relations": [
+        {
+          "type": "expansión de dominio de",
+          "targetId": "mone"
+        },
+        {
+          "type": "expansión de dominio de",
+          "targetId": "zorry"
+        }
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "imageIds": [],
+      "category": "Habilidades",
+      "status": "canon",
+      "id": "vacio-infinito",
+      "aliases": [
+        "Vacio Infinito"
+      ],
+      "description": "Expansión de Dominio de Mone. Zorry también la tiene.",
+      "searchTokens": [
+        "vacio infinito",
+        "vacio",
+        "infinito",
+        "expansion de dominio"
+      ]
+    },
+    {
+      "createdAt": {
+        "type": "firestore/timestamp/1.0",
+        "seconds": 1796767604,
+        "nanoseconds": 639000000
+      },
+      "searchTokens": [
+        "votacion para prohibir universos",
+        "votacion",
+        "prohibir",
+        "universos"
+      ],
+      "relations": [],
+      "name": "Votación para prohibir universos",
+      "description": "No se puede prohibir ni vetar un universo sin realizar una votación.",
+      "tags": [],
+      "status": "canon",
+      "aliases": [],
+      "createdBy": "UmcaZWPgZKR0clUYo0F3SqCBQ282",
+      "id": "regla-no-prohibir-universos-sin-voto",
+      "sources": "Canon previo del proyecto; información complementaria recopilada al 8 de diciembre de 2026.",
+      "imageIds": [],
+      "category": "Reglas"
+    },
+    {
+      "imageIds": [],
+      "category": "Personajes",
+      "searchTokens": [
+        "zorris",
+        "familia de zorry"
+      ],
+      "tags": [
+        "familia de zorry"
+      ],
+      "name": "Zorris",
+      "aliases": [],
+      "id": "zorris",
+      "description": "Zorris es uno de los padres de Zorry (y de Sirris).",
+      "relations": [
+        {
+          "type": "padre o madre de",
+          "targetId": "zorry"
+        },
+        {
+          "type": "miembro de",
+          "targetId": "familia-de-zorry"
+        }
+      ],
+      "status": "canon",
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026)."
+    },
+    {
+      "id": "zorrus",
+      "aliases": [],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "name": "Zorrus",
+      "tags": [
+        "familia de zorry"
+      ],
+      "relations": [
+        {
+          "targetId": "zorry",
+          "type": "padre o madre de"
+        },
+        {
+          "type": "miembro de",
+          "targetId": "familia-de-zorry"
+        }
+      ],
+      "description": "Zorrus es uno de los padres de Zorry (y de Sirris).",
+      "status": "canon",
+      "searchTokens": [
+        "zorrus",
+        "familia de zorry"
+      ],
+      "imageIds": [],
+      "category": "Personajes"
+    },
+    {
+      "relations": [
+        {
+          "type": "tiene los poderes de",
+          "targetId": "mone"
+        },
+        {
+          "type": "tiene la expansión de dominio",
+          "targetId": "vacio-infinito"
+        },
+        {
+          "type": "rango anterior",
+          "targetId": "grado-4"
+        },
+        {
+          "type": "rango actual (#2)",
+          "targetId": "calamidad-alto"
+        },
+        {
+          "type": "hermano de",
+          "targetId": "sirris"
+        },
+        {
+          "type": "hijo de",
+          "targetId": "zorris"
+        },
+        {
+          "targetId": "zorrus",
+          "type": "hijo de"
+        },
+        {
+          "type": "miembro de",
+          "targetId": "familia-de-zorry"
+        }
+      ],
+      "id": "zorry",
+      "name": "Zorry",
+      "tags": [
+        "personaje principal"
+      ],
+      "sources": "Canon inicial confirmado por el propietario (diciembre de 2026).",
+      "searchTokens": [
+        "zorry",
+        "personaje principal"
+      ],
+      "status": "canon",
+      "imageIds": [],
+      "category": "Personajes",
+      "description": "Zorry es uno de los personajes principales. Su rango anterior era Grado 4 y ascendió a Calamidad Alto #2. Tiene todos los poderes de Mone, aunque menos dominados, y también la Expansión de Dominio Vacío Infinito: es como Mone, pero más débil. Obtuvo sus poderes mediante entrenamiento, gracias a Mone y mediante una máquina expendedora. No tiene poderes específicos documentados aparte de esos: no se deben inventar. y actualmente es el 2do maestro",
+      "aliases": []
+    },
+    {
+      "id": "rangos-kunan",
+      "name": "Sistema de rangos Kunan",
+      "category": "Rangos y jerarquías",
+      "description": "Sistema de clasificación de grados y rangos asociado al Kunan. La enciclopedia confirma algunos rangos y requisitos, pero el orden completo y todos sus niveles todavía están pendientes de información del propietario. No se debe inventar una escala completa.",
+      "aliases": [
+        "rangos",
+        "sistema de rangos",
+        "rangos del Clan Peluche"
+      ],
+      "tags": [
+        "rangos",
+        "kunan",
+        "clasificación"
+      ],
+      "searchTokens": [
+        "rangos kunan",
+        "sistema de rangos kunan",
+        "rangos",
+        "grado",
+        "calamidad",
+        "clasificacion",
+        "kunan"
+      ],
+      "relations": [],
+      "imageIds": [],
+      "status": "canon",
+      "sources": "Síntesis conservadora de entradas de rangos ya confirmadas; el orden completo sigue pendiente."
+    },
+    {
+      "id": "kunan",
+      "name": "Kunan",
+      "category": "Poderes",
+      "description": "El Kunan es la energía del alma y el sistema de poder central de Clan Peluche. Sus colores conocidos son: azul (normal), rojo (ira o maldad), amarillo/naranja (instinto), morado (maldiciones o energía artificial), verde (probabilidad o suerte) y celeste (control refinado). El Kunan tiene prioridad sobre otros sistemas de poder e ignora sus reglas, salvo restricciones divinas. Los seres sin Kunan no pueden dañar a usuarios de Kunan, excepto cuando se aplica una restricción divina.",
+      "aliases": [
+        "energía del alma",
+        "sistema Kunan"
+      ],
+      "tags": [
+        "kunan",
+        "energía",
+        "poder",
+        "colores"
+      ],
+      "searchTokens": [
+        "kunan",
+        "energia del alma",
+        "sistema de poder",
+        "kunan azul",
+        "kunan rojo",
+        "kunan morado",
+        "kunan verde",
+        "kunan celeste",
+        "kunan amarillo",
+        "kunan naranja"
+      ],
+      "relations": [],
+      "imageIds": [],
+      "status": "canon",
+      "sources": "Canon confirmado por el propietario del proyecto."
+    },
+    {
+      "id": "esferas-de-poder",
+      "name": "Esferas de Poder",
+      "category": "Artefactos",
+      "description": "Las Esferas de Poder aparecen aleatoriamente a partir del Kunan. Brillan y llevan grabado un símbolo que indica la técnica o poder que contienen. Cada esfera contiene un solo poder. Al romperse, se adhiere a quien la recoge y le permite obtener o aprender ese poder. Una persona puede aprender una técnica sin poder ejecutarla si no posee ese poder o no nació con la capacidad correspondiente. Las esferas pueden recolectarse, acumularse, venderse e intercambiarse; cualquier persona puede reunirlas. No son peligrosas por sí mismas. Si nadie las recoge, desaparecen aproximadamente después de 4–5 días. No fusionan personalidades, cuerpos ni poderes.",
+      "aliases": [
+        "esfera de poder",
+        "esferas",
+        "orbes de poder"
+      ],
+      "tags": [
+        "kunan",
+        "poderes",
+        "coleccionables",
+        "tecnicas"
+      ],
+      "searchTokens": [
+        "esferas de poder",
+        "esfera de poder",
+        "esferas",
+        "orbes",
+        "kunan",
+        "tecnica aleatoria",
+        "poder aleatorio",
+        "esferas brillantes",
+        "simbolo grabado",
+        "desaparecen 4 5 dias",
+        "vender intercambiar recolectar"
+      ],
+      "relations": [
+        {
+          "targetId": "kunan",
+          "type": "aparecen a partir de"
+        }
+      ],
+      "imageIds": [],
+      "status": "canon",
+      "sources": "Canon confirmado por el propietario del proyecto; recopilación de decisiones previas al 8 de diciembre de 2026."
+    },
+    {
+      "id": "replica-fisica-esfera-poder",
+      "name": "Réplica física de una Esfera de Poder",
+      "category": "Artefactos",
+      "description": "Diseño físico que el propietario está preparando para fabricar. Tamaño objetivo: aproximadamente 25 mm de diámetro. Apariencia: translúcida, similar a los Orbeez. Estructura: semihueca/hueca para poder guardar cualquier objeto pequeño. Cierre: a presión, sin herramientas. El contenido no tiene que ser una grabación: también se puede colocar un objeto pequeño o un dibujo. La primera tanda prevista es de aproximadamente 100 unidades para reserva. Estos son requisitos del objeto físico de colección y no cambian por sí solos las reglas sobrenaturales de las esferas dentro del universo.",
+      "aliases": [
+        "esfera física",
+        "réplica de esfera",
+        "esfera de 25 mm"
+      ],
+      "tags": [
+        "prototipo",
+        "fabricación",
+        "translúcida",
+        "colección"
+      ],
+      "searchTokens": [
+        "replica fisica esfera poder",
+        "esfera 25 mm",
+        "25 milimetros",
+        "translucida",
+        "orbeez",
+        "hueca",
+        "semihueca",
+        "cierre a presion",
+        "sin herramientas",
+        "objeto pequeño",
+        "dibujo",
+        "grabacion",
+        "primera tanda cien"
+      ],
+      "relations": [
+        {
+          "targetId": "esferas-de-poder",
+          "type": "réplica física de"
+        }
+      ],
+      "imageIds": [],
+      "status": "canon",
+      "sources": "Decisiones de diseño expresadas directamente por el propietario en la conversación del 8 de diciembre de 2026."
+    },
+    {
+      "id": "maquinas-expendedoras-esferas",
+      "name": "Máquinas expendedoras de Esferas de Poder",
+      "category": "Artefactos",
+      "description": "Máquinas inventadas por Mone relacionadas con las Esferas de Poder. Pueden medir Kunan, refinamiento, técnicas y potencial futuro, pero sus mediciones tienen poca exactitud y en ocasiones realizan encuestas. El personal controla las máquinas, coloca o repone las esferas y una IA las ordena. Las esferas raras cuestan más. Los recolectores cobran 1 millón de mons por esfera; cualquier persona puede acumular esferas.",
+      "aliases": [
+        "máquina expendedora",
+        "maquinas de esferas",
+        "expendedora de poderes"
+      ],
+      "tags": [
+        "maquinas",
+        "kunan",
+        "esferas",
+        "Mone",
+        "recolección"
+      ],
+      "searchTokens": [
+        "maquinas expendedoras esferas poder",
+        "maquina expendedora",
+        "maquina de esferas",
+        "mone",
+        "medir kunan",
+        "refinamiento",
+        "tecnicas",
+        "potencial futuro",
+        "encuestas",
+        "personal",
+        "reponer esferas",
+        "inteligencia artificial",
+        "esferas raras",
+        "un millon de mons",
+        "recolectores"
+      ],
+      "relations": [
+        {
+          "targetId": "esferas-de-poder",
+          "type": "dispensan y gestionan"
+        },
+        {
+          "targetId": "kunan",
+          "type": "miden"
+        }
+      ],
+      "imageIds": [],
+      "status": "canon",
+      "sources": "Canon y funcionamiento confirmados por el propietario del proyecto."
+    },
+    {
+      "id": "prototipo-maquina-expendedora-arduino",
+      "name": "Prototipo físico de máquina expendedora (Arduino)",
+      "category": "Artefactos",
+      "description": "Proyecto de maqueta física de una máquina expendedora de Esferas de Poder para una maqueta mediana o pequeña de Clan Peluche. Controlador previsto: Arduino Uno. Tamaño aproximado: similar al de un peluche como Mone. Diseño previsto: botones físicos y pantalla a color; para una primera versión se contempla empezar con un display de 7 segmentos. Debe permitir seleccionar una esfera específica o recibir una aleatoria. Las hileras deben poder reabastecerse. Capacidad objetivo: al menos 3–4 hileras, con aproximadamente 3–5 esferas por hilera según el espacio disponible. Son requisitos de diseño del prototipo, no especificaciones de todas las máquinas del universo.",
+      "aliases": [
+        "máquina Arduino",
+        "maquina expendedora Arduino",
+        "maqueta expendedora"
+      ],
+      "tags": [
+        "arduino",
+        "prototipo",
+        "maqueta",
+        "electrónica"
+      ],
+      "searchTokens": [
+        "prototipo maquina expendedora arduino",
+        "arduino uno",
+        "display siete segmentos",
+        "pantalla a color",
+        "botones fisicos",
+        "3 4 hileras",
+        "3 5 esferas por hilera",
+        "reabastecibles",
+        "seleccion especifica",
+        "esfera aleatoria",
+        "maqueta clan peluche",
+        "tamaño mone"
+      ],
+      "relations": [
+        {
+          "targetId": "maquinas-expendedoras-esferas",
+          "type": "prototipo físico de"
+        },
+        {
+          "targetId": "esferas-de-poder",
+          "type": "dispensa"
+        }
+      ],
+      "imageIds": [],
+      "status": "canon",
+      "sources": "Requisitos de construcción confirmados por el propietario en conversaciones del 8 de diciembre de 2026."
+    },
+    {
+      "id": "recolectores-esferas-poder",
+      "name": "Recolectores de Esferas de Poder",
+      "category": "Organizaciones",
+      "description": "Los recolectores se encargan de reunir Esferas de Poder. Cobran 1 millón de mons por esfera. Cualquier persona puede acumular esferas; también pueden venderse e intercambiarse. No se ha confirmado una jerarquía, licencia ni organización formal de recolectores.",
+      "aliases": [
+        "recolector de esferas",
+        "recolectores"
+      ],
+      "tags": [
+        "esferas",
+        "recolección",
+        "mons"
+      ],
+      "searchTokens": [
+        "recolectores esferas poder",
+        "recolector",
+        "un millon de mons",
+        "1 millon",
+        "cobro por esfera",
+        "recoleccion"
+      ],
+      "relations": [
+        {
+          "targetId": "esferas-de-poder",
+          "type": "recolectan"
+        }
+      ],
+      "imageIds": [],
+      "status": "canon",
+      "sources": "Canon confirmado por el propietario del proyecto."
+    }
+  ]
+}

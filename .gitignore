@@ -1,0 +1,16 @@
+node_modules
+dist
+functions/lib
+.env
+.env.*
+!.env.example
+*.log
+.firebase
+
+# Secretos locales del emulador de funciones y variables locales
+functions/.secret.local
+.env.local
+*-debug.log
+functions/.env.*
+!functions/.env.example
+.vercel

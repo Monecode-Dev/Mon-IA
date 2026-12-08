@@ -1,0 +1,56 @@
+import type { Plan } from "./types";
+
+// Nombres y precios acordados con el creador. El backend aplica las mismas reglas de acceso.
+export const PLANS: Plan[] = [
+  { id: "free", name: "Gratis", monthlyPriceQ: 0, models: ["Mon-5.5", "Mon-5.3-flash", "Mon-6.3-smart"],
+    features: ["Chat con texto; imágenes según compatibilidad de la ruta configurada", "80 mensajes al día", "Esfuerzo bajo y medio", "5 imágenes al día en Mon Pics", "Historial sincronizado"] },
+  { id: "pro", name: "Pro", monthlyPriceQ: 12, models: ["Mon-7.5", "Mon-2.4-Picture"],
+    features: ["Incluye todo lo de Gratis", "500 mensajes al día", "Mon-2.4-Picture: alias que requiere una ruta multimodal verificada", "40 imágenes al día en Mon Pics", "Esfuerzo alto", "Mensajes y respuestas más largos"] },
+  { id: "coding", name: "Coding", monthlyPriceQ: 17, models: ["Mon-7.7", "Mon-6.8-Code"],
+    features: ["Incluye todo lo de Pro", "Mon Code: crea páginas, apps y juegos", "Alias configurables para tareas de programación", "900 mensajes al día"] },
+  { id: "max", name: "Max", monthlyPriceQ: 23, models: ["Mon-10.2-Thinking", "Mon-9.8-code"],
+    features: ["Incluye todo lo anterior", "Mensajes ilimitados", "Esfuerzo máximo", "100 imágenes al día en Mon Pics", "Alias adicionales; capacidades según el modelo real asignado"] }
+];
+export const ORDER = ["free", "pro", "coding", "max"] as const;
+export const ALL_MODELS = PLANS.flatMap(p => p.models);
+export function modelsForPlan(plan: string): string[] {
+  const i = Math.max(ORDER.indexOf(plan as (typeof ORDER)[number]), 0);
+  return PLANS.slice(0, i + 1).flatMap(p => p.models);
+}
+export function planOfModel(model: string): Plan | undefined { return PLANS.find(p => p.models.includes(model)); }
+export const DEFAULT_MODEL = "Mon-5.5";
+/** Descripción corta de cada modelo (se muestra en el selector). */
+export const MODEL_INFO: Record<string, string> = {
+  "Mon-5.5": "Alias comercial; modelo real definido por administración",
+  "Mon-5.3-flash": "Alias comercial; modelo real definido por administración",
+  "Mon-6.3-smart": "Alias comercial; modelo real definido por administración",
+  "Mon-7.5": "Alias comercial; modelo real definido por administración",
+  "Mon-2.4-Picture": "Alias comercial; requiere una ruta multimodal verificada",
+  "Mon-7.7": "Alias comercial; modelo real definido por administración",
+  "Mon-6.8-Code": "Alias comercial; modelo real definido por administración",
+  "Mon-10.2-Thinking": "Alias comercial; modelo real definido por administración",
+  "Mon-9.8-code": "Alias comercial; modelo real definido por administración"
+};
+
+export interface PlanLimits { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages: boolean; imagesPerDay: number }
+/** Copia de los valores iniciales del servidor (functions/src/plans.ts). Lo guardado en config/planLimits los reemplaza. */
+export const DEFAULT_PLAN_LIMITS: Record<(typeof ORDER)[number], PlanLimits> = {
+  free: { messagesPerDay: 80, messagesPerMonth: 2000, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
+  pro: { messagesPerDay: 500, messagesPerMonth: 12000, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
+  coding: { messagesPerDay: 900, messagesPerMonth: 22000, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
+  max: { messagesPerDay: 1500, messagesPerMonth: 40000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
+};
+
+/** Niveles de esfuerzo (igual que el servidor: server/effort.ts). */
+export const EFFORTS = [
+  { id: "bajo", name: "Bajo", desc: "Respuestas rápidas y cortas", plan: "free" },
+  { id: "medio", name: "Medio", desc: "Equilibrado para el día a día", plan: "free" },
+  { id: "alto", name: "Alto", desc: "Piensa con más cuidado", plan: "pro" },
+  { id: "maximo", name: "Máximo", desc: "Analiza a fondo, la mejor calidad", plan: "max" }
+] as const;
+export type EffortId = (typeof EFFORTS)[number]["id"];
+export function effortsForPlan(plan: string): EffortId[] {
+  const i = Math.max(ORDER.indexOf(plan as (typeof ORDER)[number]), 0);
+  return EFFORTS.filter(e => ORDER.indexOf(e.plan) <= i).map(e => e.id);
+}
+export const hasMonCode = (plan: string) => ORDER.indexOf(plan as (typeof ORDER)[number]) >= ORDER.indexOf("coding");

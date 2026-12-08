@@ -1,0 +1,19 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() { return request.auth != null && request.auth.token.admin == true; }
+    match /public-interactions/{uid}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin() && request.resource.size < 50 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|audio/.*|video/.*');
+      allow delete: if isAdmin();
+    }
+    // Adjuntos que el equipo envía en una conversación (modo operador): solo el administrador los sube;
+    // los ven el dueño de la conversación y los administradores. Máx. 50 MB por archivo.
+    match /chat-attachments/{uid}/{chatId}/{fileName} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow create, update: if isAdmin() && request.resource.size < 50 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+  }
+}

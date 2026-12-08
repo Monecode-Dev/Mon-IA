@@ -1,0 +1,155 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+
+    // Perfil. El plan, rol, vencimiento y suspensión SOLO los cambia el servidor.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['displayName', 'photoURL', 'email', 'createdAt', 'settings'])
+        && request.resource.data.createdAt == request.time
+        && (!('displayName' in request.resource.data) || request.resource.data.displayName is string && request.resource.data.displayName.size() <= 60)
+        && (!('settings' in request.resource.data) || request.resource.data.settings is map);
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL', 'settings'])
+        && (!('displayName' in request.resource.data) || request.resource.data.displayName is string && request.resource.data.displayName.size() <= 60)
+        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 500)
+        && (!('settings' in request.resource.data) || request.resource.data.settings is map);
+      allow delete: if isAdmin();
+
+      // Mon Pics: el servidor crea las imágenes; la persona las ve y puede borrarlas.
+      // Mon Code: proyectos de la persona (los guarda el navegador; tamaño limitado por Firestore a ~1 MB).
+      match /codeProjects/{projectId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['name', 'files', 'folders', 'kind', 'createdAt', 'updatedAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() <= 60
+          && request.resource.data.files is map && request.resource.data.files.size() <= 300
+          && request.resource.data.folders is list && request.resource.data.folders.size() <= 100
+          && request.resource.data.kind in ['web', 'general'];
+        match /history/{versionId} {
+          allow read, delete: if isOwner(uid);
+          allow create: if isOwner(uid) && request.resource.data.keys().hasOnly(['files', 'note', 'at'])
+            && request.resource.data.files is map && request.resource.data.note is string && request.resource.data.note.size() <= 200;
+          allow update: if false;
+        }
+      }
+      // Sandbox de IA: la persona ve sus IA; se crean y cambian por el servidor (valida modelos y límites del plan).
+      match /agents/{agentId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+      match /stickers/{stickerId} {
+        allow read, delete: if isOwner(uid) || isAdmin();
+        allow create, update: if false;
+      }
+      match /pics/{picId} {
+        allow read, delete: if isOwner(uid) || isAdmin();
+        allow create, update: if false;
+      }
+
+      // Conversaciones: el cliente solo lee y renombra; crear/borrar/escribir mensajes lo hace el servidor.
+      match /chats/{chatId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow update: if isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 80;
+        allow create, delete: if false;
+        match /messages/{messageId} {
+          allow read: if isOwner(uid) || isAdmin();
+          allow write: if false;
+        }
+      }
+      // Proyectos del usuario (carpetas/archivos de texto). Se implementan en la siguiente etapa.
+      match /projects/{projectId} {
+        allow read, write: if isOwner(uid);
+      }
+    }
+
+    // Panel del administrador: ver las conversaciones recientes de todos los usuarios (consulta de grupo).
+    match /{path=**}/chats/{chatId} { allow read: if isAdmin(); }
+
+    // Apps publicadas: cualquiera puede abrir UNA por su enlace; solo su dueño ve su lista. Se escriben por el servidor.
+    match /publishedApps/{appId} {
+      allow get: if true;
+      allow list: if isAdmin() || (signedIn() && resource.data.owner == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /usernames/{name} { allow read, write: if false; }
+    match /userUsage/{id} { allow read: if isAdmin() || (signedIn() && id.matches(request.auth.uid + '_.*')); allow write: if false; }
+    match /providerUsage/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /imageUsage/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /guestIp/{id} { allow read, write: if false; }
+    match /adminAttempts/{id} { allow read, write: if false; }
+    match /auditLogs/{id} { allow read: if isAdmin(); allow write: if false; }
+
+    // Proveedores de IA y su asignación a modelos Mon: solo el administrador (no contienen claves).
+    match /aiProviders/{id} { allow read, write: if isAdmin(); }
+    match /config/monLocalCatalog { allow read: if true; allow write: if isAdmin(); }
+    match /config/{id} { allow read, write: if isAdmin(); }
+    // Ajustes públicos (aviso, mantenimiento, sugerencias, funciones activas): todos los leen, solo el admin los cambia.
+    match /config/public { allow get: if true; }
+    // Claves guardadas desde el panel: NADIE las lee ni escribe desde un navegador (solo el servidor).
+    match /secrets/{id} { allow read, write: if false; }
+
+    match /manualPaymentRequests/{id} {
+      allow create: if isOwner(request.resource.data.uid)
+        && request.resource.data.keys().hasOnly(['uid', 'requestedPlan', 'amountQ', 'status', 'createdAt', 'paymentReference'])
+        && request.resource.data.requestedPlan in ['pro', 'coding', 'max']
+        && request.resource.data.amountQ == (request.resource.data.requestedPlan == 'pro' ? 12 : (request.resource.data.requestedPlan == 'coding' ? 17 : 23))
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.paymentReference is string
+        && request.resource.data.paymentReference.size() <= 120;
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow update, delete: if false; // la revisión pasa por la función reviewManualPayment (con auditoría)
+    }
+
+    // Catálogo de juegos del estudio: cualquiera ve los publicados (también sin sesión); solo el admin escribe.
+    function validGame(d) {
+      return d.keys().hasOnly(['title', 'tagline', 'description', 'genres', 'platforms', 'players', 'ageRating', 'duration',
+                               'status', 'playUrl', 'coverUrl', 'featured', 'published', 'order', 'updatedAt'])
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 80
+        && d.published is bool
+        && (!('status' in d) || d.status in ['released', 'beta', 'in_dev'])
+        && (!('genres' in d) || d.genres is list && d.genres.size() <= 6)
+        && (!('platforms' in d) || d.platforms is list && d.platforms.size() <= 6)
+        && (!('playUrl' in d) || d.playUrl == '' || d.playUrl.matches('https://.+'))
+        && (!('coverUrl' in d) || d.coverUrl == '' || d.coverUrl.matches('https://.+'));
+    }
+    match /games/{id} {
+      allow get, list: if resource.data.published == true || isAdmin();
+      allow create, update: if isAdmin() && validGame(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Enciclopedia de Clan Peluche: la consulta el servidor para la IA y la ven los administradores.
+    // NADIE escribe desde el navegador: los cambios pasan por el servidor (solo el propietario, con versiones y auditoría).
+    match /knowledge/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+      match /versions/{v} { allow read: if isAdmin(); allow write: if false; }
+    }
+    match /knowledgePrivate/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /knowledgeImages/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /knowledgeTrash/{id} { allow read: if isAdmin(); allow write: if false; }
+    // Propuestas de //learn//: las ve el administrador y quien la envió.
+    match /knowledgeProposals/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.by == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Códigos promocionales: solo admin; los usuarios los canjean con la función redeemPromoCode.
+    match /promotionalCodes/{id} {
+      allow read, write: if isAdmin();
+      match /redemptions/{uid} { allow read: if isAdmin(); allow write: if false; }
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}

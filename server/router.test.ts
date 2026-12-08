@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import {
+  classifyHttpError, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
+  type ProviderConfig, type Usage
+} from "./router.js";
+import { effectivePlan, hasMonCode, modelsForPlan } from "./plans.js";
+import { parseSseLine } from "./adapters.js";
+
+const NOW = Date.UTC(2026, 11, 5, 14, 30, 15);
+const ok: ProviderConfig = { id: "groq", enabled: true, freeTierConfirmed: true, requiresBilling: false, limits: { rpm: 10, rpd: 100, tpd: 5000 } };
+const zero: Usage = { requests: 0, tokens: 0, minuteRequests: 0 };
+const route = { providerId: "groq", modelId: "m" };
+
+describe("evaluateRoute: nunca usar algo de pago", () => {
+  it("acepta un proveedor gratuito confirmado dentro de cuota", () => expect(evaluateRoute(ok, route, zero, NOW).ok).toBe(true));
+  it("rechaza si no está activado", () => expect(evaluateRoute({ ...ok, enabled: false }, route, zero, NOW).reason).toBe("disabled"));
+  it("rechaza si el creador no confirmó el nivel gratuito", () => expect(evaluateRoute({ ...ok, freeTierConfirmed: false }, route, zero, NOW).reason).toBe("no_confirmado"));
+  it("rechaza si exige facturación", () => expect(evaluateRoute({ ...ok, requiresBilling: true }, route, zero, NOW).reason).toBe("requiere_facturacion"));
+  it("rechaza un proveedor bloqueado por cobro (402)", () => expect(evaluateRoute({ ...ok, status: "disabled_billing" }, route, zero, NOW).reason).toBe("bloqueado_facturacion"));
+  it("rechaza si no hay límites declarados", () => expect(evaluateRoute({ ...ok, limits: {} }, route, zero, NOW).reason).toBe("sin_limites"));
+  it("rechaza límites en cero o vacíos", () => expect(evaluateRoute({ ...ok, limits: { rpd: 0 } }, route, zero, NOW).reason).toBe("sin_limites"));
+  it("OpenRouter solo acepta modelos :free", () => {
+    const or = { ...ok, id: "openrouter" };
+    expect(evaluateRoute(or, { providerId: "openrouter", modelId: "vendor/model" }, zero, NOW).reason).toBe("modelo_no_gratuito");
+    expect(evaluateRoute(or, { providerId: "openrouter", modelId: "vendor/model:free" }, zero, NOW).ok).toBe(true);
+    expect(isOpenRouterFreeModel("a/b:free")).toBe(true);
+    expect(isOpenRouterFreeModel("a/b")).toBe(false);
+  });
+  it("bloquea al llegar a cada límite y calcula cuándo vuelve", () => {
+    const rpm = evaluateRoute(ok, route, { ...zero, minuteRequests: 10 }, NOW);
+    expect(rpm.reason).toBe("limite_rpm"); expect(rpm.retryAtMs).toBe(Date.UTC(2026, 11, 5, 14, 31, 0));
+    const rpd = evaluateRoute(ok, route, { ...zero, requests: 100 }, NOW);
+    expect(rpd.reason).toBe("limite_rpd"); expect(rpd.retryAtMs).toBe(Date.UTC(2026, 11, 6));
+    expect(evaluateRoute(ok, route, { ...zero, tokens: 5000 }, NOW).reason).toBe("limite_tpd");
+  });
+  it("respeta el enfriamiento tras un 429", () => {
+    const d = evaluateRoute({ ...ok, cooldownUntilMs: NOW + 5000 }, route, zero, NOW);
+    expect(d.reason).toBe("cooldown"); expect(d.retryAtMs).toBe(NOW + 5000);
+    expect(evaluateRoute({ ...ok, cooldownUntilMs: NOW - 1 }, route, zero, NOW).ok).toBe(true);
+  });
+});
+
+describe("clasificación de errores y claves de tiempo", () => {
+  it("402 = facturación, 429 = cuota, 5xx = reintentable, resto fatal", () => {
+    expect(classifyHttpError(402)).toBe("billing"); expect(classifyHttpError(429)).toBe("quota");
+    expect(classifyHttpError(503)).toBe("retryable"); expect(classifyHttpError(401)).toBe("fatal");
+  });
+  it("claves de día/minuto en UTC", () => {
+    expect(dayKey(NOW)).toBe("20261205"); expect(minuteKey(NOW)).toBe("202612051430");
+    expect(nextUtcMidnight(NOW)).toBe(Date.UTC(2026, 11, 6));
+  });
+});
+
+describe("límites por usuario y planes", () => {
+  const lim = { messagesPerDay: 3, messagesPerMonth: 10 };
+  it("bloquea por día y por mes", () => {
+    expect(evaluateUserLimit(lim, { day: 2, month: 2 }, NOW).ok).toBe(true);
+    expect(evaluateUserLimit(lim, { day: 3, month: 3 }, NOW).reason).toBe("limite_dia_usuario");
+    const m = evaluateUserLimit(lim, { day: 0, month: 10 }, NOW);
+    expect(m.reason).toBe("limite_mes_usuario"); expect(m.retryAtMs).toBe(Date.UTC(2027, 0, 1));
+  });
+  it("los planes superiores incluyen los modelos de los inferiores", () => {
+    expect(modelsForPlan("free")).toEqual(["Mon-5.5", "Mon-5.3-flash", "Mon-6.3-smart"]);
+    expect(modelsForPlan("pro")).toContain("Mon-5.5"); expect(modelsForPlan("pro")).toContain("Mon-7.5");
+    expect(modelsForPlan("coding")).toEqual(expect.arrayContaining(["Mon-7.5", "Mon-7.7", "Mon-6.8-Code"]));
+    expect(modelsForPlan("max")).toHaveLength(9);
+    expect(modelsForPlan("pro")).not.toContain("Mon-7.7");
+  });
+  it("Mon Code desde Coding", () => {
+    expect(hasMonCode("pro")).toBe(false); expect(hasMonCode("coding")).toBe(true); expect(hasMonCode("max")).toBe(true);
+  });
+  it("un plan vencido o sin fecha vuelve a gratis", () => {
+    expect(effectivePlan("max", NOW + 1000, NOW)).toBe("max");
+    expect(effectivePlan("max", NOW - 1, NOW)).toBe("free");
+    expect(effectivePlan("max", null, NOW)).toBe("free");
+    expect(effectivePlan("hacker", NOW + 1000, NOW)).toBe("free");
+  });
+});
+
+describe("parseo de streaming SSE", () => {
+  it("lee deltas, uso y fin", () => {
+    expect(parseSseLine('data: {"choices":[{"delta":{"content":"Hola"}}]}')).toEqual({ delta: "Hola" });
+    expect(parseSseLine('data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":5}}')).toEqual({ usage: { input: 3, output: 5 } });
+    expect(parseSseLine("data: [DONE]")).toBe("done");
+    expect(parseSseLine(": keep-alive")).toBeNull();
+    expect(parseSseLine("data: {roto")).toBeNull();
+  });
+});
+
+
+describe("visión multimodal", () => {
+  it("solo permite imágenes en rutas marcadas como probadas por administración", () => {
+    expect(routeSupportsVision({ providerId: "p", modelId: "m" }, true)).toBe(false);
+    expect(routeSupportsVision({ providerId: "p", modelId: "m", supportsVision: false }, true)).toBe(false);
+    expect(routeSupportsVision({ providerId: "p", modelId: "m", supportsVision: true }, true)).toBe(true);
+    expect(routeSupportsVision({ providerId: "p", modelId: "m" }, false)).toBe(true);
+  });
+});

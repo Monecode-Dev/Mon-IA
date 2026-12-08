@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#060a18" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f3f7ff" media="(prefers-color-scheme: light)" />
+    <meta name="description" content="Mon IA, el asistente de inteligencia artificial de Clan Peluche X Monecode." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Mon IA" />
+    <meta property="og:description" content="Mon IA, de Clan Peluche X Monecode: chatea con texto e imágenes y descubre los juegos del clan." />
+    <meta property="og:image" content="/brand/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/favicon-48.png" type="image/png" sizes="48x48" />
+    <link rel="preload" href="/fonts/pixelify-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Mon IA" />
+    <title>Mon IA</title>
+    <script>
+      // Aplica tema y colores antes de dibujar la página (evita el parpadeo).
+      try { var t = localStorage.getItem("mon-theme"), p = JSON.parse(localStorage.getItem("mon-prefs") || "{}"), d = document.documentElement.dataset;
+        d.theme = t === "light" || t === "dark" ? t : (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        d.accent = p.accent || "mon"; d.fx = p.fx || "on"; d.size = p.size || "normal"; d.fur = p.fur || "blanco"; } catch (e) {}
+    </script>
+  </head>
+  <body><noscript>Mon IA necesita JavaScript activado.</noscript><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
+</html>

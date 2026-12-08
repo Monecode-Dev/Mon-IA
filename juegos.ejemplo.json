@@ -1,0 +1,19 @@
+[
+  {
+    "id": "nombre-del-juego",
+    "title": "NOMBRE DEL JUEGO (cámbialo)",
+    "tagline": "Una frase que lo venda en pocas palabras",
+    "description": "De qué trata, cómo se juega y para quién es. Mon IA usa este texto para decidir cuándo recomendarlo.",
+    "genres": ["Aventura", "Plataformas"],
+    "platforms": ["Web", "Android"],
+    "players": "1 jugador",
+    "duration": "10–15 min",
+    "ageRating": "Todas las edades",
+    "status": "released",
+    "playUrl": "https://enlace-real-del-juego",
+    "coverUrl": "",
+    "featured": true,
+    "published": false,
+    "order": 1
+  }
+]

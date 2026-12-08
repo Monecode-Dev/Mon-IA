@@ -1,0 +1,221 @@
+import { auth } from "./firebase";
+import type { Attachment, MyUsage, UsageSummary } from "./types";
+import { readAiMode, readLocalModel, readLocalModelConfig, MON_LOCAL_URL } from "./monLocal";
+import { LOCAL_CANON_CONTEXT } from "./localCanon";
+
+/** Error del servidor con el mismo formato que usaban las funciones de Firebase (code = "functions/<código>"). */
+export class ApiError extends Error {
+  constructor(public code: string, message: string, public details?: unknown) { super(message); this.name = "ApiError"; }
+}
+const toApiError = (e?: { code?: string; message?: string; details?: unknown }) =>
+  new ApiError(`functions/${e?.code ?? "internal"}`, e?.message ?? "Ocurrió un error inesperado.", e?.details ?? undefined);
+
+async function headers(stream = false): Promise<Record<string, string>> {
+  const h: Record<string, string> = { "Content-Type": "application/json", Accept: stream ? "application/x-ndjson" : "application/json" };
+  const token = await auth?.currentUser?.getIdToken();
+  if (token) h.Authorization = `Bearer ${token}`;
+  return h;
+}
+
+/** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
+/** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
+const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture"]);
+async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
+  if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
+  let res: Response;
+  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(), body: JSON.stringify({ data }), signal }); }
+  catch (e) { if ((e as Error).name === "AbortError") throw e; throw new ApiError("functions/unavailable", "No se pudo conectar con el servidor. Revisa tu conexión."); }
+  const body = await res.json().catch(() => null) as { result?: O; error?: { code?: string; message?: string; details?: unknown } } | null;
+  if (!res.ok || !body || body.error) throw toApiError(body?.error ?? { code: res.status === 404 ? "not-found" : "internal" });
+  return body.result as O;
+}
+/** Compatibilidad con el código anterior: fn(name)(data) devuelve { data }. */
+function fn<I, O>(name: string) {
+  return async (data: I) => ({ data: await post<O>(name, data) });
+}
+
+export const call = {
+  updateProfile: (d: { displayName?: string; username?: string }) => fn<typeof d, { ok: true }>("updateProfile")(d),
+  deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
+  redeemPromoCode: (code: string) => fn<{ code: string }, { ok: true }>("redeemPromoCode")({ code }),
+  getMyUsage: async () => (await fn<Record<string, never>, MyUsage>("getMyUsage")({})).data,
+  grantAdminRole: (uid: string) => fn<{ uid: string }, { ok: true }>("grantAdminRole")({ uid }),
+  setAdmin: (d: { uid: string; admin: boolean }) => fn<typeof d, { ok: true }>("adminSetAdmin")(d),
+  knowledge: {
+    save: (d: { entry: unknown; isNew?: boolean; expectedVersion?: number; adminNotes?: string }) => post<{ id: string; version: number }>("adminKnowledgeSave", d),
+    remove: (id: string) => post<{ ok: true }>("adminKnowledgeDelete", { id }),
+    restoreVersion: (id: string, version: number) => post<{ id: string; version: number }>("adminKnowledgeRestore", { id, version }),
+    restoreTrash: (trashId: string) => post<{ id: string; version: number }>("adminKnowledgeRestore", { trashId }),
+    importEntries: (entries: unknown[], mode: "skip" | "overwrite") => post<{ created: number; updated: number; skipped: number; errors: string[] }>("adminKnowledgeImport", { entries, mode }),
+    seed: () => post<{ created: number; updated: number; unchanged: number; review: string[]; reindexed: number; total: number }>("adminKnowledgeSeed", {}),
+    categories: (extra: string[]) => post<{ ok: true }>("adminKnowledgeCategories", { extra }),
+    addImage: (d: { entryId: string; data: string; caption?: string; replaceId?: string }) => post<{ imageId: string }>("adminKnowledgeImage", d),
+    deleteImage: (imageId: string) => post<{ ok: true }>("adminKnowledgeImageDelete", { imageId }),
+    decide: (d: { proposalId: string; decision: "approve" | "reject"; status?: string; entries?: unknown[] }) => post<{ ok: true; saved: string[] }>("adminKnowledgeDecide", d)
+  },
+  adminStatus: () => post<AdminStatus>("adminStatus", {}),
+  adminSetSecret: (name: string, value: string) => post<{ ok: true }>("adminSetSecret", { name, value }),
+  saveAgent: (d: { id?: string; agent: unknown }) => post<{ id: string }>("saveAgent", d),
+  deleteAgent: (id: string) => post<{ ok: true }>("deleteAgent", { id }),
+  generatePicture: async (prompt: string, kind?: "sticker", photo?: { image: string; strength: number; mask?: string }, model?: string, chatId?: string, attachToChat = false) => (await fn<{ prompt: string; kind?: string; image?: string; strength?: number; mask?: string; model?: string; chatId?: string; attachToChat?: boolean }, { id: string; chatId?: string }>("generatePicture")({ prompt, kind, model, ...(chatId ? { chatId } : {}), ...(attachToChat ? { attachToChat: true } : {}), ...(photo ?? {}) })).data,
+  savePicture: (image: string, prompt: string) => post<{ id: string }>("savePicture", { image, prompt }),
+  publishApp: (d: { html: string; name: string; color?: string; display?: "standalone" | "fullscreen"; source?: string; icon192?: string; icon512?: string; iconMask?: string }) => post<{ id: string; url: string }>("publishApp", d),
+  unpublishApp: (id: string) => post<{ ok: true }>("unpublishApp", { id }),
+  getPicsUsage: async () => (await fn<Record<string, never>, { perDay: number; used: number; enabled: boolean }>("getPicsUsage")({})).data,
+  unlockAdmin: (phrase: string) => fn<{ phrase: string }, { ok: true }>("unlockAdmin")({ phrase }),
+  seedProviders: () => fn<Record<string, never>, { ok: true }>("adminSeedProviders")({}),
+  verifyProvider: async (providerId: string) => (await fn<{ providerId: string }, { models: string[] }>("adminVerifyProvider")({ providerId })).data.models,
+  setUserPlan: (d: { uid: string; plan: string; days: number }) => fn<typeof d, { ok: true }>("adminSetUserPlan")(d),
+  setSuspended: (d: { uid: string; suspended: boolean }) => fn<typeof d, { ok: true }>("adminSetSuspended")(d),
+  setUnlimited: (d: { uid: string; unlimited: boolean }) => fn<typeof d, { ok: true }>("adminSetUnlimited")(d),
+  takeover: async (d: { uid: string; chatId: string; action: "start" | "heartbeat" | "end"; answerPending?: boolean }) =>
+    (await fn<typeof d, { active: boolean; answered?: boolean; error?: string }>("adminTakeover")(d)).data,
+  adminReply: (d: { uid: string; chatId: string; text: string; attachments?: Attachment[] }) => fn<typeof d, { messageId: string }>("adminReply")(d),
+  reviewPayment: (d: { requestId: string; decision: "confirmed" | "rejected"; approvedPlan?: string; amountReceivedQ?: number; note?: string }) =>
+    fn<typeof d, { ok: true }>("reviewManualPayment")(d)
+};
+
+export interface ChatRequest { action: "send" | "regenerate" | "edit"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[] }
+
+/** Llama al chat con streaming: el servidor envía líneas JSON { chunk: { delta } } y al final { result } o { error }. */
+export async function streamChat(req: ChatRequest, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void) {
+  const mode = readAiMode();
+  if (mode === "computer") {
+    if (req.image) throw new ApiError("local/vision-unavailable", "Este modelo local no tiene una capacidad de visión verificada. Quita la imagen o cambia de modo manualmente.");
+    const model = readLocalModel();
+    if (!model) throw new ApiError("local/model-not-selected", "Selecciona primero un modelo local instalado en Configuración → MonLocal.");
+    const history = req.messages?.length ? req.messages : (req.text ? [{ role: "user" as const, content: req.text }] : []);
+    if (!history.length) throw new ApiError("local/empty-message", "No hay mensajes para enviar al modelo local.");
+    const system = `Eres Mon IA, asistente de Clan Peluche. Estás ejecutándote localmente en el dispositivo. No afirmes que has consultado Firestore, la enciclopedia remota ni proveedores externos. No cambies automáticamente a servicios en la nube. Responde en español por defecto.\n\n${LOCAL_CANON_CONTEXT}\n\nEste extracto es una copia offline limitada; si preguntan por información de Clan Peluche que no aparece aquí, di que no está disponible en el contexto local. No inventes ni extrapoles.`;
+    const messages = [{ role: "system" as const, content: system }, ...history];
+    const modelConfig = readLocalModelConfig();
+    onStatus?.("Consultando modelo local");
+    let response: Response;
+    try {
+      response = await fetch(`${MON_LOCAL_URL}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, ...modelConfig }), signal, cache: "no-store" });
+    } catch (e) {
+      if ((e as Error).name === "AbortError") throw e;
+      throw new ApiError("local/unavailable", "No se pudo conectar con MonLocal. La conversación no se envió a la nube.");
+    }
+    if (!response.ok || !response.body) { const data = await response.json().catch(() => null) as { error?: string } | null; throw new ApiError("local/inference-failed", data?.error || `El motor local respondió ${response.status}.`); }
+    const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ""; let answer = "";
+    const handle = (line: string) => { if (!line.trim()) return; const item = JSON.parse(line) as { message?: { content?: string }; error?: string }; if (item.error) throw new ApiError("local/inference-failed", item.error); const delta = item.message?.content || ""; if (delta) { answer += delta; onDelta(delta); } };
+    try {
+      for (;;) { const { done, value } = await reader.read(); if (done) break; buffer += decoder.decode(value, { stream: true }); let i: number; while ((i = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, i); buffer = buffer.slice(i + 1); handle(line); } }
+      buffer += decoder.decode(); handle(buffer);
+    } catch (e) { await reader.cancel().catch(() => undefined); throw e; }
+    if (!answer) throw new ApiError("local/empty-response", "El modelo local terminó sin devolver texto.");
+    return { chatId: req.chatId, messageId: `local-${Date.now()}`, provider: "Ollama local", model, localAnswer: answer };
+  }
+  if (mode !== "cloud") throw new ApiError("local/mode-unavailable", mode === "phone" ? "La inferencia local Android aún no está implementada en esta versión." : "Arduino Local es un laboratorio de desarrollo, no un proveedor de chat. Cambia de modo manualmente para conversar.");
+  return streamCall<{ chatId: string; messageId: string; provider: string; model: string; pending?: boolean; guestLeft?: number; proposalId?: string; usage?: UsageSummary }>("chat", req, onDelta, signal, onStatus);
+}
+
+/** Igual que streamChat, para cualquier acción con streaming (p. ej. Mon Code). */
+export async function streamCall<Final>(name: string, req: unknown, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<Final> {
+  if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
+  let res: Response;
+  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: req }), signal }); }
+  catch (e) { if ((e as Error).name === "AbortError") throw e; throw new ApiError("functions/unavailable", "No se pudo conectar con el servidor. Revisa tu conexión."); }
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string; details?: unknown } } | null;
+    throw toApiError(body?.error ?? { code: "internal" });
+  }
+  const reader = res.body.getReader(); const decoder = new TextDecoder();
+  let buffer = ""; let final: Final | null = null;
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line) as { chunk?: { delta?: string; status?: string }; result?: Final; error?: { code?: string; message?: string; details?: unknown } };
+    if (msg.chunk?.status) onStatus?.(msg.chunk.status);
+    if (msg.chunk?.delta) onDelta(msg.chunk.delta);
+    if (msg.error) throw toApiError(msg.error);
+    if (msg.result) final = msg.result;
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, i); buffer = buffer.slice(i + 1); handle(line); }
+  }
+  handle(buffer);
+  if (!final) throw new ApiError("functions/unavailable", "La respuesta se cortó. Puedes regenerarla.");
+  return final as Final;
+}
+
+export interface AdminStatus {
+  isOwner: boolean; time: string;
+  env: { FIREBASE_SERVICE_ACCOUNT: boolean; MON_ADMIN_BOOTSTRAP_UID: number; MON_ADMIN_PHRASE: "vercel" | "panel" | "none" };
+  secrets: { name: string; label: string; help: string; url: string; source: "vercel" | "panel" | "none"; masked: string }[];
+  providers: { id: string; name: string; enabled: boolean; status: string; models: number; hasKey: boolean }[];
+  models: { total: number; missing: string[] }; images: boolean; counts: { users: number; apps: number };
+}
+export type ErrorAction = "login" | "plans" | "retry" | "settings";
+export interface ErrorInfo { title: string; message: string; detail: string; action?: ErrorAction; tone: "warn" | "error" | "info" }
+
+/**
+ * Error para mostrar a clientes: título y mensaje sencillos, y los datos técnicos aparte (en letra pequeña).
+ * Acepta también un texto simple.
+ */
+export function describeError(e: unknown): ErrorInfo {
+  if (typeof e === "string") return { title: "Algo no salió bien", message: e, detail: "", tone: "error" };
+  const err = (e ?? {}) as Partial<ApiError> & { message?: string; code?: string };
+  const code = err.code ?? "desconocido";
+  const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null; skipped?: string[]; model?: string; status?: number };
+  const at = d.retryAtMs ? new Date(d.retryAtMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" }) : "";
+  const tech = [`Código: ${code.replace(/^functions\//, "")}`, d.kind && `tipo: ${d.kind}`, d.model && `modelo: ${d.model}`,
+    d.skipped?.length && `proveedores: ${d.skipped.join("; ")}`, at && `reintento: ${at}`, err.message && `mensaje: ${err.message}`,
+    new Date().toLocaleTimeString("es-GT")].filter(Boolean).join(" · ");
+  const r = (title: string, message: string, tone: ErrorInfo["tone"] = "error", action?: ErrorAction): ErrorInfo => ({ title, message, detail: tech, action, tone });
+  switch (d.kind) {
+    case "user_limit": return r("Llegaste a tu límite de mensajes", `${at ? `Podrás seguir a partir de ${at}. ` : ""}Con un plan mayor tienes muchos más mensajes.`, "warn", "plans");
+    case "guest_limit": return r("Se acabaron tus mensajes gratis", "Inicia sesión con Google (es gratis) para seguir chateando y guardar tus conversaciones.", "info", "login");
+    case "image_limit": return r("Ya creaste tus imágenes de hoy", `${at ? `Se renuevan ${at}. ` : ""}Con un plan mayor puedes crear más imágenes al día.`, "warn", "plans");
+    case "providers": return r("Mon IA está muy ocupada", `Mucha gente la está usando ahora mismo. Inténtalo de nuevo ${at ? `después de ${at}` : "en unos minutos"}.`, "warn", "retry");
+    case "model_unconfigured": return r("Este modelo no está disponible ahora", "Elige otro modelo en el selector y vuelve a intentarlo.", "warn");
+    case "images_unconfigured": return r("Mon Pics no está disponible ahora", "Estamos preparando la creación de imágenes. Vuelve a intentarlo más tarde.", "info");
+    case "plan_required": return r("Esto es de un plan superior", err.message ?? "Mejora tu plan para usarlo.", "info", "plans");
+    case "login_required": return r("Inicia sesión para continuar", err.message ?? "Necesitas una cuenta para usar esto.", "info", "login");
+    case "partial": return r("La respuesta se cortó", "Se perdió la conexión con la IA a mitad de la respuesta. Puedes volver a pedirla.", "warn", "retry");
+    case "maintenance": return r("Mon IA está en mantenimiento", err.message ?? "Vuelve en unos minutos.", "info");
+    case "feature_off": return r("Esta función está pausada", err.message ?? "El administrador la desactivó por ahora.", "info");
+    case "owner_only": return r("Solo el propietario", err.message ?? "Esto solo lo puede hacer el creador de Mon IA.", "info");
+    case "image_rejected": return r("No se pudo crear esa imagen", err.message ?? "Prueba describiéndola de otra forma.", "warn");
+  }
+  if (code.startsWith("auth/")) {
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return r("Se cerró la ventana de Google", "Vuelve a pulsar «Continuar con Google» y elige tu cuenta.", "info", "login");
+    if (code === "auth/popup-blocked") return r("El navegador bloqueó la ventana", "Permite las ventanas emergentes para esta página y vuelve a intentarlo.", "warn", "login");
+    if (code === "auth/network-request-failed") return r("Sin conexión", "Revisa tu internet e inténtalo otra vez.", "warn", "retry");
+    if (code === "auth/admin-restricted-operation" || code === "auth/operation-not-allowed") return r("El chat sin cuenta no está disponible", "Inicia sesión con Google para chatear.", "info", "login");
+    return r("No se pudo iniciar sesión", "Inténtalo de nuevo en un momento.", "error", "login");
+  }
+  switch (code.replace(/^functions\//, "")) {
+    case "unauthenticated": return r("Tu sesión terminó", "Vuelve a iniciar sesión para continuar.", "info", "login");
+    case "permission-denied": return r("No tienes acceso a esto", err.message ?? "Tu cuenta no puede hacer esta acción.", "warn");
+    case "invalid-argument": case "failed-precondition": case "already-exists": case "not-found":
+      return r("No se pudo completar", err.message ?? "Revisa lo que escribiste e inténtalo de nuevo.", "warn");
+    case "unavailable": return r("Sin conexión con Mon IA", "Revisa tu internet e inténtalo otra vez.", "warn", "retry");
+    case "resource-exhausted": return r("Mon IA está muy ocupada", "Inténtalo de nuevo en unos minutos.", "warn", "retry");
+    case "internal": return r("Algo falló de nuestro lado", "No es tu culpa. Inténtalo otra vez en un momento.", "error", "retry");
+  }
+  return r("Algo no salió bien", "Inténtalo otra vez en un momento.", "error", "retry");
+}
+
+/** Convierte un error del servidor en un mensaje claro en español. */
+export function explainError(e: unknown): string {
+  const err = e as Partial<ApiError> & { message?: string };
+  const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null };
+  const when = d.retryAtMs ? ` Podrás volver a intentarlo hacia las ${new Date(d.retryAtMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}.` : "";
+  if (err.code === "functions/local-not-ready") return "El modo local está seleccionado, pero todavía no está conectado. En Configuración → Modos de IA, selecciona Nube para seguir usando Mon IA.";
+  if (err.code === "auth/admin-restricted-operation" || err.code === "auth/operation-not-allowed") return "El chat sin cuenta todavía no está activado (Firebase → Authentication → Método de acceso → Anónimo). Mientras, inicia sesión con Google.";
+  if (err.code === "auth/network-request-failed") return "No hay conexión. Revisa tu internet e inténtalo otra vez.";
+  if (err.code === "functions/resource-exhausted") {
+    if (d.kind === "user_limit") return `Alcanzaste el límite de mensajes de tu plan.${when}`;
+    if (d.kind === "guest_limit") return err.message ?? "Usaste tus mensajes sin cuenta. Inicia sesión con Google para seguir.";
+    return `Todos los proveedores gratuitos están temporalmente limitados o sin configurar.${when}`;
+  }
+  if (err.code === "functions/unauthenticated") return "Inicia sesión para continuar.";
+  if (err.code === "functions/permission-denied" || err.code === "functions/failed-precondition" || err.code === "functions/invalid-argument" || err.code === "functions/unavailable") return err.message ?? "No se pudo completar la acción.";
+  if (err.code === "functions/not-found" || err.code === "functions/internal") return err.code === "functions/not-found" ? (err.message ?? "No encontrado.") : "Ocurrió un error interno. Inténtalo de nuevo.";
+  return err.message ?? "Ocurrió un error inesperado.";
+}

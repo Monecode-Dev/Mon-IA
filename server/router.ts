@@ -1,0 +1,136 @@
+// Lógica pura del enrutador gratuito: sin red ni Firestore, para poder probarla.
+// REGLA: nunca se elige un proveedor/modelo que no esté confirmado como gratuito.
+
+export interface QuotaLimits {
+  rpm?: number | null; // solicitudes por minuto
+  rpd?: number | null; // solicitudes por día
+  tpd?: number | null; // tokens por día
+}
+
+export interface ProviderConfig {
+  id: string;
+  enabled: boolean;
+  /** El creador confirmó en la consola del proveedor que este uso es gratuito, sin facturación. */
+  freeTierConfirmed: boolean;
+  /** Si el proveedor exige tarjeta/facturación, no se usa en modo gratuito. */
+  requiresBilling: boolean;
+  limits: QuotaLimits;
+  status?: "ok" | "disabled_billing" | "error";
+  cooldownUntilMs?: number | null;
+  baseUrl?: string;
+}
+
+export interface Route {
+  providerId: string;
+  modelId: string;
+  /** El administrador probó que este identificador acepta imágenes en la API del proveedor. */
+  supportsVision?: boolean;
+}
+
+/** Solo se permite enviar imágenes a rutas cuya capacidad multimodal fue verificada por el administrador. */
+export function routeSupportsVision(route: Route, requiresVision: boolean): boolean {
+  return !requiresVision || route.supportsVision === true;
+}
+
+export interface Usage {
+  requests: number;
+  tokens: number;
+  minuteRequests: number;
+}
+
+export type Rejection =
+  | "disabled" | "no_confirmado" | "requiere_facturacion" | "bloqueado_facturacion"
+  | "sin_limites" | "cooldown" | "limite_dia_usuario" | "limite_mes_usuario" | "limite_rpm" | "limite_rpd" | "limite_tpd" | "modelo_no_gratuito";
+
+export interface Decision {
+  ok: boolean;
+  reason?: Rejection;
+  retryAtMs?: number;
+}
+
+export function hasAnyLimit(l: QuotaLimits): boolean {
+  return [l.rpm, l.rpd, l.tpd].some(v => typeof v === "number" && v > 0);
+}
+
+/** OpenRouter: solo modelos con sufijo ":free". */
+export function isOpenRouterFreeModel(modelId: string): boolean {
+  return modelId.endsWith(":free");
+}
+
+export function nextUtcMidnight(nowMs: number): number {
+  const d = new Date(nowMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+}
+
+export function evaluateRoute(p: ProviderConfig, route: Route, usage: Usage, nowMs: number): Decision {
+  if (!p.enabled) return { ok: false, reason: "disabled" };
+  if (p.status === "disabled_billing") return { ok: false, reason: "bloqueado_facturacion" };
+  if (p.requiresBilling) return { ok: false, reason: "requiere_facturacion" };
+  if (!p.freeTierConfirmed) return { ok: false, reason: "no_confirmado" };
+  if (p.id === "openrouter" && !isOpenRouterFreeModel(route.modelId)) return { ok: false, reason: "modelo_no_gratuito" };
+  // Sin límites declarados no podemos garantizar que respetamos la cuota: no se usa.
+  if (!hasAnyLimit(p.limits)) return { ok: false, reason: "sin_limites" };
+  if (p.cooldownUntilMs && p.cooldownUntilMs > nowMs) return { ok: false, reason: "cooldown", retryAtMs: p.cooldownUntilMs };
+  const { rpm, rpd, tpd } = p.limits;
+  if (rpm && usage.minuteRequests >= rpm) return { ok: false, reason: "limite_rpm", retryAtMs: (Math.floor(nowMs / 60000) + 1) * 60000 };
+  if (rpd && usage.requests >= rpd) return { ok: false, reason: "limite_rpd", retryAtMs: nextUtcMidnight(nowMs) };
+  if (tpd && usage.tokens >= tpd) return { ok: false, reason: "limite_tpd", retryAtMs: nextUtcMidnight(nowMs) };
+  return { ok: true };
+}
+
+export type ErrorClass = "quota" | "billing" | "retryable" | "fatal";
+
+/** Clasifica un fallo HTTP de un proveedor. 402 = pago requerido: se bloquea el proveedor. */
+export function classifyHttpError(status: number): ErrorClass {
+  if (status === 402) return "billing";
+  if (status === 429) return "quota";
+  if (status === 408 || status >= 500) return "retryable";
+  return "fatal";
+}
+
+export function dayKey(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 10).replace(/-/g, "");
+}
+export function monthKey(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 7).replace("-", "");
+}
+export function minuteKey(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 16).replace(/[-:T]/g, "");
+}
+
+/** Estimación gruesa cuando el proveedor no devuelve uso de tokens (~4 caracteres por token). */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+export interface UserUsage { day: number; month: number }
+export function evaluateUserLimit(
+  limits: { messagesPerDay: number; messagesPerMonth: number },
+  usage: UserUsage,
+  nowMs: number
+): Decision {
+  if (usage.day >= limits.messagesPerDay) return { ok: false, reason: "limite_dia_usuario", retryAtMs: nextUtcMidnight(nowMs) };
+  if (usage.month >= limits.messagesPerMonth) {
+    const d = new Date(nowMs);
+    return { ok: false, reason: "limite_mes_usuario", retryAtMs: Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) };
+  }
+  return { ok: true };
+}
+
+export interface UsageSummary {
+  day: number; perDay: number; month: number; perMonth: number; unlimited: boolean;
+  /** Mensajes que quedan (el menor entre el día y el mes). */
+  left: number; resetAtMs: number; level: "ok" | "near" | "last" | "out";
+}
+/** Resumen para avisar ANTES de llegar al límite: «near» desde el 75 % (o 5 restantes), «last» con 2 o menos. */
+export function usageSummary(limits: { messagesPerDay: number; messagesPerMonth: number }, day: number, month: number, unlimited: boolean, nowMs: number): UsageSummary {
+  const base = { day, perDay: limits.messagesPerDay, month, perMonth: limits.messagesPerMonth, unlimited };
+  if (unlimited) return { ...base, left: Number.MAX_SAFE_INTEGER, resetAtMs: nextUtcMidnight(nowMs), level: "ok" };
+  const leftDay = Math.max(0, limits.messagesPerDay - day), leftMonth = Math.max(0, limits.messagesPerMonth - month);
+  const left = Math.min(leftDay, leftMonth);
+  const d = new Date(nowMs);
+  const resetAtMs = leftMonth < leftDay ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) : nextUtcMidnight(nowMs);
+  const used = Math.max(day / Math.max(1, limits.messagesPerDay), month / Math.max(1, limits.messagesPerMonth));
+  const level = left === 0 ? "out" : left <= 2 ? "last" : used >= 0.75 || left <= 5 ? "near" : "ok";
+  return { ...base, left, resetAtMs, level };
+}

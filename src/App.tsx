@@ -1,0 +1,190 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Maximize, Menu, Minimize, Moon, Shield, Sun, WifiOff } from "lucide-react";
+import { firebaseConfigured } from "./lib/firebase";
+import { call } from "./lib/api";
+import { DEFAULT_MODEL, effortsForPlan, modelsForPlan, type EffortId } from "./lib/plans";
+import type { MyUsage } from "./lib/types";
+import { readAiMode, saveAiMode, type AiMode } from "./lib/monLocal";
+import { planActive, useAuth } from "./hooks/useAuth";
+import { useChats } from "./hooks/useChats";
+import Sidebar, { type Tab } from "./components/Sidebar";
+import ChatView from "./components/ChatView";
+import { isTakeoverActive, useNow } from "./lib/operator";
+import GamesView from "./components/GamesView";
+import { PlansView, SettingsView } from "./components/Pages";
+import ErrorCard from "./components/ErrorCard";
+import { adminRemembered, rememberAdmin, usePublicConfig } from "./lib/publicConfig";
+import { Megaphone, Wrench } from "lucide-react";
+const MonCode = lazy(() => import("./components/MonCode"));
+const MonPics = lazy(() => import("./components/MonPics"));
+const MonStickys = lazy(() => import("./components/MonStickys"));
+const Sandbox = lazy(() => import("./components/Sandbox"));
+const ArduinoLab = lazy(() => import("./components/ArduinoLab"));
+import type { AgentDoc } from "./components/Sandbox";
+const AdminPanel = lazy(() => import("./components/AdminPanel"));
+const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
+
+const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", games: "Juegos del clan", plans: "Planes", settings: "Configuración" };
+
+export type ThemeMode = "system" | "dark" | "light";
+/** Tema: el del sistema (por defecto), claro u oscuro. */
+function useTheme(): [ThemeMode, (t: ThemeMode) => void, "dark" | "light"] {
+  const [mode, set] = useState<ThemeMode>(() => { const v = localStorage.getItem("mon-theme"); return v === "dark" || v === "light" ? v : "system"; });
+  const mq = window.matchMedia("(prefers-color-scheme: light)");
+  const [sysLight, setSysLight] = useState(mq.matches);
+  useEffect(() => { const f = () => setSysLight(mq.matches); mq.addEventListener("change", f); return () => mq.removeEventListener("change", f); }, [mq]);
+  const resolved = mode === "system" ? (sysLight ? "light" : "dark") : mode;
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolved; localStorage.setItem("mon-theme", mode);
+    document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute("content", resolved === "light" ? "#f3f7ff" : "#060a18"));
+  }, [mode, resolved]);
+  return [mode, set, resolved];
+}
+function greeting() { const h = new Date().getHours(); return h < 5 ? "Buenas noches" : h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches"; }
+
+export interface Prefs { accent: string; fx: "on" | "off"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" }
+/** Personalización guardada en este dispositivo: color de acento, fondo futurista y tamaño de letra. */
+function usePrefs(): [Prefs, (p: Partial<Prefs>) => void] {
+  const [prefs, set] = useState<Prefs>(() => {
+    try { return { accent: "mon", fx: "on", size: "normal", fur: "blanco", ...JSON.parse(localStorage.getItem("mon-prefs") || "{}") }; } catch { return { accent: "mon", fx: "on", size: "normal", fur: "blanco" }; }
+  });
+  useEffect(() => {
+    const d = document.documentElement.dataset; d.accent = prefs.accent; d.fx = prefs.fx; d.size = prefs.size; d.fur = prefs.fur;
+    localStorage.setItem("mon-prefs", JSON.stringify(prefs));
+  }, [prefs]);
+  return [prefs, p => set(o => ({ ...o, ...p }))];
+}
+function useOnline() {
+  const [on, set] = useState(navigator.onLine);
+  useEffect(() => { const a = () => set(true), b = () => set(false); window.addEventListener("online", a); window.addEventListener("offline", b); return () => { window.removeEventListener("online", a); window.removeEventListener("offline", b); }; }, []);
+  return on;
+}
+
+/** Pantalla completa en el navegador (en la app instalada ya se abre a pantalla completa). */
+function useFullscreen(): [boolean, boolean, () => void] {
+  const supported = typeof document !== "undefined" && !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
+  const [on, set] = useState(!!document.fullscreenElement);
+  useEffect(() => { const f = () => set(!!document.fullscreenElement); document.addEventListener("fullscreenchange", f); return () => document.removeEventListener("fullscreenchange", f); }, []);
+  const toggle = () => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); else void document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => undefined); };
+  return [supported, on, toggle];
+}
+const installed = typeof window !== "undefined" && window.matchMedia?.("(display-mode: fullscreen), (display-mode: standalone)").matches;
+
+export default function App() {
+  const { user: rawUser, profile, isAdmin, ready, login, logout, ensureUser } = useAuth();
+  // Invitado (sesión anónima): puede chatear, pero para todo lo demás cuenta como «sin cuenta».
+  const guest = !!rawUser?.isAnonymous;
+  const user = guest ? null : rawUser;
+  const [fsSupported, fsOn, toggleFs] = useFullscreen();
+  const [tab, setTab] = useState<Tab>("chat");
+  const [drawer, setDrawer] = useState(false);
+  const [theme, setTheme, resolvedTheme] = useTheme();
+  const [prefs, setPrefs] = usePrefs();
+  const pub = usePublicConfig(); const [hiddenNote, setHiddenNote] = useState(() => localStorage.getItem("mon-hide-note") ?? "");
+  const online = useOnline();
+  const [authError, setAuthError] = useState<unknown>(null);
+  const [model, setModel] = useState(() => localStorage.getItem("mon-model") || DEFAULT_MODEL);
+  const [aiMode, setAiModeState] = useState<AiMode>(() => readAiMode());
+  const setAiMode = (mode: AiMode) => { saveAiMode(mode); setAiModeState(mode); };
+  const [usage, setUsage] = useState<MyUsage | null>(null);
+  const [gate, setGate] = useState<"closed" | "phrase" | "panel">("closed");
+
+  const plan = isAdmin ? "max" : (planActive(profile) ?? "free"); // el administrador usa todos los modelos
+  const now = useNow();
+  const allowed = user ? modelsForPlan(plan) : [DEFAULT_MODEL];
+  const activeModel = allowed.includes(model) ? model : DEFAULT_MODEL;
+  useEffect(() => { localStorage.setItem("mon-model", activeModel); }, [activeModel]);
+  useEffect(() => { const t = profile?.settings?.theme; if (t) setTheme(t); }, [profile?.settings?.theme, setTheme]);
+
+  const [effortPick, setEffort] = useState<EffortId>(() => (localStorage.getItem("mon-effort") as EffortId) || "medio");
+  const allowedEfforts = effortsForPlan(user ? plan : "free");
+  const effort: EffortId = allowedEfforts.includes(effortPick) ? effortPick : "medio";
+  useEffect(() => { localStorage.setItem("mon-effort", effortPick); }, [effortPick]);
+  // Sandbox: IA personalizada activa para la próxima conversación (las conversaciones guardan con qué IA se crearon).
+  const [agent, setAgent] = useState<Pick<AgentDoc, "id" | "name" | "emoji" | "color" | "description" | "starters"> | null>(null);
+  const chats = useChats(rawUser?.uid, activeModel, ensureUser, effort, agent?.id, aiMode);
+  const activeChat = chats.chats.find(c => c.id === chats.activeId);
+  const chatAgent = activeChat?.agentId ? { id: activeChat.agentId, name: activeChat.agentName ?? "IA personalizada", emoji: activeChat.agentEmoji ?? "🤖", color: "", description: "", starters: [] } : chats.activeId ? null : agent;
+  // Uso de mensajes: se carga al entrar para avisar antes de llegar al límite.
+  useEffect(() => { if (user) call.getMyUsage().then(u => { if (u.usage) chats.setUsage(u.usage); }).catch(() => undefined); else chats.setUsage(null); }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (guest && chats.guestLeft === null) call.getMyUsage().then(u => { if (typeof u.guestLeft === "number") chats.setGuestLeft(u.guestLeft); }).catch(() => undefined); }, [guest]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadUsage = useCallback(() => { if (user) call.getMyUsage().then(setUsage).catch(() => setUsage(null)); else setUsage(null); }, [user]);
+  useEffect(() => { if (tab === "settings") loadUsage(); }, [tab, loadUsage]);
+
+  /** Comandos con «/»: cambian la app en este dispositivo; nada se envía a la IA. Devuelve el texto del aviso. */
+  function runCommand(name: string, arg: string): string {
+    const a = arg.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const pick = <T extends string>(opts: readonly T[], label: string): T => { const v = opts.find(o => o === a); if (!v) throw new Error(`Escribe /${name} seguido de: ${opts.join(", ")}${label}.`); return v; };
+    switch (name) {
+      case "nuevo": chats.setActiveId(null); setAgent(null); setTab("chat"); return "Conversación nueva.";
+      case "sandbox": setTab("sandbox"); return "";
+      case "modelo": {
+        const m = allowed.find(x => x.toLowerCase() === a) ?? allowed.find(x => x.toLowerCase().startsWith(a));
+        if (!a || !m) throw new Error(`Modelos disponibles en tu plan: ${allowed.join(", ")}.`);
+        setModel(m); return `Modelo: ${m}.`;
+      }
+      case "esfuerzo": { const e = pick(["bajo", "medio", "alto", "maximo"] as const, ""); if (!allowedEfforts.includes(e)) throw new Error(`El esfuerzo ${e} no está en tu plan. Puedes usar: ${allowedEfforts.join(", ")}.`); setEffort(e); return `Esfuerzo: ${e === "maximo" ? "máximo" : e}.`; }
+      case "tema": { const t = pick(["claro", "oscuro", "auto"] as const, ""); setTheme(t === "claro" ? "light" : t === "oscuro" ? "dark" : "system"); return `Tema: ${t}.`; }
+      case "color": { const c = pick(["mon", "cian", "violeta", "verde", "rosa", "naranja"] as const, ""); setPrefs({ accent: c }); return `Color: ${c}.`; }
+      case "pelaje": { const f = pick(["blanco", "beige", "chocolate"] as const, ""); setPrefs({ fur: f }); return `Pelaje de los conejitos: ${f}.`; }
+      case "letra": { const l = pick(["normal", "grande"] as const, ""); setPrefs({ size: l }); return `Letra ${l}.`; }
+      case "fondo": { const f = pick(["futurista", "liso"] as const, ""); setPrefs({ fx: f === "liso" ? "off" : "on" }); return `Fondo ${f}.`; }
+      case "pantalla": if (!fsSupported) throw new Error("Tu navegador no permite pantalla completa aquí."); toggleFs(); return fsOn ? "Saliste de pantalla completa." : "Pantalla completa.";
+      case "code": setTab("code"); return ""; case "pics": setTab("pics"); return ""; case "stickys": setTab("stickys"); return "";
+      case "juegos": setTab("games"); return ""; case "planes": setTab("plans"); return ""; case "config": setTab("settings"); return "";
+      case "uso": {
+        const u = chats.usage;
+        if (!user) return chats.guestLeft !== null ? `Sin cuenta te quedan ${chats.guestLeft} mensajes.` : "Sin cuenta tienes 15 mensajes. Inicia sesión para tener más.";
+        if (!u) return "Aún no hay datos de uso. Envía un mensaje e inténtalo de nuevo.";
+        return u.unlimited ? `Tu plan no tiene límite de mensajes. Hoy llevas ${u.day}.` : `Hoy: ${u.day} de ${u.perDay} · Este mes: ${u.month} de ${u.perMonth} · Te quedan ${u.left}.`;
+      }
+      case "renombrar": if (!chats.activeId) throw new Error("Primero abre una conversación."); if (!arg) throw new Error("Escribe /renombrar seguido del título."); void chats.rename(chats.activeId, arg); return "Conversación renombrada.";
+      case "borrar": if (!chats.activeId) throw new Error("No hay una conversación abierta."); if (confirm("¿Borrar esta conversación? No se puede deshacer.")) { void chats.remove(chats.activeId); return "Conversación borrada."; } return "";
+    }
+    throw new Error("Comando desconocido. Escribe /ayuda para ver la lista.");
+  }
+
+  async function doLogin() { try { setAuthError(null); await login(); } catch (e) { setAuthError(e); } }
+  const firstName = (user?.displayName ?? "").split(" ")[0];
+
+  return <div className="app-shell">
+    <Sidebar user={user} localMode={aiMode === "computer"} tab={tab} setTab={setTab} open={drawer} close={() => setDrawer(false)}
+      chats={chats.chats} activeId={chats.activeId} onSelect={chats.setActiveId} onNew={() => chats.setActiveId(null)}
+      onRename={(id, t) => void chats.rename(id, t)} onDelete={id => void chats.remove(id)} onLogin={() => void doLogin()} onLogout={() => void logout()}/>
+    <main className="main">
+      <header className="topbar">
+        <button className="ghost menu-btn" onClick={() => setDrawer(true)} aria-label="Abrir menú"><Menu size={20}/></button>
+        <div className="top-title"><span className={`status-dot${online ? "" : " off"}`}/> <b className="pixel">Mon IA</b> <span className="muted">/ {TITLES[tab]}</span></div>
+        <div className="top-actions">{!online && <span className="offline"><WifiOff size={14}/> Sin conexión</span>}
+          <button className="ghost small" onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")} aria-label={resolvedTheme === "dark" ? "Modo claro" : "Modo oscuro"} title={resolvedTheme === "dark" ? "Modo claro" : "Modo oscuro"}>{resolvedTheme === "dark" ? <Sun size={16}/> : <Moon size={16}/>}</button>
+          {fsSupported && !installed && <button className="ghost small" onClick={toggleFs} aria-label={fsOn ? "Salir de pantalla completa" : "Pantalla completa"} title={fsOn ? "Salir de pantalla completa" : "Pantalla completa"}>{fsOn ? <Minimize size={16}/> : <Maximize size={16}/>}</button>}</div>
+      </header>
+      {isAdmin && <button className="admin-dot" aria-label="Acceso privado" onClick={() => setGate(adminRemembered(user?.uid) ? "panel" : "phrase")}/>}
+      {!firebaseConfigured && <div className="notice"><Shield size={16}/> Firebase todavía no está configurado: sigue los pasos del README (archivo .env).</div>}
+      {pub.maintenance.active && <div className="site-banner maint" role="status"><Wrench size={15}/><span>{pub.maintenance.message}{isAdmin ? " (como administrador puedes seguir usando Mon IA)" : ""}</span></div>}
+      {pub.announcement.active && pub.announcement.text && hiddenNote !== pub.announcement.text && <div className={`site-banner ${pub.announcement.level}`} role="status"><Megaphone size={15}/><span>{pub.announcement.text}</span>
+        <button className="ghost small" onClick={() => { localStorage.setItem("mon-hide-note", pub.announcement.text); setHiddenNote(pub.announcement.text); }} aria-label="Cerrar aviso">✕</button></div>}
+      {authError ? <div className="top-error"><ErrorCard error={authError} onClose={() => setAuthError(null)} onLogin={() => void doLogin()}/></div> : null}
+      {!ready ? <div className="content-view"><p className="muted">Cargando…</p></div> : <div className="view-anim" key={tab}>
+        {tab === "chat" && <ChatView uid={user?.uid ?? null} onGenerateImage={async prompt => { if (!user) { await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!user) { void doLogin(); return; } void import("./lib/codeProjects").then(m => m.createProject(user.uid, name || "Artefacto", files)).then(id => { localStorage.setItem("mon-code-current", id); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} onCommand={runCommand} usage={chats.usage} status={chats.status} isAdmin={isAdmin} signedIn={!!user} guest={!user && aiMode !== "computer"} guestLeft={chats.guestLeft} canChat={firebaseConfigured || aiMode === "computer"} localMode={aiMode === "computer"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
+          sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={chats.send} onRegenerate={() => void chats.regenerate()}
+          onEdit={(id, t) => void chats.edit(id, t)} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} onLogin={() => void doLogin()} onUpgrade={() => setTab("plans")}
+          initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`}/>}
+        {tab === "code" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonCode uid={user?.uid ?? null} plan={plan} dark={resolvedTheme === "dark"} onLogin={() => void doLogin()} onPlans={() => setTab("plans")}/></Suspense>}
+        {tab === "pics" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonPics uid={user?.uid ?? null} onLogin={() => void doLogin()} onPlans={() => setTab("plans")}/></Suspense>}
+        {tab === "sandbox" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Sandbox uid={user?.uid ?? null} plan={plan} onLogin={() => void doLogin()}
+          onUse={a => { setAgent(a); if (modelsForPlan(plan).includes(a.model)) setModel(a.model); if (effortsForPlan(plan).includes(a.effort as EffortId)) setEffort(a.effort as EffortId); chats.setActiveId(null); setTab("chat"); }}/></Suspense>}
+        {tab === "stickys" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonStickys uid={user?.uid ?? null} onLogin={() => void doLogin()} onPlans={() => setTab("plans")}/></Suspense>}
+        {tab === "arduino" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando laboratorio Arduino…</p></div>}><ArduinoLab dark={resolvedTheme === "dark"} aiMode={aiMode} model={activeModel} effort={effort}/></Suspense>}
+        {tab === "games" && <GamesView signedIn={!!user} onLogin={() => void doLogin()}
+          onAsk={prompt => { setTab("chat"); void chats.startNew(prompt); }}/>}
+        {tab === "plans" && <PlansView user={user} activePlan={plan} expires={profile?.planExpiresAt?.toMillis?.()} onLogin={() => void doLogin()}/>}
+        {tab === "settings" && <SettingsView user={user} profile={profile} theme={theme} setTheme={setTheme} prefs={prefs} setPrefs={setPrefs} usage={usage} reloadUsage={loadUsage} isAdmin={isAdmin} aiMode={aiMode} setAiMode={setAiMode}/>}
+      </div>}
+    </main>
+    <Suspense fallback={null}>
+      {gate === "phrase" && <AdminGate onOpen={() => { rememberAdmin(user?.uid); setGate("panel"); }} onClose={() => setGate("closed")}/>}
+      {gate === "panel" && <AdminPanel onClose={() => setGate("closed")}/>}
+    </Suspense>
+  </div>;
+}

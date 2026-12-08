@@ -1,0 +1,70 @@
+// Ajustes en vivo (config/public, visible para todos) y catálogo de claves que se pueden guardar en el panel.
+// Lógica pura: sin Firebase, para poder probarla.
+
+export interface SpecialInteraction {
+  id: string; enabled: boolean; trigger: string; match: "contains" | "question" | "starts";
+  title: string; note: string; appearance: "card" | "sticky" | "paper"; imagePosition: "top" | "side"; imageUrl: string; audioUrl: string; videoUrl: string; audioFadeInMs: number; audioFadeOutMs: number; videoFadeInMs: number; videoFadeOutMs: number;
+  buttons: { label: string; prompt: string }[];
+}
+export interface PublicConfig {
+  announcement: { active: boolean; text: string; level: "info" | "warn" | "ok" };
+  maintenance: { active: boolean; message: string };
+  suggestions: { label: string; prompt: string }[];
+  interactions: SpecialInteraction[];
+  imageLibrary: { id: string; name: string; url: string }[];
+  images: { enabled: boolean; stickys: boolean; perDayGlobal: number; defaultModel: "Mon-2.4-Picture" | "Mon-2.4-Picture-Edit"; promptGuidance: string };
+  guests: { enabled: boolean; messages: number; ipPerDay: number };
+  code: { agent: boolean; instructions: string };
+  apps: { publish: boolean };
+}
+export const DEFAULT_CONFIG: PublicConfig = {
+  announcement: { active: false, text: "", level: "info" },
+  maintenance: { active: false, message: "Estamos mejorando Mon IA. Vuelve en unos minutos." },
+  suggestions: [],
+  interactions: [],
+  imageLibrary: [],
+  images: { enabled: true, stickys: true, perDayGlobal: 150, defaultModel: "Mon-2.4-Picture", promptGuidance: "" },
+  guests: { enabled: true, messages: 15, ipPerDay: 30 },
+  code: { agent: true, instructions: "" },
+  apps: { publish: true }
+};
+const num = (v: unknown, def: number, min: number, max: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def; };
+const bool = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
+const text = (v: unknown, def: string, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : def);
+
+/** Mezcla lo guardado con los valores por defecto y lo valida (nunca confía en el documento). */
+export function normalizeConfig(raw: unknown, env: Partial<Record<string, string | undefined>> = {}): PublicConfig {
+  const r = (raw ?? {}) as Record<string, Record<string, unknown> | unknown[] | undefined>;
+  const o = <T extends object>(k: string) => ((r[k] && !Array.isArray(r[k]) ? r[k] : {}) as Record<string, unknown>) as T & Record<string, unknown>;
+  const D = DEFAULT_CONFIG;
+  const a = o<object>("announcement"), m = o<object>("maintenance"), i = o<object>("images"), g = o<object>("guests"), c = o<object>("code"), p = o<object>("apps");
+  return {
+    announcement: { active: bool(a.active, false), text: text(a.text, "", 300), level: (["info", "warn", "ok"] as const).includes(a.level as "info") ? (a.level as "info") : "info" },
+    maintenance: { active: bool(m.active, false), message: text(m.message, D.maintenance.message, 300) || D.maintenance.message },
+    suggestions: (Array.isArray(r.suggestions) ? r.suggestions : []).map(s => ({ label: text((s as Record<string, unknown>)?.label, "", 60), prompt: text((s as Record<string, unknown>)?.prompt, "", 400) })).filter(s => s.label && s.prompt).slice(0, 6),
+    imageLibrary: (Array.isArray(r.imageLibrary) ? r.imageLibrary : []).slice(0, 40).map(v => { const x = (v && typeof v === "object" ? v : {}) as Record<string, unknown>; const url = text(x.url, "", 1000); return { id: text(x.id, "", 80), name: text(x.name, "Imagen", 100), url: /^https:\/\//i.test(url) ? url : "" }; }).filter(x => x.id && x.url),
+    interactions: (Array.isArray(r.interactions) ? r.interactions : []).slice(0, 20).map((v, n) => {
+      const x = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+      const buttons = Array.isArray(x.buttons) ? x.buttons.slice(0, 4).map(b => { const z = (b && typeof b === "object" ? b : {}) as Record<string, unknown>; return { label: text(z.label, "", 40), prompt: text(z.prompt, "", 300) }; }).filter(b => b.label && b.prompt) : [];
+      return { id: text(x.id, `interaction-${n}`, 60), enabled: bool(x.enabled, true), trigger: text(x.trigger, "", 120), match: (x.match === "question" || x.match === "starts" ? x.match : "contains") as SpecialInteraction["match"], title: text(x.title, "", 100), note: text(x.note, "", 1000), appearance: (x.appearance === "sticky" || x.appearance === "paper" ? x.appearance : "card") as SpecialInteraction["appearance"], imagePosition: (x.imagePosition === "side" ? "side" : "top") as SpecialInteraction["imagePosition"], imageUrl: text(x.imageUrl, "", 1000), audioUrl: text(x.audioUrl, "", 1000), videoUrl: text(x.videoUrl, "", 1000), audioFadeInMs: num(x.audioFadeInMs, 0, 0, 30000), audioFadeOutMs: num(x.audioFadeOutMs, 0, 0, 30000), videoFadeInMs: num(x.videoFadeInMs, 0, 0, 30000), videoFadeOutMs: num(x.videoFadeOutMs, 0, 0, 30000),  buttons };
+    }).filter(x => x.trigger),
+    images: { enabled: bool(i.enabled, true), stickys: bool(i.stickys, true), perDayGlobal: num(i.perDayGlobal, Number(env.MON_IMAGES_PER_DAY ?? D.images.perDayGlobal), 0, 5000), defaultModel: i.defaultModel === "Mon-2.4-Picture-Edit" ? "Mon-2.4-Picture-Edit" : "Mon-2.4-Picture", promptGuidance: text(i.promptGuidance, "", 1200) },
+    guests: { enabled: bool(g.enabled, true), messages: num(g.messages, Number(env.MON_GUEST_MESSAGES ?? D.guests.messages), 0, 200), ipPerDay: num(g.ipPerDay, Number(env.MON_GUEST_IP_PER_DAY ?? D.guests.ipPerDay), 0, 2000) },
+    code: { agent: bool(c.agent, true), instructions: text(c.instructions, "", 3000) },
+    apps: { publish: bool(p.publish, true) }
+  };
+}
+
+/** Claves que se pueden guardar desde el panel (además de en Vercel). Las de Firebase y el UID de creador NO: son la raíz de la seguridad. */
+export const PANEL_SECRETS: { name: string; label: string; help: string; url: string }[] = [
+  { name: "GEMINI_API_KEY", label: "Google Gemini", help: "La IA principal (texto e imágenes que se analizan).", url: "https://aistudio.google.com/apikey" },
+  { name: "GROQ_API_KEY", label: "Groq", help: "Proveedor extra gratuito, muy rápido.", url: "https://console.groq.com/keys" },
+  { name: "CEREBRAS_API_KEY", label: "Cerebras", help: "Proveedor extra gratuito.", url: "https://cloud.cerebras.ai" },
+  { name: "SAMBANOVA_API_KEY", label: "SambaNova", help: "Proveedor extra gratuito.", url: "https://cloud.sambanova.ai" },
+  { name: "OPENROUTER_API_KEY", label: "OpenRouter", help: "Solo se usan sus modelos «:free».", url: "https://openrouter.ai/keys" },
+  { name: "CLOUDFLARE_ACCOUNT_ID", label: "Cloudflare: Account ID", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com" },
+  { name: "CLOUDFLARE_AI_TOKEN", label: "Cloudflare: token de Workers AI", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com/profile/api-tokens" }
+];
+export const isPanelSecret = (n: unknown): n is string => typeof n === "string" && PANEL_SECRETS.some(s => s.name === n);
+/** «AIzaSy…» → «••••••••3f9K»: nunca se devuelve una clave completa al navegador. */
+export const mask = (v: string) => (v ? `••••••••${v.slice(-4)}` : "");

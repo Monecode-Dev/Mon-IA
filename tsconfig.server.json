@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "NodeNext", "moduleResolution": "NodeNext", "lib": ["ES2022"],
+    "types": ["node"], "strict": true, "skipLibCheck": true, "noEmit": true, "esModuleInterop": true
+  },
+  "include": ["server", "api"],
+  "exclude": ["server/files.test.ts", "server/commands.test.ts", "server/pwa.test.ts"]
+}

@@ -1,0 +1,53 @@
+import { useState, type ReactNode } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Check, Copy, ImagePlus } from "lucide-react";
+import PollWidget from "./PollWidget";
+import InteractionCard from "./InteractionCard";
+import type { SpecialInteraction } from "../lib/publicConfig";
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [done, setDone] = useState(false);
+  return <div className="codeblock">
+    <div className="codebar"><span>{lang.includes(":") ? <><b>{lang.slice(lang.indexOf(":") + 1)}</b> · {lang.slice(0, lang.indexOf(":"))}</> : lang || "código"}</span>
+      <button className="ghost small" onClick={() => { void navigator.clipboard.writeText(code).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }); }}>
+        {done ? <><Check size={13}/> Copiado</> : <><Copy size={13}/> Copiar</>}
+      </button></div>
+    <pre><code>{code}</code></pre>
+  </div>;
+}
+
+// react-markdown NO renderiza HTML crudo por defecto: el contenido del modelo no puede inyectar scripts.
+function MonImageRequest({ raw, onGenerate }: { raw: string; onGenerate?: (prompt: string) => void | Promise<boolean> }) {
+  const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
+  let data: { prompt?: string } = {};
+  try { data = JSON.parse(raw); } catch { return <CodeBlock lang="mon-image · JSON no válido" code={raw}/>; }
+  const prompt = typeof data.prompt === "string" ? data.prompt.trim().slice(0, 1000) : "";
+  if (!prompt) return <CodeBlock lang="mon-image · falta prompt" code={raw}/>;
+  return <div className="mon-image-request"><b><ImagePlus size={16}/> Solicitud para Mon Pics</b><p>{prompt}</p><button className="primary small" disabled={!onGenerate || busy || done} onClick={async () => { setBusy(true); try { const result = await onGenerate?.(prompt); if (result !== false) setDone(true); } finally { setBusy(false); } }}>{done ? "Imagen creada" : "Crear imagen con Mon Pics"}</button></div>;
+}
+
+export default function Markdown({ text, onAction, onGenerateImage }: { text: string; onAction?: (prompt: string) => void; onGenerateImage?: (prompt: string) => void | Promise<boolean> }) {
+  return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}
+    components={{
+      a: ({ href, children }) => /^https?:\/\//i.test(href ?? "") ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <>{children}</>,
+      img: ({ src, alt }) => /^(https:\/\/|data:image\/(?:png|jpe?g|webp|gif);base64,)/i.test(src ?? "") ? <img className="md-image" src={src} alt={alt ?? "Imagen"} loading="lazy"/> : null,
+      pre: ({ children }) => <>{children}</>,
+      code: ({ className, children }) => {
+        const code = String(children).replace(/\n$/, "");
+        const lang = /language-(\S+)/.exec(className ?? "")?.[1];
+        if (lang === "mon-poll") return <PollWidget raw={code} onAction={onAction}/>;
+        if (lang === "mon-image") return <MonImageRequest raw={code} onGenerate={onGenerateImage}/>;
+        if (lang === "mon-card") {
+          try {
+            const x = JSON.parse(code) as Partial<SpecialInteraction>;
+            const validUrl = (v: unknown) => { if (typeof v !== "string") return ""; try { const u = new URL(v); return u.protocol === "https:" ? u.href : ""; } catch { return ""; } };
+            const buttons = Array.isArray(x.buttons) ? x.buttons.slice(0, 4).filter(b => b && typeof b.label === "string" && typeof b.prompt === "string") : [];
+            const card: SpecialInteraction = { id: "ai-card", enabled: true, trigger: "", match: "contains", title: typeof x.title === "string" ? x.title.slice(0, 100) : "", note: typeof x.note === "string" ? x.note.slice(0, 1000) : "", appearance: x.appearance === "sticky" || x.appearance === "paper" ? x.appearance : "card", imagePosition: x.imagePosition === "side" ? "side" : "top", imageUrl: validUrl(x.imageUrl), audioUrl: validUrl(x.audioUrl), videoUrl: validUrl(x.videoUrl), audioFadeInMs: Number.isFinite(x.audioFadeInMs) ? Math.min(30000, Math.max(0, Number(x.audioFadeInMs))) : 0, audioFadeOutMs: Number.isFinite(x.audioFadeOutMs) ? Math.min(30000, Math.max(0, Number(x.audioFadeOutMs))) : 0, videoFadeInMs: Number.isFinite(x.videoFadeInMs) ? Math.min(30000, Math.max(0, Number(x.videoFadeInMs))) : 0, videoFadeOutMs: Number.isFinite(x.videoFadeOutMs) ? Math.min(30000, Math.max(0, Number(x.videoFadeOutMs))) : 0,  buttons };
+            return <InteractionCard rule={card} onSend={onAction}/>;
+          } catch { return <CodeBlock lang="mon-card · JSON no válido" code={code}/>; }
+        }
+        return lang || code.includes("\n") ? <CodeBlock lang={lang ?? ""} code={code}/> : <code className="inline">{children as ReactNode}</code>;
+      }
+    }}>{text}</ReactMarkdown></div>;
+}

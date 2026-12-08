@@ -1,0 +1,16 @@
+{
+  "indexes": [
+    { "collectionGroup": "manualPaymentRequests", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "ASCENDING" }] },
+    { "collectionGroup": "userUsage", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "day", "order": "ASCENDING" }, { "fieldPath": "messages", "order": "DESCENDING" }] }
+  ],
+  "fieldOverrides": [
+    { "collectionGroup": "chats", "fieldPath": "updatedAt",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION_GROUP" }
+      ] }
+  ]
+}

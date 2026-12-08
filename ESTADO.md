@@ -1,0 +1,238 @@
+# Estado del proyecto Mon IA (v1.6.8)
+
+## Novedades v1.6 — //adminMon// y panel sin redeploy
+- ✅ `//adminMon//` en el chat abre el panel (frase una vez por dispositivo, 30 días; nunca se envía a la IA).
+- ✅ Claves de API guardadas en el panel (`secrets/providers`, ilegible para cualquier navegador; Vercel tiene prioridad). Frase del panel guardada solo como huella SHA-256.
+- ✅ Configuración en vivo (`config/public`): aviso, mantenimiento, Mon Pics/Stickys, tope global de imágenes, invitados, agente de Mon Code, publicar apps, sugerencias.
+- ✅ Pestañas nuevas: Manual y instalación (estado, claves, Vercel, reglas/índices de Firebase, guía, notas), Configuración, Apps publicadas.
+- ✅ Pruebas: 77 unitarias, 24 de reglas, e2e panel 23, navegador 13 (escritorio y móvil), y se repitieron todas las anteriores sin fallos.
+
+
+## Novedades v0.5 — Lista para publicar (Vercel + Firebase)
+- ✅ **`PUBLICAR.md`**: guía paso a paso para publicar (Firebase + Vercel), con lista de revisión y soluciones a errores comunes.
+- ✅ **Funciones en Node 24.** Antes usaban Node 20, que Google dejó de admitir el 30 oct 2026: no se habrían podido desplegar. Todas las pruebas se repitieron con Node 24.
+- ✅ **`vercel.json`**: rutas de la app, caché de un año para archivos con huella, el service worker siempre fresco y cabeceras de seguridad (nosniff, anti-iframe, HSTS, permisos de cámara/micrófono bloqueados; compatible con el inicio de sesión con Google en ventana emergente).
+- ✅ **Carga más ligera**: el código se divide en partes (React, Firebase, Markdown, panel) y ya no aparece el aviso de paquete demasiado grande.
+- ✅ Si una pantalla falla, aparece «Algo salió mal · Recargar» en vez de una página en blanco. Metadatos para compartir el enlace (título, descripción e imagen).
+- ✅ **Hacerte administrador con un botón** (Configuración → Cuenta), sin usar la consola de Google Cloud. Probado: la cuenta del creador se activa y cualquier otra cuenta es rechazada por el servidor.
+- ✅ Panel del administrador **en celular**: ocupa toda la pantalla y ya no se sale por la derecha; al abrir una conversación se oculta la lista. Las respuestas se ven con formato (negritas, código).
+- ✅ Revisión en navegador real a 390 px (chat, menú, planes, panel) y escritorio, sin errores de consola.
+- ⚠️ Vercel Hobby (gratis) es solo para uso no comercial: si cobras los planes, Vercel te pide el plan Pro. Alternativa: Firebase Hosting (ya configurado).
+- ⛔ Sigue faltando probarlo con tu proyecto real de Firebase y tus claves (pasos de `PUBLICAR.md`).
+
+
+Leyenda: ✅ terminado y probado · 🟡 escrito, compila, pero NO probado contra Firebase/proveedores reales · ⏳ pendiente · ⛔ bloqueado por datos/credenciales tuyas · 🧪 escrito pero sin compilar todavía
+
+## Límites por plan (v0.4)
+| Plan | Mensajes/día | Mensajes/mes | Caracteres por mensaje | Tokens por respuesta |
+|---|---|---|---|---|
+| Gratis | 30 | 600 | 8 000 | 1 024 |
+| Pro | 300 | 8 000 | 24 000 | 4 096 |
+| Coding | 600 | 15 000 | 32 000 | 8 192 |
+| **Max** | **ilimitados** | **ilimitados** | 40 000 | 8 192 |
+- ✅ Se editan en el panel → Consumo → «Límites de mensajes por plan» (casilla «Mensajes ilimitados» por plan). Probado con emuladores.
+- ⚠️ Si ya habías guardado límites en `config/planLimits`, esos valores mandan sobre estos: revísalos en el panel.
+- ⚠️ Los límites gratuitos de los proveedores siguen aplicando a todos. Un usuario Max muy activo puede agotar la cuota gratuita del día de un modelo para los demás; vigílalo en «Consumo».
+
+## Novedades v0.4 — Panel del creador: buscador, modo operador y consumo
+- ✅ **Buscador global** (panel → «Buscar»): proveedores, modelos reales y su consumo de hoy, modelos Mon-* y a qué están conectados, usuarios (inicio de correo/usuario/nombre o UID exacto), conversaciones, juegos, códigos y auditoría, con atajos a cada sección.
+- ✅ **Modo operador** (panel → «Conversaciones»): ves las conversaciones en vivo, qué modelo Mon eligió el usuario y qué proveedor/modelo real respondió cada mensaje. «Tomar control» → contestas tú; los mensajes del usuario no van a la IA ni gastan cuota. «Devolver a Mon IA» → la IA contesta lo pendiente con todo el contexto. Al salir de la conversación, cerrar el panel o la pestaña se devuelve sola; si el navegador se cierra de golpe, la IA retoma en ≤ 90 s. Solo un administrador a la vez por conversación. Inicio y fin quedan en la auditoría.
+- ✅ **Transparencia**: tus mensajes aparecen como «👤 Equipo Mon» y el usuario ve un aviso mientras lo atiendes. El pie del chat dice que el equipo puede revisar y atender conversaciones. (Hacerlo pasar por la IA sin avisar no se implementó: ver nota al final.)
+- ✅ **Consumo** (panel → «Consumo»): barras de solicitudes/día, tokens/día y solicitudes/minuto de cada modelo real contra los límites gratuitos que declaraste; usuarios con más mensajes hoy; editor de límites de mensajes por plan.
+- ✅ **Sin límite**: tú (administrador) usas todos los modelos sin tope de mensajes. Puedes marcar a cualquier usuario «Sin límite de mensajes» (pestaña Usuarios). Los límites gratuitos de los proveedores se siguen respetando siempre: quitarlos implicaría pagar.
+- ✅ Modo emulador para desarrollo (`VITE_USE_EMULATORS=true` + `firebase emulators:start`).
+- ✅ **Probado de verdad** (6 dic 2026): 36/36 pruebas de funciones, 14/14 de reglas, **20 comprobaciones de extremo a extremo** con los emuladores de Auth/Firestore/Functions y un proveedor de IA simulado (tomar control, responder, devolver, caducidad de 90 s, dos administradores, sin límite, consumo, auditoría) y recorrido en navegador real del panel y del chat sin errores de consola.
+- ⚠️ Antes de usarlo en producción: `firebase deploy --only firestore:rules,firestore:indexes,functions`. Los índices nuevos (conversaciones de todos los usuarios y consumo por día) tardan unos minutos en crearse.
+- ℹ️ Los contadores anteriores a v0.4 no tienen el campo de día: la pestaña Consumo empieza a mostrar datos desde el primer mensaje tras desplegar.
+
+## Novedades v0.3 — Recomendador de juegos y pulido de la IA
+- 🟡 **Catálogo de juegos del clan** (colección `games`): lo cargas tú en el panel → pestaña «Juegos» (formulario o importación JSON; ver `juegos.ejemplo.json`). Borradores invisibles para todos.
+- ✅ **Mon IA recomienda juegos**: el servidor inyecta el catálogo publicado en el prompt (`functions/src/games.ts`, caché de 60 s, máximo 60 juegos / 9 000 caracteres para cuidar la cuota gratuita). Recomienda 1–3 juegos con el porqué y el enlace; **nunca inventa** juegos ni enlaces; si el catálogo está vacío lo dice.
+- 🟡 **Página «Juegos del clan»**: tarjetas con portada, estado (beta/en desarrollo), géneros y plataformas, búsqueda, filtro por género, botón «Jugar» y «Pregúntale a Mon», y atajos de ánimo («Algo rápido», «Con amigos», «Sorpréndeme»…) que abren un chat nuevo.
+- ✅ **Prompt del sistema reescrito**: estilo más claro (respuestas al grano, una sola pregunta si algo es ambiguo, emojis con moderación), usa el nombre de pila del usuario (limpiado), no se presenta como otro asistente y protege sus instrucciones.
+- 🟡 **Chat**: sugerencias de inicio, caja de texto que crece sola, Enter no envía mientras se compone un acento/IME.
+- ✅ Reglas: `games` legible si está publicado; escritura solo admin con validación (título, estado, enlaces `https`). Pruebas nuevas en `functions/src/games.test.ts` y `tests/rules.test.ts`.
+- ✅ **Verificado (6 dic 2026)**: `npm run build` sin errores, `tsc` de funciones sin errores, **27/27** pruebas de funciones y **12/12** pruebas de reglas en el emulador (incluidas las de `games`). 🟡 Las pantallas de juegos y chat siguen sin probarse con un proyecto Firebase real.
+- ⛔ **Faltan tus juegos**: Mon IA no conoce ninguno hasta que los cargues.
+
+## Qué se ejecutó de verdad
+- ✅ `npm run build` (TypeScript estricto + Vite): sin errores. Funciones: `tsc` sin errores.
+- ✅ 17 pruebas automáticas del backend (enrutador gratuito, cuotas, 402/429, OpenRouter `:free`, planes cumulativos, vencimiento de planes, streaming SSE).
+- ✅ Interfaz abierta en un navegador real (escritorio y móvil, 390 px): sin errores de consola; menú móvil funciona.
+- 🟡 **No se ejecutó**: login con Google, chat real con streaming, subida de foto, panel admin con datos, funciones desplegadas. Requieren tu proyecto Firebase y tus claves.
+- ✅ **Pruebas de reglas (`tests/rules.test.ts`)**: 12/12 en el emulador de Firestore/Storage (el emulador también compila las reglas, así que no tienen errores de sintaxis).
+
+## Etapa 1 — Base y diseño
+- ✅ Estructura modular, modo oscuro/claro (se guarda por usuario), menú lateral, diseño móvil con menú deslizable, indicador de conexión, estados de error, animaciones suaves (respeta «reducir movimiento»).
+- ✅ PWA: manifest, service worker (solo estáticos propios; nunca Firebase ni respuestas de IA), iconos.
+- ⛔ **Logo**: los iconos actuales son un marcador de posición (una «M»). Falta tu archivo gráfico original; el texto «Mon IA» / «De Clan Peluche x Codemon Studios» ya está en el menú.
+
+## Etapa 2 — Cuentas y chat
+- 🟡 Login con Google, perfil sincronizado, nombre, nombre de usuario único (por función), foto de perfil.
+- 🟡 Chat: crear, renombrar, buscar, eliminar, historial en Firestore, streaming, Markdown con bloques de código y botón copiar, copiar respuestas, editar mensajes, regenerar, detener, selector de modelo bloqueado por plan.
+- 🟡 Seguridad de datos: el cliente no puede escribir mensajes, ni cambiar plan/rol/vencimiento/suspensión, ni tocar contadores de uso (reglas + funciones).
+- ⏳ Adjuntar fotos y documentos, analizar imágenes, generar archivos/imágenes/documentos descargables.
+
+## Etapa 3 — IA gratuita
+- ✅ Lógica del enrutador y protecciones de coste (ver README). 🟡 Adaptadores (Gemini, Groq, Cerebras, SambaNova, OpenRouter vía API compatible con OpenAI) y failover antes del primer token.
+- 🟡 Fichas por proveedor (límites, restricciones, fechas de verificación, estado), activar/desactivar, asignación Mon-* → modelos verificados, contadores por modelo y por usuario.
+- ⛔ **Límites gratuitos reales**: no se escribieron en el código porque no se pudieron verificar (Gemini solo los publica dentro de AI Studio; Groq indica que los suyos de la documentación son de referencia). Los introduces tú.
+- ⛔ **Identificadores de modelo**: ninguno está preasignado. Salen del botón «Verificar», que consulta el catálogo real del proveedor.
+- ⏳ Hugging Face y Cloudflare Workers AI (no integrados: no se verificó que sea imposible un cobro). Generación de imágenes gratuita.
+- ⚠️ Los **límites por plan** (mensajes/día, etc.) son valores iniciales propuestos por mí, no verificados contra cuotas reales. Se editan en `config/planLimits` de Firestore.
+
+## Administración y pagos
+- 🟡 Panel: proveedores, modelos Mon, pagos manuales, usuarios (buscar por correo, activar/retirar plan, suspender), códigos promocionales. Todo con verificación en servidor, auditoría (`auditLogs`) y rol por *custom claim*.
+- 🟡 Pagos manuales: la solicitud queda pendiente; tú confirmas indicando plan y **monto recibido** (debe cubrir el precio); queda registrado quién y cuándo; renovar suma días.
+- 🟡 Códigos promocionales: un uso por usuario, máximo de usos, expiración, activar/desactivar.
+- ⛔ Pagos automáticos (Recurrente, QPayPro, NeoNet…): no investigados ni integrados; necesitan que elijas pasarela y aportes credenciales.
+- ✅ Consumo por usuario y por modelo en el panel (v0.4). ⏳ Historial detallado, reembolsos, App Check obligatorio (la opción existe en el cliente pero no se exige en el servidor).
+
+## Pendiente completo (etapas siguientes)
+- ⏳ Proyectos (normales y de programación) · ⏳ **Mon Code** (necesita un entorno de ejecución aislado con límites de CPU/memoria/tiempo/red; no se simuló) · ⏳ Enciclopedia de Clan Peluche y comando `///Learn-New///` (con vista previa, contradicciones y versiones; sigue pendiente tu decisión sobre su modalidad) · ⏳ Cámara de Mone.
+- Mientras no exista la enciclopedia, Mon IA recibe la instrucción de **no inventar canon** y de decir que aún no tiene esa información.
+
+## Decisiones tuyas que necesito
+1. ¿Aceptas que las Cloud Functions requieren plan Blaze de Firebase (con presupuesto y alerta)? Sin funciones no hay chat seguro.
+2. Mostrar o no «vía proveedor · modelo» bajo cada respuesta (hoy se muestra, por transparencia: los nombres Mon-* son comerciales).
+3. Tu archivo de logo y la pasarela de pago elegida.
+
+## Nota sobre el modo operador
+Se pidió que el usuario no pudiera notar que responde una persona. No se implementó así: hacerse pasar por la IA ante usuarios (posiblemente menores) mientras una persona lee y contesta en secreto es engañoso, y en muchos países choca con leyes de protección de datos y de consumidores. La versión actual hace lo mismo en la práctica (tomas el control cuando quieras y lo devuelves a la IA) pero de forma transparente.
+
+
+## v1.1 — Enciclopedia de Clan Peluche y //learn// (probado)
+**Hecho y probado (emuladores + proveedor de IA simulado):**
+- Enciclopedia en Firestore (`knowledge`, `knowledge/{id}/versions`, `knowledgePrivate`, `knowledgeImages`, `knowledgeTrash`, `knowledgeProposals`): 23 categorías + propias, estados CANON/TEORÍA/PENDIENTE/ARCHIVADO, alias, etiquetas, relaciones, fuentes, notas privadas, imágenes, historial y restauración, papelera, importar/exportar JSON, auditoría.
+- Canon inicial ampliado y corregido: Sora no existe; los ocho maestros ya están identificados y ordenados. La enciclopedia completa de esta versión contiene 122 entradas.
+- Solo los creadores modifican el canon (servidor); las reglas impiden escribirlo desde el navegador.
+- Recuperación: antes de cada respuesta se buscan solo las entradas relevantes (nombre, alias, etiquetas, palabras, una capa de relaciones) para todos los modelos Mon; nunca se carga toda la enciclopedia. Lo archivado no se usa.
+- //learn// y ///Learn-New///: borrador con IA, vista previa editable, cambios y contradicciones señalados, confirmar como canon/teoría o cancelar; los usuarios solo proponen. Si la IA falla, el dato se guarda tal cual para revisarlo. Al actualizar nunca borra alias, etiquetas, relaciones ni fuentes.
+- Estados de trabajo reales en el chat («Consultando enciclopedia», «Escribiendo respuesta», «Preparando propuesta»).
+- Transiciones al cambiar de sección.
+- Pruebas: 55 unitarias, 18 de reglas, 25 de enciclopedia/learn, 17 de funciones, 9 de invitados, 6 de administradores; capturas de escritorio y celular sin errores de consola.
+
+**Pendiente (siguientes etapas):** archivos descargables (ZIP, PDF, DOCX, XLSX, PPTX…), Mon Code con proyectos de varios archivos, explorador, editor con resaltado y vista previa movible, agente de programación, IA personalizable (sandbox), adjuntar fotos en Mon Pics, panel de proyectos y archivos.
+**No se puede gratis (desactivado):** vídeos con IA — no hay una API de vídeo gratuita y legítima sin tarjeta; Firebase Storage — exige el plan Blaze.
+
+
+## v1.2–v1.3 — Comandos, Mon Stickys, Sandbox, archivos y Mon Code profesional (probado)
+- Comandos con «/» locales (no llegan a la IA): 23 comandos con autocompletado.
+- Mon Stickys: generación (Cloudflare, cupo compartido), recorte de fondo liso, contorno, texto, 8 animaciones; descarga PNG, WebP (WhatsApp) y GIF transparente.
+- Conejitos nuevos: Stickys (stickers pegados y mini stickers animados) y Chat (globo de texto y multitarea).
+- Sandbox de IA: IA propias con instrucciones, modelo Mon, esfuerzo e ideas para empezar; sus reglas no pueden saltarse las de Mon IA ni revelar proveedores.
+- Mon Pics: transformar una foto (modelo img2img de Cloudflare; probado con un Cloudflare simulado).
+- Archivos: detección de archivos con nombre en las respuestas, rutas seguras, ZIP con carpetas; exportación a PDF, DOCX, PPTX, XLSX, CSV, MD y TXT (verificados: los archivos abren con la firma correcta).
+- Mon Code: proyectos en Firestore (≤ ~750 KB), explorador (crear, renombrar/mover, copiar/pegar, duplicar, borrar, carpetas, búsqueda), editor CodeMirror (colores, números, buscar/reemplazar, autocompletar, errores de sintaxis), pestañas, vista previa a la izquierda/derecha/abajo/oculta, redimensionable, maximizable, celular/escritorio y en otra pestaña (siempre aislada), consola, historial con restauración, importar/exportar ZIP. Agente: plan, archivos completos, revisión por archivo (+/− líneas), cancela, y corrige errores de la consola (una vez automática).
+- Errores corregidos durante las pruebas: la revisión de errores del agente leía una consola antigua; el mensaje de éxito salía como advertencia; botones del celular desbordados.
+- Pruebas: 70 unitarias, 21 de reglas, 21 + 9 + 25 + 6 + 8 de extremo a extremo, y recorridos visuales sin errores de consola.
+
+**Pendiente o no posible gratis:** vídeos con IA (no hay API gratuita legítima); ejecución de código en servidor (solo navegador aislado); Firebase Storage (exige Blaze).
+**Dependencias:** `npm audit` marca avisos en partes que no se usan aquí (servidor gRPC de Firestore y lector de imágenes JXL/HEIF de pptxgenjs).
+
+
+## v1.4 — Editor de fotos, artefactos y apps instalables (probado)
+- Editor de Mon Pics (navegador): 8 ajustes, 12 filtros, 6 recortes, giro/volteo, texto con contorno, deshacer/rehacer, descargar PNG/JPG/WebP, guardar copia (servidor `savePicture`, máx. 300 por galería, sin cupo de IA).
+- IA en una zona: máscara pintada → modelo de relleno de Cloudflare (`stable-diffusion-v1-5-inpainting`); probado con Cloudflare simulado.
+- 20 estilos de creación + ideas al azar.
+- Artefactos en el chat (vista en vivo aislada, pantalla completa, abrir en Mon Code, publicar).
+- Apps publicadas en `/a/{id}` con manifiesto PWA (`GET /api/appManifest?id=`), marco aislado (comprobado: la app no puede leer la página de Mon IA), panel de información con instalar y compartir; volver a publicar un proyecto actualiza la misma dirección.
+- Pruebas: 70 unitarias, 22 de reglas, 21 + 9 + 25 + 6 + 9 + 8 + 10 de extremo a extremo; recorrido visual sin errores.
+- Corregido antes de entregar: la búsqueda de apps por proyecto habría pedido un índice nuevo en Firebase; ahora no hace falta.
+- Limitación: el ícono de las apps instaladas es el de Mon IA (el nombre y el color sí son de la app).
+
+
+## v1.5 — PWA descargables y apps publicadas con ícono propio (probado)
+- `src/lib/pwa.ts`: manifiesto, service worker sin conexión (versión según el contenido), inyección en index.html sin duplicar, LEEME; íconos PNG dibujados en el navegador.
+- Apps publicadas: íconos propios guardados con la app y servidos en `GET /api/appIcon?id=…&k=192|512|mask`; el manifiesto los usa.
+- Verificado con Chrome sobre la PWA descargada y servida en local: 0 errores de instalabilidad, íconos 200 image/png y la app abre sin internet.
+- Pruebas: 74 unitarias, 22 de reglas, 21 + 9 + 25 + 6 + 9 + 8 + 11 de extremo a extremo.
+
+## v1.6.2 — MonLocal Windows (prototipo de integración)
+- 🟡 Configuración de usuario: selector Nube / Local Computadora / Local Teléfono; la selección se guarda en el dispositivo.
+- 🟡 Configuración comprueba el servicio MonLocal local en `127.0.0.1:32145`; avisa que el chat principal aún no se enruta al motor local.
+- 🟡 Panel admin → MonLocal: habilitar función, Modo Ligero, descargas asistidas y asignación editable de los nueve alias Mon a IDs de modelos locales, con contexto y RAM mínima.
+- 🟡 Nuevo proyecto Electron `monlocal/`: app de escritorio y puente local limitado a loopback con `/health`, `/models` y `/chat`; origen web restringido.
+- ⏳ Pendiente: instalar/gestionar Ollama desde el instalador MonLocal con consentimiento, integrar el chat principal (historial, streaming y guardado local), asociar alias con config del administrador, descargar modelos por dispositivo, firmar/compilar instalador Windows y pruebas en Windows real.
+- ⏳ MonLocal Android todavía no implementado.
+- ⚠️ Esta entrega es código fuente de prototipo, no un instalador `.exe` terminado ni una función local lista para usuarios finales. No desplegar en producción todavía.
+
+
+## Prototipo v1.6.2 — MonLocal Arduino (🧪 pendiente de compilar/probar)
+- 🧪 Se añadió la pestaña **Arduino Local** con una guía paso a paso: instalación de Arduino CLI, conexión USB, selección de placa/puerto, instalación del core, edición/copia del sketch, compilación, carga confirmada y verificación del LED.
+- 🧪 Ejemplos incluidos: Blink con LED integrado, mensaje serial y botón en pin 2.
+- 🧪 Puente de escritorio: endpoints locales para comprobar Arduino CLI, detectar puertos, instalar cores permitidos y compilar/cargar sketches. Los comandos se ejecutan sin shell y con listas permitidas de placas/cores/puertos.
+- 🧪 Placas iniciales: UNO R3, Mega 2560, Nano ATmega328P y UNO R4 WiFi/Minima. ESP32 y otras placas todavía no están integradas.
+- ⏳ Falta empaquetar y probar el instalador de Windows en un PC real, verificar los cores y puertos con placas físicas, implementar monitor serial y ampliar soporte a ESP32/otras placas. Android sigue para la siguiente etapa.
+- ⚠️ La instalación de dependencias de esta sesión agotó el tiempo; no se pudo ejecutar `npm run build` ni generar un instalador `.exe`. No desplegar este prototipo en Vercel todavía.
+
+
+## v1.6.3 — Chat multimodal, Mon Pics configurable y Mon Code por modos
+
+- Chat: representación segura de imágenes Markdown y encuestas interactivas locales (`mon-poll`).
+- Enciclopedia: al preguntar por la apariencia de una ficha con imágenes, el servidor adjunta hasta dos imágenes a la respuesta guardada para mostrarlas en el chat.
+- Mon Pics: selector de modelo para generación (Flux Schnell) y transformación de fotos (Stable Diffusion img2img); el modo de edición requiere foto. Configuración de modelo predeterminado y guía de estilo desde el panel admin.
+- Mon Code: selector Automático/Crear/Corregir/Explicar/Optimizar y guía adicional configurable por el administrador.
+- Enciclopedia JSON: 68 entradas; se agregaron Kunan, Esferas de Poder, réplica física, máquinas expendedoras, prototipo Arduino y recolectores; se consolidó una ficha duplicada y se reparó la referencia de rangos.
+- Verificación pendiente en entorno con dependencias: `npm ci`, `npm run test:server` y `npm run build` no pudieron completarse en este entorno porque la instalación de paquetes agotó el tiempo. No se declara build ni pruebas completas.
+
+
+## 1.6.4 — Interacciones especiales
+- Panel de administración para definir reglas por frase, inicio de mensaje o pregunta.
+- Tarjetas de chat con notas, imágenes (arriba o al lado), audio, video y botones de acción.
+- Adjuntos desde el panel a Firebase Storage; se incluyen reglas `storage.rules`.
+- Las interacciones se leen desde `config/public` y se actualizan en vivo.
+- Pruebas añadidas a la normalización de configuración.
+
+
+## Novedades v1.6.5 — Biblioteca visual y encuestas conectadas
+- 🟡 Biblioteca de imágenes en Configuración: hasta 40 imágenes propias o importadas desde la enciclopedia, guardadas en Firebase Storage; se pueden seleccionar en reglas especiales.
+- 🟡 Mon IA recibe los nombres y URLs HTTPS de la biblioteca y puede usarlos en Markdown o tarjetas `mon-card` cuando sean pertinentes.
+- 🟡 Las reglas especiales mantienen activadores por frase, inicio o pregunta; las tarjetas pueden ser modernas, post-it u hoja, con imagen arriba/al lado, audio, video y botones.
+- 🟡 `mon-poll` permite enviar la selección a Mon IA para continuar la conversación; no crea resultados compartidos/globales.
+- ⚠️ Las URLs copiadas desde Chrome deben apuntar directamente a un archivo de imagen y permitir inserción externa.
+- 🧪 Tests/build no se han podido ejecutar en este entorno porque las dependencias npm no están instaladas.
+
+## 1.6.6 — Mon Pics en chat y transiciones de audio
+
+- Mon Pics queda disponible como herramienta del chat y conserva su pestaña/estudio independiente.
+- El chat permite generar con el texto del compositor; Mon IA puede emitir una tarjeta `mon-image` que solicita confirmación antes de gastar una generación.
+- Las imágenes generadas quedan en `users/{uid}/pics` y el historial almacena solo el ID de la imagen; el cliente la lee desde su propia galería. La función `generatePicture` crea el mensaje de chat con Admin SDK para respetar las reglas Firestore existentes.
+- Fade In/Out configurables independientemente para audio y para audio de vídeo, con rango 0–30 000 ms.
+- Verificación: transpile sintáctico TypeScript/TSX de los archivos fuente; falta instalación de dependencias para ejecutar build y Vitest completos.
+
+## 1.6.7 — Modo operador con multimedia + auditoría
+
+**Nuevo: en una conversación que tomaste («Tomar control»), puedes enviar todo lo que envía Mon IA y más:**
+- ✅ Texto con formato Markdown (negritas, listas, tablas, enlaces, imágenes por URL).
+- ✅ Fotos (botón o pegar con Ctrl+V), audio, video y cualquier archivo (PDF, ZIP, documentos…), hasta 10 por mensaje.
+  Con Firebase Storage se suben a `chat-attachments/{uid}/{chatId}/` (≤ 50 MB c/u). Sin Storage, las fotos se comprimen y los archivos pequeños (≤ ~550 KB en total) van dentro del mensaje; los archivos de texto/código se insertan como archivo descargable.
+- ✅ Encuestas (`mon-poll`), tarjetas con nota/imagen/audio/video/botones (`mon-card`), propuesta de imagen de Mon Pics (`mon-image`), imágenes de la biblioteca, y archivos de código/apps (con artefacto en vivo si es `index.html`).
+- ✅ Vista previa exacta de cómo lo verá la persona antes de enviarlo. Los mensajes siguen apareciendo como «👤 Equipo Mon».
+- ✅ La persona ahora puede mandarte fotos mientras la atiendes (el servidor ya lo permitía; el botón estaba bloqueado).
+- ✅ Cuando devuelves el chat a la IA, ella sabe qué adjuntos enviaste (ve los nombres, no los archivos).
+
+**Errores corregidos en la auditoría:**
+- ⛔→✅ `npm run build` fallaba (import sin usar en `InteractionCard.tsx`).
+- ✅ El panel de Conversaciones no mostraba las fotos que mandaba el usuario, ni las imágenes de Mon Pics/enciclopedia de las respuestas.
+- ✅ Si el administrador tenía el «modo local» elegido, TODO el panel (tomar control, responder, usuarios, pagos…) fallaba con «requiere el modo Nube». Ahora solo se bloquean las acciones que usan IA en la nube (chat, Mon Code, Mon Pics).
+- ✅ Preguntar por el aspecto de un personaje con imagen en la enciclopedia hacía fallar la respuesta entera si el modelo Mon no tenía rutas con visión. Ahora los modelos sin visión responden sin la imagen.
+- ✅ `deleteChat` no validaba el identificador de la conversación.
+- ✅ Enlace «ficha verificada» de MonLocal: solo se aceptan direcciones http(s).
+- ✅ La encuesta decía «Enviar respuesta a Mon IA» aunque estuviera atendiendo una persona.
+
+**Pruebas ejecutadas (8 dic 2026):** `npm run build` sin errores · 84/84 unitarias del servidor · 25/25 reglas de Firestore · 3/3 reglas de Storage (nuevas) · prueba de extremo a extremo del operador con emulador (nueva: `npm run test:e2e`) · recorrido en navegador real (escritorio y 390 px) del nuevo compositor sin errores de consola.
+
+⚠️ **Al desplegar:** publica las reglas de Storage actualizadas: `firebase deploy --only storage`. Sin `VITE_FIREBASE_STORAGE_BUCKET` funciona igual, con el límite de tamaño de arriba.
+⚠️ No verificado: Storage real de tu proyecto, MonLocal/Arduino en Windows real (siguen como prototipo, igual que en 1.6.6).
+
+
+## 1.6.8 — Canon completo de Clan Peluche (revisión de la versión de ChatGPT)
+- ✅ Se unió el canon ampliado (122 entradas) con la 1.6.7 sin perder el modo operador ni ninguna otra función.
+- ✅ Recuperación por temas basada en categorías y etiquetas: «todos los rangos», dominios, Black Flash, Kunan, Técnicas V, TKI, maldiciones, monstruos, torneos, maestros y cosmología llegan completos a la IA.
+- ✅ Índice de la enciclopedia en el prompt (config/knowledgeIndex, 1 lectura). Se quitó el resumen del canon escrito en el código.
+- ✅ «Cargar / actualizar canon oficial»: crea lo que falta, actualiza solo textos antiguos conocidos, nunca pisa ediciones del propietario, conserva imágenes y reindexa.
+- ✅ Corregidos: etiquetas recortadas a 20, delta incompleto (3 entradas), datos del propietario perdidos al reescribir, maestros sin relaciones, «Sora no existe» sin respaldo, export original sobrescrito.
+- ✅ Pruebas: build, 97/97 servidor, 25/25 reglas Firestore, 3/3 Storage, 2/2 extremo a extremo con emulador (incluida la migración desde el export real de 68 entradas).
+- ⚠️ Pendiente de tu confirmación: orden de los maestros (tus fichas dicen Mone Chocolate 5.º y Don Ardilla 6.º; «Ice Bone» no aparece en ningún archivo) y si A1 y 1A son el mismo universo.
+- ⚠️ Desplegar NO cambia la base de datos: pulsa «Cargar / actualizar canon oficial» en el panel. Detalles en docs/INFORME-1.6.8.md.

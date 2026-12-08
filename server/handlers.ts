@@ -1,0 +1,1486 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
+import { HttpsError, defineSecret, onCall, type CallableRequest } from "./shim.js";
+import {
+  ALL_MON_MODELS, DEFAULT_MODEL, DEFAULT_PLAN_LIMITS, PLAN_PRICE_Q, effectivePlan, hasMonCode, isPlanId,
+  modelsForPlan, type PlanId, type PlanLimits
+} from "./plans.js";
+import {
+  dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  type ProviderConfig, type Route, type Usage
+} from "./router.js";
+import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
+import { ALL_SECRETS, PROVIDER_DEFS, defaultProviderDoc, getApiKey, secretNameFor } from "./providers.js";
+import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig } from "./settings.js";
+import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstName, sanitizeGame } from "./games.js";
+import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
+import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
+import { cleanPrompt, generateImage as cfGenerateImage, imageConfig, transformImage, type ImageConfig } from "./images.js";
+import { DEFAULT_CATEGORIES, buildCanonIndex, changedFields, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
+import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
+import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
+
+// Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
+// Con los emuladores locales basta el id del proyecto.
+if (!getApps().length) {
+  const sa = process.env.FIREBASE_SERVICE_ACCOUNT;
+  initializeApp(sa ? { credential: cert(JSON.parse(sa)) } : { projectId: process.env.GCLOUD_PROJECT || process.env.VITE_FIREBASE_PROJECT_ID });
+}
+const db = getFirestore();
+const adminPhrase = defineSecret("MON_ADMIN_PHRASE");
+
+// ───────────────────────── utilidades ─────────────────────────
+function requireAuth(request: CallableRequest): string {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Inicia sesión.");
+  return request.auth.uid;
+}
+function requireAdminClaim(request: CallableRequest): string {
+  const uid = requireAuth(request);
+  // El token ya viene verificado por Firebase; el claim solo lo asigna el servidor.
+  if (request.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Solo el administrador puede realizar esta acción.");
+  return uid;
+}
+async function audit(action: string, actor: string, data: Record<string, unknown> = {}) {
+  await db.collection("auditLogs").add({ action, actor, data, at: FieldValue.serverTimestamp() });
+}
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const tsMs = (v: unknown): number | null => (v instanceof Timestamp ? v.toMillis() : null);
+
+/** Caché corta en memoria: ahorra lecturas de la cuota gratuita de Firestore (los cambios del panel tardan ≤ 30 s). */
+const configCache = new Map<string, { atMs: number; value: unknown }>();
+const CACHE_MS = Number(process.env.MON_CONFIG_CACHE_MS ?? 30_000);
+async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+  const hit = configCache.get(key);
+  if (hit && Date.now() - hit.atMs < ttlMs) return hit.value as T;
+  const value = await load();
+  configCache.set(key, { atMs: Date.now(), value });
+  return value;
+}
+
+// ── Claves guardadas en el panel (solo el servidor las lee: las reglas prohíben leerlas desde cualquier navegador) ──
+async function panelSecrets(): Promise<Record<string, string>> {
+  return cached("panelSecrets", CACHE_MS, async () => ((await db.doc("secrets/providers").get()).data() ?? {}) as Record<string, string>);
+}
+/** Vercel primero (si existe); si no, la clave guardada en el panel. Así se pueden cambiar claves sin volver a desplegar. */
+async function secretValue(name: string): Promise<{ value: string; source: "vercel" | "panel" | "none" }> {
+  const env = (process.env[name] ?? "").trim();
+  if (env && env.toUpperCase() !== "DISABLED") return { value: env, source: "vercel" };
+  const v = String((await panelSecrets())[name] ?? "").trim();
+  return v ? { value: v, source: "panel" } : { value: "", source: "none" };
+}
+async function apiKeyFor(providerId: string): Promise<string | null> {
+  const envKey = getApiKey(providerId); if (envKey) return envKey;
+  const name = secretNameFor(providerId); if (!name) return null;
+  return (await secretValue(name)).value || null;
+}
+async function cfConfig(): Promise<ImageConfig | null> {
+  return imageConfig({ accountId: (await secretValue("CLOUDFLARE_ACCOUNT_ID")).value, token: (await secretValue("CLOUDFLARE_AI_TOKEN")).value });
+}
+/** Ajustes en vivo que el administrador cambia en el panel (config/public). */
+async function appConfig(): Promise<PublicConfig> {
+  return cached("appConfig", CACHE_MS, async () => normalizeConfig((await db.doc("config/public").get()).data(), process.env));
+}
+const featureOff = (what: string) => new HttpsError("failed-precondition", `${what} está desactivado por el administrador en este momento.`, { kind: "feature_off" });
+
+async function loadPlanLimits(): Promise<Record<PlanId, PlanLimits>> {
+  return cached("planLimits", CACHE_MS, async () => {
+    const snap = await db.doc("config/planLimits").get();
+    const over = (snap.data() ?? {}) as Partial<Record<PlanId, Partial<PlanLimits>>>;
+    const out = { ...DEFAULT_PLAN_LIMITS };
+    (Object.keys(out) as PlanId[]).forEach(p => { out[p] = { ...out[p], ...(over[p] ?? {}) }; });
+    return out;
+  });
+}
+
+// Catálogo de juegos en memoria de la instancia (60 s) para no leer Firestore en cada mensaje.
+let gamesCache: { atMs: number; context: string } | null = null;
+const GAMES_TTL_MS = 60_000;
+async function loadGamesContext(nowMs: number): Promise<string> {
+  if (gamesCache && nowMs - gamesCache.atMs < GAMES_TTL_MS) return gamesCache.context;
+  try {
+    const snap = await db.collection("games").where("published", "==", true).limit(MAX_GAMES_IN_PROMPT * 2).get();
+    const games = snap.docs.map(d => sanitizeGame(d.id, d.data())).filter((g): g is NonNullable<typeof g> => g !== null);
+    gamesCache = { atMs: nowMs, context: buildGamesContext(games) };
+  } catch (e) {
+    console.error("No se pudo leer el catálogo de juegos", e);
+    if (!gamesCache) return buildGamesContext([]); // el chat sigue funcionando aunque falle el catálogo
+  }
+  return gamesCache!.context;
+}
+
+// ───────────────────────── chat con streaming ─────────────────────────
+interface ReserveResult { ok: boolean; retryAtMs?: number; day: number; month: number }
+
+/** Cuenta el mensaje del usuario. Con acceso sin límite se cuenta igual (para verlo en el panel) pero nunca se bloquea. */
+async function reserveUserMessage(uid: string, limits: PlanLimits, nowMs: number, unlimited = false): Promise<ReserveResult> {
+  const day = dayKey(nowMs); const month = monthKey(nowMs);
+  const dRef = db.doc(`userUsage/${uid}_d${day}`);
+  const mRef = db.doc(`userUsage/${uid}_m${month}`);
+  return db.runTransaction(async tx => {
+    const [d, m] = await Promise.all([tx.get(dRef), tx.get(mRef)]);
+    if (!unlimited) {
+      const usage = { day: Number(d.data()?.messages ?? 0), month: Number(m.data()?.messages ?? 0) };
+      const decision = evaluateUserLimit(limits, usage, nowMs);
+      if (!decision.ok) return { ok: false, retryAtMs: decision.retryAtMs, day: usage.day, month: usage.month };
+    }
+    tx.set(dRef, { uid, day, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(mRef, { uid, month, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true, day: Number(d.data()?.messages ?? 0) + 1, month: Number(m.data()?.messages ?? 0) + 1 };
+  });
+}
+async function refundUserMessage(uid: string, nowMs: number) {
+  await Promise.all([
+    db.doc(`userUsage/${uid}_d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true }),
+    db.doc(`userUsage/${uid}_m${monthKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true })
+  ]);
+}
+
+const modelKey = (providerId: string, modelId: string) => `${providerId}__${modelId.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+
+/** Reserva una solicitud al proveedor SOLO si la cuota gratuita declarada lo permite. */
+async function reserveProvider(p: ProviderConfig, route: Route, nowMs: number): Promise<{ ok: boolean; reason?: string; retryAtMs?: number }> {
+  const key = modelKey(route.providerId, route.modelId);
+  const day = dayKey(nowMs); const minute = minuteKey(nowMs);
+  const dRef = db.doc(`providerUsage/${key}__d${day}`);
+  const mRef = db.doc(`providerUsage/${key}__m${minute}`);
+  return db.runTransaction(async tx => {
+    const [d, m] = await Promise.all([tx.get(dRef), tx.get(mRef)]);
+    const usage: Usage = {
+      requests: Number(d.data()?.requests ?? 0), tokens: Number(d.data()?.tokens ?? 0), minuteRequests: Number(m.data()?.requests ?? 0)
+    };
+    const decision = evaluateRoute(p, route, usage, nowMs);
+    if (!decision.ok) return { ok: false, reason: decision.reason, retryAtMs: decision.retryAtMs };
+    tx.set(dRef, { providerId: route.providerId, modelId: route.modelId, day, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(mRef, { providerId: route.providerId, modelId: route.modelId, minute, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true };
+  });
+}
+
+function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): ProviderConfig {
+  return {
+    id, enabled: d.enabled === true, freeTierConfirmed: d.freeTierConfirmed === true, requiresBilling: d.requiresBilling === true,
+    limits: d.limits ?? {}, status: d.status ?? "ok", cooldownUntilMs: typeof d.cooldownUntilMs === "number" ? d.cooldownUntilMs : null, baseUrl: d.baseUrl
+  };
+}
+
+async function buildHistory(chatRef: FirebaseFirestore.DocumentReference): Promise<ChatMsg[]> {
+  const snap = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(30).get();
+  const msgs = snap.docs.map(d => {
+    const x = d.data() as { role: "user" | "assistant"; content?: string; image?: string; attachments?: unknown };
+    // Los adjuntos del equipo no se envían a la IA, pero sí sabe que existen.
+    const note = describeAttachments(x.attachments);
+    return { role: x.role, image: x.image, content: [typeof x.content === "string" ? x.content : "", note].filter(Boolean).join("\n\n") };
+  }).reverse();
+  let budget = 24000;
+  const kept: ChatMsg[] = [];
+  let imageUsed = false; // solo se envía la imagen más reciente (ahorra tokens de la cuota gratuita)
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    budget -= msgs[i].content.length;
+    if (budget < 0 && kept.length > 0) break;
+    const m = msgs[i];
+    if (m.role === "user" && m.image && !imageUsed) {
+      imageUsed = true;
+      kept.unshift({ role: "user", content: [{ type: "text", text: m.content || "Describe esta imagen." }, { type: "image_url", image_url: { url: m.image } }] });
+    } else kept.unshift({ role: m.role, content: m.content || (m.image ? "(imagen)" : "") });
+  }
+  return kept;
+}
+
+// ───────────────────────── invitados (sin cuenta) ─────────────────────────
+export const GUEST_MAX_MESSAGES = Number(process.env.MON_GUEST_MESSAGES ?? 15); // valor inicial; el panel lo cambia en vivo
+const MAX_IMAGE_CHARS = 700_000; // ~500 KB de imagen: cabe en un documento de Firestore
+const isGuest = (request: CallableRequest) => (request.auth?.token.firebase as { sign_in_provider?: string } | undefined)?.sign_in_provider === "anonymous";
+const ipHash = (ip: string) => createHash("sha256").update(`mon-ia:${ip}`).digest("hex").slice(0, 32);
+
+/** Invitado: 10 mensajes en total por sesión anónima y un tope diario por red (para que no se abuse borrando datos). */
+async function reserveGuestMessage(uid: string, ip: string, nowMs: number): Promise<{ ok: boolean; left: number }> {
+  const { guests } = await appConfig(); const GUEST_MAX = guests.messages, GUEST_IP_PER_DAY = guests.ipPerDay;
+  const gRef = db.doc(`userUsage/${uid}_guest`);
+  const iRef = db.doc(`guestIp/${ipHash(ip || "?")}_d${dayKey(nowMs)}`);
+  return db.runTransaction(async tx => {
+    const [g, i] = await Promise.all([tx.get(gRef), tx.get(iRef)]);
+    const used = Number(g.data()?.messages ?? 0); const ipUsed = Number(i.data()?.messages ?? 0);
+    if (used >= GUEST_MAX || ipUsed >= GUEST_IP_PER_DAY) return { ok: false, left: 0 };
+    tx.set(gRef, { uid, guest: true, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(iRef, { day: dayKey(nowMs), messages: FieldValue.increment(1) }, { merge: true });
+    return { ok: true, left: GUEST_MAX - used - 1 };
+  });
+}
+async function refundGuestMessage(uid: string, ip: string, nowMs: number) {
+  await Promise.all([
+    db.doc(`userUsage/${uid}_guest`).set({ messages: FieldValue.increment(-1) }, { merge: true }),
+    db.doc(`guestIp/${ipHash(ip || "?")}_d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true })
+  ]);
+}
+function readImage(v: unknown): string {
+  if (v === undefined || v === null || v === "") return "";
+  if (typeof v !== "string" || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) throw new HttpsError("invalid-argument", "La imagen no es válida (usa JPG, PNG o WebP).");
+  if (v.length > MAX_IMAGE_CHARS) throw new HttpsError("invalid-argument", "La imagen es demasiado grande.");
+  return v;
+}
+
+interface ReplyResult { messageId: string; provider: string; model: string }
+
+const PICTURE_MODEL = "Mon-2.4-Picture";
+const PICTURE_EDIT_MODEL = "Mon-2.4-Picture-Edit";
+function modelInstruction(model: string): string {
+  return model === PICTURE_MODEL
+    ? "## Especialidad: fotos e imágenes\nEres el modo de Mon IA para imágenes. Analiza fotos con detalle (objetos, texto, colores, luz, composición), da ideas para editarlas y escribe descripciones (prompts) muy buenas para generar imágenes. Si la persona quiere CREAR una imagen, escríbele un prompt listo y dile que lo pegue en Mon Pics (en el menú)."
+    : "";
+}
+
+async function routesFor(model: string): Promise<Route[]> {
+  const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
+  const routes = (allRoutes[model] ?? []) as Route[];
+  if (!routes.length) throw new HttpsError("failed-precondition", `El modelo ${model} no está disponible en este momento. Prueba con otro modelo.`, { kind: "model_unconfigured", model });
+  return routes;
+}
+
+class PartialAnswer extends Error { constructor(public answer: string, public providerId: string, public modelId: string) { super("partial"); } }
+
+/**
+ * Recorre SOLO proveedores gratuitos confirmados para un modelo Mon y transmite la respuesta.
+ * Si un proveedor falla antes de escribir, prueba el siguiente; si falla a la mitad, lanza PartialAnswer.
+ */
+async function runRoutes(opts: { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[] }): Promise<{ answer: string; provider: string; modelId: string }> {
+  const routes = await routesFor(opts.model);
+  const requiresVision = opts.messages.some(m => Array.isArray(m.content) && m.content.some(part => part.type === "image_url"));
+  // textOnlyMessages: la imagen era opcional (p. ej. la de una ficha de la enciclopedia); los modelos sin visión responden sin ella.
+  const imageOptional = requiresVision && !!opts.textOnlyMessages;
+  if (requiresVision && !imageOptional && !routes.some(route => routeSupportsVision(route, true))) throw new HttpsError("failed-precondition", "Este alias no tiene una ruta con visión multimodal verificada. El administrador debe probar el modelo y habilitar esa capacidad.", { kind: "vision_unconfigured", model: opts.model });
+  const skipped: string[] = [];
+  let retryAtMs: number | null = null;
+  for (const route of routes) {
+    const canSee = routeSupportsVision(route, requiresVision);
+    if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
+    const routeMessages = canSee ? opts.messages : opts.textOnlyMessages!;
+    const pSnap = await db.doc(`aiProviders/${route.providerId}`).get();
+    if (!pSnap.exists) { skipped.push(`${route.providerId}: no existe`); continue; }
+    const cfg = toProviderConfig(route.providerId, pSnap.data()!);
+    const apiKey = await apiKeyFor(route.providerId);
+    if (!apiKey) { skipped.push(`${route.providerId}: sin clave`); continue; }
+    const slot = await reserveProvider(cfg, route, Date.now());
+    if (!slot.ok) {
+      skipped.push(`${route.providerId}: ${slot.reason}`);
+      if (slot.retryAtMs) retryAtMs = retryAtMs === null ? slot.retryAtMs : Math.min(retryAtMs, slot.retryAtMs);
+      continue;
+    }
+    let answer = ""; let usage: { input: number; output: number } | undefined; let started = false;
+    try {
+      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens })) {
+        if (ev.usage) usage = ev.usage;
+        if (ev.delta) { started = true; answer += ev.delta; await opts.onDelta?.(ev.delta); }
+      }
+      if (!answer) throw new ProviderError(502, "retryable", "Respuesta vacía.");
+    } catch (e) {
+      if (e instanceof ProviderError) {
+        if (e.cls === "billing") {
+          // 402: el proveedor pide pago. Se bloquea para siempre hasta revisión manual.
+          await db.doc(`aiProviders/${route.providerId}`).update({ status: "disabled_billing", enabled: false });
+          await audit("provider_auto_disabled_billing", "system", { providerId: route.providerId });
+        } else if (e.cls === "quota") {
+          const until = Date.now() + (e.retryAfterSec ?? 60) * 1000;
+          await db.doc(`aiProviders/${route.providerId}`).update({ cooldownUntilMs: until });
+          retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);
+        }
+      }
+      console.error("Fallo de proveedor", route.providerId, e instanceof ProviderError ? e.status : "red");
+      if (started) throw new PartialAnswer(answer, route.providerId, route.modelId); // no se puede cambiar de proveedor sin duplicar
+      skipped.push(`${route.providerId}: ${e instanceof ProviderError ? `HTTP ${e.status}` : "error de red"}`);
+      continue;
+    }
+    const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
+    await db.doc(`providerUsage/${modelKey(route.providerId, route.modelId)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true });
+    return { answer, provider: route.providerId, modelId: route.modelId };
+  }
+  // Ningún proveedor pudo responder: se devuelve el mensaje y NUNCA se usa uno de pago.
+  throw new HttpsError("resource-exhausted", "Todos los proveedores gratuitos están temporalmente limitados o sin configurar.", { kind: "providers", retryAtMs, skipped });
+}
+
+/**
+ * Genera y guarda la respuesta de la IA para una conversación que termina en un mensaje del usuario.
+ * Se usa desde el chat y al devolver un chat a la IA.
+ */
+async function generateReply(opts: {
+  chatRef: FirebaseFirestore.DocumentReference; model: string; limits: PlanLimits; displayName: unknown; nowMs: number;
+  effort?: Effort; agent?: Pick<Agent, "name" | "instructions"> | null; onDelta?: (delta: string) => unknown; onStatus?: (status: string) => unknown;
+}): Promise<ReplyResult> {
+  const { chatRef, model, limits, nowMs } = opts;
+  const effort = opts.effort ?? DEFAULT_EFFORT;
+  const messages = chatRef.collection("messages");
+  const history = await buildHistory(chatRef);
+  if (!history.length || history[history.length - 1].role !== "user") throw new HttpsError("failed-precondition", "La conversación no termina con un mensaje del usuario.");
+  // Enciclopedia: se buscan solo los fragmentos relevantes a los últimos mensajes del usuario.
+  await opts.onStatus?.("Consultando enciclopedia");
+  const textOf = (m: ChatMsg) => (typeof m.content === "string" ? m.content : m.content.map(p => (p.type === "text" ? p.text : "")).join(" "));
+  const recent = history.filter(m => m.role === "user").slice(-2).map(textOf).join("\n");
+  const know = await retrieveKnowledge(recent).catch(e => { console.error("Enciclopedia no disponible", e); return { context: "", hits: [] } as Retrieved; });
+  // Imagen de la ficha, solo si preguntan por el aspecto. Es opcional: los modelos sin visión responden sin ella
+  // (antes, con un alias sin rutas de visión, la respuesta fallaba entera).
+  let textOnlyHistory: ChatMsg[] | undefined;
+  if (know.image) {
+    const last = history[history.length - 1];
+    const parts = typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
+    if (!parts.some(p => p.type === "image_url")) {
+      const hadImages = history.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image_url"));
+      if (!hadImages) textOnlyHistory = [...history];
+      history[history.length - 1] = { ...last, content: [...parts, { type: "image_url", image_url: { url: know.image } }] };
+    }
+  }
+  const cfg = await appConfig();
+  const imageLibraryContext = cfg.imageLibrary.map(img => `${img.name.replace(/[\r\n<>]/g, " ").slice(0, 100)}: ${img.url}`).join("\n");
+  const systemPrompt = [buildSystemPrompt({
+    model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
+    firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext,
+    canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
+  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : ""].filter(Boolean).join("\n\n");
+  await opts.onStatus?.("Escribiendo respuesta");
+  try {
+    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta,
+      ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
+    const saved = await messages.add({ role: "assistant", content: r.answer, ...(know.images?.length ? { images: know.images } : {}), provider: r.provider, model: r.modelId, monModel: model, effort, createdAt: Timestamp.now() });
+    return { messageId: saved.id, provider: r.provider, model: r.modelId };
+  } catch (e) {
+    if (e instanceof PartialAnswer) {
+      const m = await messages.add({ role: "assistant", content: e.answer, partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
+      throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Puedes regenerarla.", { kind: "partial", messageId: m.id });
+    }
+    throw e;
+  }
+}
+
+export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: "512MiB", cors: true }, async (request, response) => {
+  const uid = requireAuth(request);
+  const guest = isGuest(request);
+  const nowMs = Date.now();
+  const cfg = await appConfig();
+  if (cfg.maintenance.active && request.auth?.token.admin !== true) throw new HttpsError("unavailable", cfg.maintenance.message, { kind: "maintenance" });
+  if (guest && !cfg.guests.enabled) throw new HttpsError("unauthenticated", "Inicia sesión con Google para chatear.", { kind: "login_required" });
+  const data = request.data ?? {};
+  const action = ["send", "regenerate", "edit"].includes(data.action) ? (data.action as "send" | "regenerate" | "edit") : "send";
+  const model = str(data.model, 60) || DEFAULT_MODEL;
+  if (!ALL_MON_MODELS.includes(model)) throw new HttpsError("invalid-argument", "Modelo desconocido.");
+
+  const userSnap = await db.doc(`users/${uid}`).get();
+  const u = userSnap.data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({
+    isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true,
+    plan: userPlan, planLimits: (await loadPlanLimits())[userPlan]
+  });
+  if (guest && model !== DEFAULT_MODEL) throw new HttpsError("permission-denied", `Sin cuenta solo puedes usar ${DEFAULT_MODEL}. Inicia sesión con Google para elegir otros modelos.`);
+  if (!modelsForPlan(access.plan).includes(model)) throw new HttpsError("permission-denied", `El modelo ${model} no está incluido en tu plan.`, { kind: "plan_required" });
+  const limits = guest ? { ...access.limits, maxInputChars: Math.min(access.limits.maxInputChars, 4000) } : access.limits;
+  const effort: Effort = isEffort(data.effort) ? data.effort : DEFAULT_EFFORT;
+  if (!effortsForPlan(guest ? "free" : access.plan).includes(effort)) throw new HttpsError("permission-denied", `El esfuerzo «${effort}» necesita el plan ${minPlanForEffort(effort) === "max" ? "Max" : "Pro"} o superior.`, { kind: "plan_required" });
+
+  // Preparar la conversación
+  let chatRef: FirebaseFirestore.DocumentReference;
+  let isNew = false;
+  let chatData: FirebaseFirestore.DocumentData | undefined;
+  const chatId = str(data.chatId, 40);
+  if (chatId && !/^[A-Za-z0-9]{10,30}$/.test(chatId)) throw new HttpsError("invalid-argument", "Identificador de conversación inválido.");
+  if (chatId && data.newChat === true) {
+    // El cliente propone el id para poder mostrar la conversación de inmediato.
+    if (action !== "send") throw new HttpsError("invalid-argument", "Acción inválida para una conversación nueva.");
+    chatRef = db.doc(`users/${uid}/chats/${chatId}`);
+    if ((await chatRef.get()).exists) throw new HttpsError("already-exists", "La conversación ya existe.");
+    isNew = true;
+  } else if (chatId) {
+    chatRef = db.doc(`users/${uid}/chats/${chatId}`);
+    const snap = await chatRef.get();
+    if (!snap.exists) throw new HttpsError("not-found", "La conversación no existe.");
+    chatData = snap.data();
+  } else {
+    if (action !== "send") throw new HttpsError("invalid-argument", "Falta la conversación.");
+    chatRef = db.collection(`users/${uid}/chats`).doc();
+    isNew = true;
+  }
+  const messages = chatRef.collection("messages");
+
+  let text = "";
+  const image = action === "send" ? readImage(data.image) : "";
+  if (action === "send" || action === "edit") {
+    text = str(data.text, limits.maxInputChars + 1);
+    if (!text && !image) throw new HttpsError("invalid-argument", "El mensaje está vacío.");
+    if (text.length > limits.maxInputChars) throw new HttpsError("invalid-argument", `El mensaje supera el máximo de ${limits.maxInputChars} caracteres de tu plan.`);
+  }
+
+  // Sandbox: IA personalizada. En una conversación existente manda la IA con la que se creó.
+  const agentId = str(isNew ? data.agentId : chatData?.agentId, 40);
+  const agent = agentId ? await loadAgent(uid, agentId) : null;
+  if (agentId && !agent) throw new HttpsError("not-found", "Esa IA personalizada ya no existe. Abre una conversación nueva.", { kind: "agent_missing" });
+  if (agent && guest) throw new HttpsError("unauthenticated", "Inicia sesión para usar tus IA personalizadas.", { kind: "login_required" });
+
+  // //learn// (o ///Learn-New///): enseñar a Mon IA. Solo con cuenta; solo el propietario puede volverlo canon.
+  const learn = action === "send" ? parseLearnCommand(text) : null;
+  if (learn !== null) {
+    if (guest) throw new HttpsError("unauthenticated", "Inicia sesión para enseñarle cosas a Mon IA.", { kind: "login_required" });
+    if (learn.length < 3) throw new HttpsError("invalid-argument", "Escribe el dato después de //learn//. Ejemplo: //learn// Zorry tiene una nueva habilidad llamada…");
+  }
+
+  // Modo operador: una persona del equipo atiende esta conversación. Se guarda el mensaje y NO se llama a la IA
+  // (tampoco se descuenta de la cuota). La respuesta llega cuando la persona escribe.
+  if (!isNew && isTakeoverActive(chatData?.takeover, nowMs)) {
+    if (action !== "send") throw new HttpsError("failed-precondition", "Ahora mismo no se puede editar ni regenerar. Escribe tu mensaje normalmente.");
+    const m = await messages.add({ role: "user", content: text, ...(image ? { image } : {}), createdAt: Timestamp.now() });
+    await chatRef.update({ updatedAt: FieldValue.serverTimestamp() });
+    return { chatId: chatRef.id, messageId: m.id, provider: "", model: "", pending: true };
+  }
+
+  // Cuota del usuario (antes de tocar datos)
+  let guestLeft: number | undefined;
+  let usage: UsageSummary | undefined;
+  if (guest) {
+    const g = await reserveGuestMessage(uid, request.ip ?? "", nowMs);
+    if (!g.ok) throw new HttpsError("resource-exhausted", `Usaste tus ${(await appConfig()).guests.messages} mensajes sin cuenta. Inicia sesión con Google (es gratis) para seguir chateando.`, { kind: "guest_limit" });
+    guestLeft = g.left;
+  } else {
+    const reserved = await reserveUserMessage(uid, limits, nowMs, access.unlimited);
+    usage = usageSummary(limits, reserved.day, reserved.month, access.unlimited, nowMs);
+    if (!reserved.ok) {
+      throw new HttpsError("resource-exhausted", "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null, usage });
+    }
+  }
+
+  try {
+    // Modificar el historial según la acción
+    if (isNew) await chatRef.set({ title: agent ? agent.name : "Nueva conversación", model, ...(agent ? { agentId, agentName: agent.name, agentEmoji: agent.emoji } : {}), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    if (action === "edit") {
+      const target = await messages.doc(str(data.messageId, 40) || "_").get();
+      if (!target.exists || target.data()?.role !== "user") throw new HttpsError("invalid-argument", "Solo puedes editar tus propios mensajes.");
+      const later = await messages.where("createdAt", ">=", target.data()!.createdAt).get();
+      const batch = db.batch(); later.docs.forEach(d => batch.delete(d.ref)); await batch.commit();
+    }
+    if (action === "regenerate") {
+      const last = await messages.orderBy("createdAt", "desc").limit(1).get();
+      if (last.empty) throw new HttpsError("failed-precondition", "No hay nada que regenerar.");
+      if (last.docs[0].data().role === "assistant") await last.docs[0].ref.delete();
+    }
+    if (action === "send" || action === "edit") {
+      await messages.add({ role: "user", content: text, ...(image ? { image } : {}), createdAt: Timestamp.now() });
+    }
+    if (learn !== null) {
+      const owner = isOwner(uid);
+      response?.sendChunk({ status: "Consultando enciclopedia" });
+      const draft = await draftLearn(learn, model, limits.maxOutputTokens);
+      response?.sendChunk({ status: "Preparando propuesta" });
+      const pRef = await db.collection("knowledgeProposals").add({
+        text: learn, by: uid, byOwner: owner, byName: str(u.displayName, 60), chatId: chatRef.id, status: "pending", createdAt: Timestamp.now(),
+        summary: draft.summary, conflicts: draft.conflicts, entries: draft.entries, before: draft.before, changes: draft.changes
+      });
+      const msg = owner
+        ? `📚 **Propuesta para la enciclopedia lista.** ${draft.summary}\n\nRevísala abajo: puedes editarla, guardarla como canon o teoría, o cancelarla. No se guarda nada hasta que confirmes.`
+        : "📚 Recibí tu propuesta para la enciclopedia de Clan Peluche. **No es oficial** hasta que el propietario la revise y la apruebe.";
+      response?.sendChunk({ delta: msg });
+      const saved = await messages.add({ role: "assistant", content: msg, kind: "learn", proposalId: pRef.id, monModel: model, createdAt: Timestamp.now() });
+      await audit("knowledge_proposal_create", uid, { id: pRef.id, byOwner: owner });
+      const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
+      if (isNew) patch.title = "Enseñar a Mon IA";
+      await chatRef.update(patch);
+      return { chatId: chatRef.id, messageId: saved.id, provider: "", model: "", proposalId: pRef.id, ...(usage ? { usage } : {}) };
+    }
+    const reply = await generateReply({
+      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent,
+      onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
+    });
+    const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
+    if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${text.slice(0, 48) || (image ? "Imagen" : "Nueva conversación")}`;
+    if (guest) patch.guest = true;
+    await chatRef.update(patch);
+    return { chatId: chatRef.id, ...reply, ...(guest ? { guestLeft } : {}), ...(usage ? { usage } : {}) };
+  } catch (e) {
+    await (guest ? refundGuestMessage(uid, request.ip ?? "", nowMs) : refundUserMessage(uid, nowMs)).catch(() => undefined);
+    if (isNew && !(e instanceof HttpsError && e.code === "unavailable")) await db.recursiveDelete(chatRef).catch(() => undefined);
+    throw e;
+  }
+});
+
+// ───────────────────────── perfil, chats, códigos ─────────────────────────
+export const updateProfile = onCall(async request => {
+  const uid = requireAuth(request);
+  const displayName = str(request.data?.displayName, 60);
+  const username = str(request.data?.username, 20).toLowerCase();
+  if (username && !/^[a-z0-9_]{3,20}$/.test(username)) throw new HttpsError("invalid-argument", "El usuario debe tener 3–20 caracteres: letras minúsculas, números o guion bajo.");
+  await db.runTransaction(async tx => {
+    const userRef = db.doc(`users/${uid}`);
+    const user = await tx.get(userRef);
+    const patch: Record<string, unknown> = {};
+    if (displayName) patch.displayName = displayName;
+    if (username && username !== user.data()?.username) {
+      const nameRef = db.doc(`usernames/${username}`);
+      const taken = await tx.get(nameRef);
+      if (taken.exists && taken.data()?.uid !== uid) throw new HttpsError("already-exists", "Ese nombre de usuario ya está en uso.");
+      const old = user.data()?.username;
+      if (old) tx.delete(db.doc(`usernames/${old}`));
+      tx.set(nameRef, { uid });
+      patch.username = username;
+    }
+    if (Object.keys(patch).length) tx.set(userRef, patch, { merge: true });
+  });
+  return { ok: true };
+});
+
+export const getMyUsage = onCall(async request => {
+  const uid = requireAuth(request);
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const [d, m, limits] = await Promise.all([
+    db.doc(`userUsage/${uid}_d${dayKey(nowMs)}`).get(), db.doc(`userUsage/${uid}_m${monthKey(nowMs)}`).get(), loadPlanLimits()
+  ]);
+  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: limits[userPlan] });
+  return {
+    plan: access.plan, planExpiresAtMs: tsMs(u.planExpiresAt), limits: access.limits, unlimited: access.unlimited,
+    messagesToday: Number(d.data()?.messages ?? 0), messagesThisMonth: Number(m.data()?.messages ?? 0), models: modelsForPlan(access.plan),
+    usage: usageSummary(access.limits, Number(d.data()?.messages ?? 0), Number(m.data()?.messages ?? 0), access.unlimited, nowMs),
+    ...(isGuest(request) ? { guestLeft: Math.max(0, (await appConfig()).guests.messages - Number((await db.doc(`userUsage/${uid}_guest`).get()).data()?.messages ?? 0)) } : {})
+  };
+});
+
+export const deleteChat = onCall(async request => {
+  const uid = requireAuth(request);
+  const chatId = str(request.data?.chatId, 100);
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(chatId)) throw new HttpsError("invalid-argument", "Conversación inválida.");
+  await db.recursiveDelete(db.doc(`users/${uid}/chats/${chatId}`));
+  return { ok: true };
+});
+
+export const redeemPromoCode = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("permission-denied", "Inicia sesión con Google para canjear códigos.");
+  const code = str(request.data?.code, 40).toUpperCase();
+  if (!code) throw new HttpsError("invalid-argument", "Escribe un código.");
+  const nowMs = Date.now();
+  await db.runTransaction(async tx => {
+    const ref = db.doc(`promotionalCodes/${code}`);
+    const redeemRef = ref.collection("redemptions").doc(uid);
+    const userRef = db.doc(`users/${uid}`);
+    const [snap, done, user] = await Promise.all([tx.get(ref), tx.get(redeemRef), tx.get(userRef)]);
+    const c = snap.data();
+    if (!c || c.active !== true) throw new HttpsError("not-found", "Código inválido o desactivado.");
+    if (!isPlanId(c.plan) || c.plan === "free") throw new HttpsError("failed-precondition", "El código no es válido.");
+    const exp = tsMs(c.expiresAt);
+    if (exp !== null && exp <= nowMs) throw new HttpsError("failed-precondition", "El código ya venció.");
+    if (done.exists) throw new HttpsError("already-exists", "Ya canjeaste este código.");
+    const uses = Number(c.uses ?? 0); const max = Number(c.maxUses ?? 1);
+    if (uses >= max) throw new HttpsError("resource-exhausted", "El código ya no tiene usos disponibles.");
+    const days = Math.min(Math.max(Number(c.days) || 30, 1), 366);
+    const cur = user.data() ?? {};
+    const curExp = tsMs(cur.planExpiresAt) ?? 0;
+    const base = cur.plan === c.plan && curExp > nowMs ? curExp : nowMs;
+    tx.update(ref, { uses: FieldValue.increment(1) });
+    tx.set(redeemRef, { at: FieldValue.serverTimestamp() });
+    tx.set(userRef, { plan: c.plan, planExpiresAt: Timestamp.fromMillis(base + days * 86400000), planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: `promo:${code}` }, { merge: true });
+  });
+  return { ok: true };
+});
+
+// ───────────────────────── administración ─────────────────────────
+/** Dueños: UIDs en MON_ADMIN_BOOTSTRAP_UID (separados por comas). Pueden activarse y nombrar o quitar administradores. */
+const ownerUids = () => (process.env.MON_ADMIN_BOOTSTRAP_UID ?? "").split(",").map(s => s.trim()).filter(Boolean);
+const isOwner = (uid: string) => ownerUids().includes(uid);
+
+export const grantAdminRole = onCall(async request => {
+  const uid = requireAuth(request);
+  if (!isOwner(uid)) throw new HttpsError("permission-denied", "Esta cuenta no es de un creador (MON_ADMIN_BOOTSTRAP_UID).");
+  await getAuth().setCustomUserClaims(uid, { admin: true });
+  await db.doc(`users/${uid}`).set({ role: "admin" }, { merge: true });
+  await audit("grant_admin", uid, { targetUid: uid });
+  return { ok: true };
+});
+
+/** Un dueño nombra o quita administradores desde el panel. */
+export const adminSetAdmin = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  if (!isOwner(uid)) throw new HttpsError("permission-denied", "Solo los creadores (MON_ADMIN_BOOTSTRAP_UID) pueden nombrar administradores.");
+  const target = str(request.data?.uid, 128);
+  const admin = request.data?.admin === true;
+  if (!target) throw new HttpsError("invalid-argument", "Falta el UID.");
+  if (!admin && isOwner(target)) throw new HttpsError("failed-precondition", "No se puede quitar a un creador. Quita su UID de MON_ADMIN_BOOTSTRAP_UID en Vercel.");
+  let user;
+  try { user = await getAuth().getUser(target); } catch { throw new HttpsError("not-found", "Ese usuario no existe."); }
+  if (user.providerData.length === 0) throw new HttpsError("failed-precondition", "Un invitado sin cuenta no puede ser administrador.");
+  await getAuth().setCustomUserClaims(target, admin ? { admin: true } : {});
+  if (!admin) await getAuth().revokeRefreshTokens(target); // cierra su sesión para que pierda el acceso de inmediato
+  await db.doc(`users/${target}`).set({ role: admin ? "admin" : FieldValue.delete() }, { merge: true });
+  await audit(admin ? "grant_admin" : "revoke_admin", uid, { targetUid: target });
+  return { ok: true };
+});
+
+const sha = (s: string) => createHash("sha256").update(s).digest();
+
+/** Segunda barrera (la frase acordada). La protección real es el claim admin + las reglas. */
+export const unlockAdmin = onCall({ secrets: [adminPhrase] }, async request => {
+  const uid = requireAdminClaim(request);
+  const throttleRef = db.doc(`adminAttempts/${uid}`);
+  const t = (await throttleRef.get()).data() ?? {};
+  const nowMs = Date.now();
+  if (typeof t.lockedUntil === "number" && t.lockedUntil > nowMs) throw new HttpsError("resource-exhausted", "Demasiados intentos. Espera unos minutos.");
+  const envPhrase = adminPhrase.value();
+  const panelHash = String((await panelSecrets()).MON_ADMIN_PHRASE_SHA256 ?? "");
+  if (!envPhrase && !panelHash) throw new HttpsError("failed-precondition", "Todavía no hay frase del panel. Ponla en Vercel (MON_ADMIN_PHRASE).");
+  const given = sha(str(request.data?.phrase, 200));
+  const ok = envPhrase ? timingSafeEqual(given, sha(envPhrase)) : timingSafeEqual(given, Buffer.from(panelHash, "hex"));
+  if (!ok) {
+    const fails = Number(t.fails ?? 0) + 1;
+    await throttleRef.set({ fails: fails >= 5 ? 0 : fails, lockedUntil: fails >= 5 ? nowMs + 15 * 60000 : 0 });
+    throw new HttpsError("permission-denied", "Frase incorrecta.");
+  }
+  await throttleRef.set({ fails: 0, lockedUntil: 0 });
+  await audit("admin_unlock", uid);
+  return { ok: true };
+});
+
+export const adminSeedProviders = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  for (const def of PROVIDER_DEFS) {
+    const ref = db.doc(`aiProviders/${def.id}`);
+    if (!(await ref.get()).exists) await ref.set(defaultProviderDoc(def));
+  }
+  await audit("seed_providers", uid);
+  return { ok: true };
+});
+
+/** Comprueba que la clave funciona y devuelve los identificadores REALES de modelo. No prueba que sea gratis. */
+export const adminVerifyProvider = onCall({ secrets: ALL_SECRETS }, async request => {
+  const uid = requireAdminClaim(request);
+  const id = str(request.data?.providerId, 30);
+  const snap = await db.doc(`aiProviders/${id}`).get();
+  if (!snap.exists) throw new HttpsError("not-found", "Proveedor desconocido.");
+  const key = await apiKeyFor(id);
+  if (!key) throw new HttpsError("failed-precondition", "No hay clave configurada para este proveedor (secreto vacío o DISABLED).");
+  try {
+    let models = await listModels(String(snap.data()!.baseUrl), key);
+    if (id === "openrouter") models = models.filter(m => m.endsWith(":free"));
+    await snap.ref.update({ models, lastModelCheckAt: FieldValue.serverTimestamp() });
+    await audit("verify_provider", uid, { id, count: models.length });
+    return { models };
+  } catch (e) {
+    if (e instanceof ProviderError) throw new HttpsError("unavailable", `${e.message} Revisa la URL base y la clave.`);
+    throw new HttpsError("unavailable", "No se pudo contactar con el proveedor.");
+  }
+});
+
+export const adminSetUserPlan = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const target = str(request.data?.uid, 128);
+  const plan = request.data?.plan;
+  const days = Math.min(Math.max(Number(request.data?.days) || 30, 1), 366);
+  if (!target || !isPlanId(plan)) throw new HttpsError("invalid-argument", "Datos inválidos.");
+  await db.doc(`users/${target}`).set({
+    plan, planExpiresAt: plan === "free" ? null : Timestamp.fromMillis(Date.now() + days * 86400000),
+    planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid
+  }, { merge: true });
+  await audit("set_user_plan", uid, { target, plan, days });
+  return { ok: true };
+});
+
+export const adminSetSuspended = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const target = str(request.data?.uid, 128);
+  if (!target || target === uid) throw new HttpsError("invalid-argument", "Datos inválidos.");
+  const suspended = request.data?.suspended === true;
+  await db.doc(`users/${target}`).set({ suspended }, { merge: true });
+  await audit(suspended ? "suspend_user" : "unsuspend_user", uid, { target });
+  return { ok: true };
+});
+
+export const reviewManualPayment = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const { requestId, decision, approvedPlan, amountReceivedQ, note } = request.data ?? {};
+  if (typeof requestId !== "string" || !["confirmed", "rejected"].includes(decision)) throw new HttpsError("invalid-argument", "Solicitud o decisión inválida.");
+  if (decision === "confirmed") {
+    if (!isPlanId(approvedPlan) || approvedPlan === "free") throw new HttpsError("invalid-argument", "Selecciona el plan que verificaste.");
+    if (typeof amountReceivedQ !== "number" || amountReceivedQ < PLAN_PRICE_Q[approvedPlan]) {
+      throw new HttpsError("invalid-argument", `El monto recibido debe ser al menos Q${PLAN_PRICE_Q[approvedPlan]}.`);
+    }
+  }
+  const ref = db.collection("manualPaymentRequests").doc(requestId);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError("not-found", "No existe la solicitud.");
+    const data = snap.data()!;
+    if (data.status !== "pending") throw new HttpsError("failed-precondition", "La solicitud ya fue revisada.");
+    const userRef = db.doc(`users/${data.uid}`);
+    const user = decision === "confirmed" ? await tx.get(userRef) : null;
+    tx.update(ref, {
+      status: decision, reviewedAt: FieldValue.serverTimestamp(), reviewedBy: uid, reviewNote: str(note, 300),
+      ...(decision === "confirmed" ? { approvedPlan, amountReceivedQ } : {})
+    });
+    if (decision === "confirmed" && user) {
+      const cur = user.data() ?? {};
+      const curExp = tsMs(cur.planExpiresAt) ?? 0;
+      const base = cur.plan === approvedPlan && curExp > Date.now() ? curExp : Date.now(); // renovar suma días
+      tx.set(userRef, { plan: approvedPlan, planExpiresAt: Timestamp.fromMillis(base + 30 * 86400000), planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid }, { merge: true });
+    }
+  });
+  await audit(`payment_${decision}`, uid, { requestId });
+  return { ok: true };
+});
+
+export const adminSetUnlimited = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const target = str(request.data?.uid, 128);
+  if (!target) throw new HttpsError("invalid-argument", "Datos inválidos.");
+  const unlimited = request.data?.unlimited === true;
+  await db.doc(`users/${target}`).set({ unlimited }, { merge: true });
+  await audit(unlimited ? "set_unlimited" : "unset_unlimited", uid, { target });
+  return { ok: true };
+});
+
+// ───────────────────────── modo operador ─────────────────────────
+// El administrador atiende una conversación en lugar de la IA. Sus mensajes se guardan con human: true y el
+// usuario ve que los escribió una persona del equipo. Si el panel se cierra, la IA retoma sola (TAKEOVER_TTL_MS).
+
+function chatRefFrom(data: Record<string, unknown> | undefined) {
+  const uid = str(data?.uid, 128); const chatId = str(data?.chatId, 40);
+  if (!uid || !/^[A-Za-z0-9]{10,30}$/.test(chatId) || uid.includes("/")) throw new HttpsError("invalid-argument", "Conversación inválida.");
+  return { uid, chatRef: db.doc(`users/${uid}/chats/${chatId}`) };
+}
+
+export const adminTakeover = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: "512MiB" }, async request => {
+  const adminUid = requireAdminClaim(request);
+  const action = request.data?.action;
+  if (!["start", "heartbeat", "end"].includes(action)) throw new HttpsError("invalid-argument", "Acción inválida.");
+  const { uid, chatRef } = chatRefFrom(request.data);
+  const nowMs = Date.now();
+
+  if (action === "start" || action === "heartbeat") {
+    const ok = await db.runTransaction(async tx => {
+      const snap = await tx.get(chatRef);
+      if (!snap.exists) throw new HttpsError("not-found", "La conversación no existe.");
+      const cur = parseTakeover(snap.data()?.takeover);
+      const mine = cur?.by === adminUid;
+      if (cur && !mine && isTakeoverActive(cur, nowMs)) throw new HttpsError("already-exists", "Otro administrador ya está atendiendo esta conversación.");
+      if (action === "heartbeat" && !mine) return false; // ya se devolvió a la IA
+      tx.update(chatRef, { takeover: { by: adminUid, sinceMs: mine && cur ? cur.sinceMs : nowMs, heartbeatMs: nowMs } });
+      return true;
+    });
+    if (action === "start") await audit("takeover_start", adminUid, { uid, chatId: chatRef.id });
+    return { active: ok };
+  }
+
+  // end: devolver a la IA. Si el usuario dejó un mensaje sin respuesta, la IA lo contesta ahora.
+  const snap = await chatRef.get();
+  if (!snap.exists) return { active: false, answered: false };
+  const cur = parseTakeover(snap.data()?.takeover);
+  if (cur && cur.by !== adminUid && isTakeoverActive(cur, nowMs)) throw new HttpsError("already-exists", "Otro administrador está atendiendo esta conversación.");
+  await chatRef.update({ takeover: FieldValue.delete() });
+  await audit("takeover_end", adminUid, { uid, chatId: chatRef.id });
+  if (request.data?.answerPending === false) return { active: false, answered: false };
+
+  const last = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(1).get();
+  if (last.empty || last.docs[0].data().role !== "user") return { active: false, answered: false };
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({ isAdmin: false, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const wanted = str(snap.data()?.model, 60);
+  const model = modelsForPlan(access.plan).includes(wanted) ? wanted : DEFAULT_MODEL;
+  try {
+    const ag = snap.data()?.agentId ? await loadAgent(uid, String(snap.data()!.agentId)) : null;
+    await generateReply({ chatRef, model, limits: access.limits, displayName: u.displayName, nowMs, agent: ag });
+    await chatRef.update({ updatedAt: FieldValue.serverTimestamp() });
+    return { active: false, answered: true };
+  } catch (e) {
+    // El chat ya volvió a la IA; el usuario puede pedir la respuesta con «Regenerar».
+    console.error("La IA no pudo contestar al devolver el chat", e instanceof HttpsError ? e.message : e);
+    return { active: false, answered: false, error: e instanceof HttpsError ? e.message : "No se pudo generar la respuesta." };
+  }
+});
+
+export const adminReply = onCall(async request => {
+  const adminUid = requireAdminClaim(request);
+  const { chatRef } = chatRefFrom(request.data);
+  const text = cleanOperatorText(request.data?.text);
+  const { attachments, error: attachError } = cleanAttachments(request.data?.attachments);
+  if (attachError) throw new HttpsError("invalid-argument", attachError);
+  if (!text && !attachments.length) throw new HttpsError("invalid-argument", "El mensaje está vacío.");
+  const nowMs = Date.now();
+  return db.runTransaction(async tx => {
+    const snap = await tx.get(chatRef);
+    if (!snap.exists) throw new HttpsError("not-found", "La conversación no existe.");
+    const cur = parseTakeover(snap.data()?.takeover);
+    if (!cur || cur.by !== adminUid || !isTakeoverActive(cur, nowMs)) throw new HttpsError("failed-precondition", "Primero toma el control de la conversación.");
+    const msgRef = chatRef.collection("messages").doc();
+    tx.set(msgRef, { role: "assistant", content: text, ...(attachments.length ? { attachments } : {}), human: true, monModel: str(snap.data()?.model, 60) || DEFAULT_MODEL, createdAt: Timestamp.now() });
+    tx.update(chatRef, { updatedAt: FieldValue.serverTimestamp(), "takeover.heartbeatMs": nowMs });
+    return { messageId: msgRef.id };
+  });
+});
+
+// ───────────────────────── Mon Code ─────────────────────────
+const CODE_SYSTEM = `Eres Mon Code, el agente de programación de Mon IA (Clan Peluche X Monecode).
+Trabajas sobre PROYECTOS de varios archivos que se ejecutan en el navegador (HTML, CSS, JavaScript/TypeScript, juegos 2D con Canvas y 3D con WebGL, etc.).
+Formato de respuesta OBLIGATORIO:
+1. «## Plan»: de 2 a 6 pasos cortos de lo que vas a hacer.
+2. Cada archivo nuevo o modificado COMPLETO en su propio bloque \`\`\`lenguaje:ruta/archivo.ext (por ejemplo \`\`\`html:index.html, \`\`\`js:src/juego.js). Nunca entregues solo fragmentos de un archivo que cambias.
+3. Para borrar un archivo, escribe una línea «ELIMINAR: ruta/archivo.ext».
+4. «## Cambios»: una lista corta de lo que cambió y cómo probarlo.
+Si piden una PWA o app instalable, NO crees manifest.webmanifest ni service worker: el botón «Publicar» de Mon Code ya genera la PWA con íconos propios (descargable o publicada); concéntrate en la app.
+Reglas: no reescribas archivos que no necesitan cambios; usa rutas relativas (el archivo principal es index.html); sin dependencias externas salvo que las pidan (si hace falta una, cárgala desde un CDN conocido con <script src="https://…">); nada de servidores, claves ni datos privados; código claro, moderno, accesible, con controles táctiles cuando sea un juego; comentarios en español solo donde ayuden. Si te pasan errores de la consola, corrígelos explicando la causa.`;
+const MAX_CODE_CHARS = 60_000;
+
+export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async (request, response) => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para usar Mon Code.", { kind: "login_required" });
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  if (!hasMonCode(access.plan)) throw new HttpsError("permission-denied", "Mon Code está incluido en los planes Coding y Max.", { kind: "plan_required" });
+  if (!(await appConfig()).code.agent && request.auth?.token.admin !== true) throw featureOff("El agente de Mon Code");
+  const model = str(request.data?.model, 60) || "Mon-6.8-Code";
+  if (!modelsForPlan(access.plan).includes(model)) throw new HttpsError("permission-denied", `El modelo ${model} no está incluido en tu plan.`, { kind: "plan_required" });
+  const effort: Effort = isEffort(request.data?.effort) ? request.data.effort : DEFAULT_EFFORT;
+  if (!effortsForPlan(access.plan).includes(effort)) throw new HttpsError("permission-denied", `El esfuerzo «${effort}» no está incluido en tu plan.`, { kind: "plan_required" });
+  const instruction = str(request.data?.instruction, access.limits.maxInputChars);
+  if (!instruction) throw new HttpsError("invalid-argument", "Escribe qué quieres crear o cambiar.");
+  const code = typeof request.data?.code === "string" ? request.data.code.slice(0, MAX_CODE_CHARS + 1) : "";
+  if (code.length > MAX_CODE_CHARS) throw new HttpsError("invalid-argument", "El código es demasiado largo para Mon Code (máximo 60 000 caracteres).");
+  // Proyecto de varios archivos (Mon Code profesional): se envían los archivos actuales y, si hay, los errores de la consola.
+  const files = (Array.isArray(request.data?.files) ? request.data.files : []).slice(0, 80)
+    .map((f: { path?: unknown; content?: unknown }) => ({ path: str(f?.path, 120), content: typeof f?.content === "string" ? f.content : "" }))
+    .filter((f: { path: string }) => f.path && !f.path.includes(".."));
+  const filesChars = files.reduce((n: number, f: { content: string }) => n + f.content.length, 0);
+  if (filesChars > 150_000) throw new HttpsError("invalid-argument", "El proyecto es demasiado grande para enviarlo completo a la IA (máximo 150 000 caracteres). Abre solo los archivos necesarios.", { kind: "project_too_big" });
+  const errors = str(request.data?.errors, 4000);
+  const taskMode = ["automatico", "crear", "corregir", "explicar", "optimizar"].includes(str(request.data?.mode, 20)) ? str(request.data?.mode, 20) : "automatico";
+  const taskInstruction: Record<string, string> = {
+    automatico: "Elige el flujo adecuado según la petición.",
+    crear: "Prioriza crear una solución completa desde cero, con estructura clara y pasos de ejecución.",
+    corregir: "Prioriza localizar la causa raíz, corregirla con cambios mínimos y comprobar que no rompes lo existente.",
+    explicar: "Prioriza explicar el código y las decisiones paso a paso; no cambies archivos salvo que te lo pidan.",
+    optimizar: "Prioriza rendimiento, accesibilidad, seguridad y mantenibilidad sin alterar el comportamiento esperado."
+  };
+
+  const reserved = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited);
+  const usage = usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs);
+  if (!reserved.ok) throw new HttpsError("resource-exhausted", "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null, usage });
+  const projectText = files.length
+    ? `Archivos actuales del proyecto (${files.length}):\n${files.map((f: { path: string; content: string }) => `\`\`\`${f.path.split(".").pop()}:${f.path}\n${f.content}\n\`\`\``).join("\n")}\n\n`
+    : code.trim() ? `Código actual:\n\`\`\`html:index.html\n${code}\n\`\`\`\n\n` : "Proyecto vacío.\n\n";
+  const userText = `${projectText}${errors ? `Errores de la consola al ejecutar:\n${errors}\n\n` : ""}Petición: ${instruction}`;
+  response?.sendChunk({ status: "Analizando proyecto" });
+  try {
+    const r = await runRoutes({
+      model, maxTokens: Math.max(effortTokens(effort, access.limits.maxOutputTokens), 4096),
+      messages: [{ role: "system", content: [CODE_SYSTEM, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort)].filter(Boolean).join("\n\n") }, { role: "user", content: userText }],
+      onDelta: delta => response?.sendChunk({ delta })
+    });
+    return { text: r.answer, provider: r.provider, model: r.modelId, usage };
+  } catch (e) {
+    await refundUserMessage(uid, nowMs).catch(() => undefined);
+    if (e instanceof PartialAnswer) throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Vuelve a intentarlo.", { kind: "partial" });
+    throw e;
+  }
+});
+
+// ───────────────────────── Mon Pics ─────────────────────────
+
+export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para crear imágenes con Mon Pics.", { kind: "login_required" });
+  const icfg = await appConfig();
+  if (!icfg.images.enabled) throw featureOff("Mon Pics");
+  if (request.data?.kind === "sticker" && !icfg.images.stickys) throw featureOff("Mon Stickys");
+  const cf = await cfConfig();
+  if (!cf) throw new HttpsError("failed-precondition", "Mon Pics no está disponible en este momento.", { kind: "images_unconfigured" });
+  const prompt = cleanPrompt(request.data?.prompt);
+  const sticker = request.data?.kind === "sticker";
+  const requestedImageModel = sticker ? PICTURE_MODEL : (str(request.data?.model, 60) || (request.data?.image ? PICTURE_EDIT_MODEL : icfg.images.defaultModel || PICTURE_MODEL));
+  if (![PICTURE_MODEL, PICTURE_EDIT_MODEL].includes(requestedImageModel)) throw new HttpsError("invalid-argument", "Modelo de Mon Pics desconocido.");
+  if (prompt.length < 3) throw new HttpsError("invalid-argument", "Describe la imagen que quieres (al menos unas palabras).");
+  // Mon Stickys: mismo cupo de imágenes; el estilo de sticker (fondo blanco liso) permite recortarlo en el navegador.
+  // Foto adjunta (Mon Pics): la IA la transforma según el texto. Mismo cupo diario.
+  const source = sticker ? "" : readImage(request.data?.image);
+  if (requestedImageModel === PICTURE_EDIT_MODEL && !source) throw new HttpsError("failed-precondition", "Mon-2.4-Picture-Edit necesita una foto adjunta para transformarla.", { kind: "image_required" });
+  if (source && requestedImageModel !== PICTURE_EDIT_MODEL) throw new HttpsError("failed-precondition", "Para transformar una foto, selecciona Mon-2.4-Picture-Edit.", { kind: "image_model_mismatch" });
+  if (sticker && requestedImageModel === PICTURE_EDIT_MODEL) throw new HttpsError("invalid-argument", "Mon Stickys usa el modelo de generación de imágenes.");
+  const strength = Math.min(0.9, Math.max(0.2, Number(request.data?.strength ?? 0.6) || 0.6));
+  // Selección (máscara PNG en blanco y negro): solo se cambia la zona pintada.
+  const mask = source && request.data?.mask ? readImage(request.data.mask) : "";
+  const guidance = cleanPrompt(icfg.images.promptGuidance);
+  const guidedPrompt = guidance ? `${prompt}. Indicaciones de Mon Pics: ${guidance}` : prompt;
+  const finalPrompt = sticker ? `${guidedPrompt}, die-cut sticker design, bold clean outline, flat colors, centered single subject, isolated on a plain pure white background, no text, no shadow` : guidedPrompt;
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const perDay = Math.max(0, Number(access.limits.imagesPerDay ?? 0));
+  const day = dayKey(nowMs);
+  const uRef = db.doc(`userUsage/${uid}_img${day}`); const gRef = db.doc(`imageUsage/d${day}`);
+  const slot = await db.runTransaction(async tx => {
+    const [a, b] = await Promise.all([tx.get(uRef), tx.get(gRef)]);
+    const mine = Number(a.data()?.images ?? 0), all = Number(b.data()?.images ?? 0);
+    if (mine >= perDay) return "user";
+    if (all >= icfg.images.perDayGlobal) return "global";
+    tx.set(uRef, { uid, day, images: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(gRef, { day, images: FieldValue.increment(1) }, { merge: true });
+    return "ok";
+  });
+  const tomorrow = Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate() + 1);
+  if (slot === "user") throw new HttpsError("resource-exhausted", `Ya creaste tus ${perDay} imágenes de hoy.`, { kind: "image_limit", retryAtMs: tomorrow });
+  if (slot === "global") throw new HttpsError("resource-exhausted", "Mon Pics alcanzó su límite de hoy.", { kind: "providers", retryAtMs: tomorrow, skipped: ["cloudflare: tope diario global"] });
+  const refund = () => Promise.all([uRef.set({ images: FieldValue.increment(-1) }, { merge: true }), gRef.set({ images: FieldValue.increment(-1) }, { merge: true })]).catch(() => undefined);
+  let image: string;
+  try {
+    const b64 = (d: string) => Buffer.from(d.slice(d.indexOf(",") + 1), "base64");
+    image = source ? await transformImage(finalPrompt, b64(source), strength, undefined, mask ? b64(mask) : undefined, cf) : await cfGenerateImage(finalPrompt, undefined, cf);
+  }
+  catch (e) {
+    await refund();
+    const status = e instanceof ProviderError ? e.status : 0;
+    console.error("Mon Pics falló", status);
+    if (status === 400) throw new HttpsError("invalid-argument", "No se pudo crear esa imagen. Prueba describiéndola de otra forma.", { kind: "image_rejected", status });
+    throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: [`cloudflare: HTTP ${status || "red"}`] });
+  }
+  if (image.length > 950_000) { await refund(); throw new HttpsError("internal", "La imagen salió demasiado grande para guardarla.", { kind: "image_too_big" }); }
+  const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, image, model: requestedImageModel, ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), createdAt: Timestamp.now() });
+  let chatId: string | undefined;
+  if (!sticker && request.data?.attachToChat === true) {
+    const requestedChatId = str(request.data?.chatId, 100);
+    if (requestedChatId && !/^[A-Za-z0-9_-]{8,100}$/.test(requestedChatId)) throw new HttpsError("invalid-argument", "La conversación no es válida.");
+    const chatRef = requestedChatId ? db.doc(`users/${uid}/chats/${requestedChatId}`) : db.collection(`users/${uid}/chats`).doc();
+    const chatSnap = await chatRef.get();
+    if (!chatSnap.exists) {
+      await chatRef.set({ title: prompt.replace(/\s+/g, " ").slice(0, 64) || "Imagen de Mon Pics", model: "Mon Pics", createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
+    } else {
+      await chatRef.update({ updatedAt: Timestamp.now() });
+    }
+    await chatRef.collection("messages").add({ role: "assistant", content: `He creado esta imagen con Mon Pics:\n\n${prompt}`, generatedPicId: ref.id, monModel: "Mon Pics", createdAt: Timestamp.now() });
+    chatId = chatRef.id;
+  }
+  return { id: ref.id, ...(chatId ? { chatId } : {}) };
+});
+
+export const getPicsUsage = onCall(async request => {
+  const uid = requireAuth(request);
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const used = Number((await db.doc(`userUsage/${uid}_img${dayKey(nowMs)}`).get()).data()?.images ?? 0);
+  const c = await appConfig();
+  return { perDay: access.limits.imagesPerDay, used, enabled: c.images.enabled && !!(await cfConfig()) && !isGuest(request), stickys: c.images.stickys };
+});
+
+// ───────────────────────── Enciclopedia de Clan Peluche ─────────────────────────
+// Solo los creadores (MON_ADMIN_BOOTSTRAP_UID) modifican el canon. Todo cambio guarda versión y auditoría.
+function requireOwner(request: CallableRequest): string {
+  const uid = requireAdminClaim(request);
+  if (!isOwner(uid)) throw new HttpsError("permission-denied", "Solo el propietario de Clan Peluche puede modificar la enciclopedia.", { kind: "owner_only" });
+  return uid;
+}
+async function knowledgeCategories(): Promise<string[]> {
+  return cached("knowledgeCategories", CACHE_MS, async () => {
+    const extra = ((await db.doc("config/knowledgeCategories").get()).data()?.extra ?? []) as unknown[];
+    return [...DEFAULT_CATEGORIES, ...extra.filter((c): c is string => typeof c === "string" && !DEFAULT_CATEGORIES.includes(c))];
+  });
+}
+const entryDoc = (e: KnowledgeEntry) => ({ ...e, searchTokens: searchTokensFor(e) });
+const versionId = (n: number) => `v${String(n).padStart(6, "0")}`;
+
+/** Guarda una entrada (nueva o existente) con versión. expectedVersion evita pisar cambios de otra pestaña. */
+async function saveEntry(e: KnowledgeEntry, by: string, action: string, opts: { expectedVersion?: number | null; mustBeNew?: boolean; adminNotes?: string } = {}) {
+  const ref = db.doc(`knowledge/${e.id}`);
+  return db.runTransaction(async tx => {
+    const cur = await tx.get(ref);
+    if (opts.mustBeNew && cur.exists) throw new HttpsError("already-exists", `Ya existe una entrada con el identificador «${e.id}».`, { kind: "duplicate", id: e.id });
+    const curVersion = Number(cur.data()?.version ?? 0);
+    if (typeof opts.expectedVersion === "number" && cur.exists && curVersion !== opts.expectedVersion)
+      throw new HttpsError("failed-precondition", "Alguien cambió esta entrada mientras la editabas. Recarga para ver la versión actual.", { kind: "conflict" });
+    const version = curVersion + 1;
+    const now = Timestamp.now();
+    tx.set(ref, { ...entryDoc(e), version, updatedAt: now, updatedBy: by, ...(cur.exists ? {} : { createdAt: now, createdBy: by }) }, { merge: false });
+    tx.set(ref.collection("versions").doc(versionId(version)), { entry: e, version, action, by, at: now });
+    if (typeof opts.adminNotes === "string") tx.set(db.doc(`knowledgePrivate/${e.id}`), { adminNotes: opts.adminNotes.slice(0, 5000), updatedAt: now }, { merge: true });
+    return { version, created: !cur.exists };
+  });
+}
+
+export const adminKnowledgeSave = onCall(async request => {
+  const uid = requireOwner(request);
+  let e: KnowledgeEntry;
+  try { e = sanitizeEntry(request.data?.entry, await knowledgeCategories()); } catch (err) { throw new HttpsError("invalid-argument", (err as Error).message); }
+  const isNew = request.data?.isNew === true;
+  const r = await saveEntry(e, uid, isNew ? "crear" : "editar", {
+    mustBeNew: isNew, expectedVersion: typeof request.data?.expectedVersion === "number" ? request.data.expectedVersion : null,
+    adminNotes: typeof request.data?.adminNotes === "string" ? request.data.adminNotes : undefined
+  });
+  await refreshKnowledgeIndex().catch(err => console.error("Índice", err)); await audit(isNew ? "knowledge_create" : "knowledge_update", uid, { id: e.id, status: e.status, version: r.version });
+  return { id: e.id, version: r.version };
+});
+
+export const adminKnowledgeDelete = onCall(async request => {
+  const uid = requireOwner(request);
+  const id = slugify(str(request.data?.id, 60));
+  const ref = db.doc(`knowledge/${id}`);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "Esa entrada ya no existe.");
+  // No se pierde nada: la entrada va a la papelera (y su historial de versiones se conserva).
+  await db.collection("knowledgeTrash").add({ entryId: id, data: snap.data(), deletedBy: uid, deletedAt: Timestamp.now() });
+  await ref.delete();
+  await refreshKnowledgeIndex().catch(err => console.error("Índice", err)); await audit("knowledge_delete", uid, { id });
+  return { ok: true };
+});
+
+export const adminKnowledgeRestore = onCall(async request => {
+  const uid = requireOwner(request);
+  const cats = await knowledgeCategories();
+  if (request.data?.trashId) { // restaurar desde la papelera
+    const t = await db.doc(`knowledgeTrash/${str(request.data.trashId, 60)}`).get();
+    if (!t.exists) throw new HttpsError("not-found", "No está en la papelera.");
+    const e = sanitizeEntry(t.data()!.data, cats);
+    const r = await saveEntry(e, uid, "restaurar de la papelera", { mustBeNew: true });
+    await t.ref.delete(); await refreshKnowledgeIndex().catch(err => console.error("Índice", err)); await audit("knowledge_restore_trash", uid, { id: e.id });
+    return { id: e.id, version: r.version };
+  }
+  const id = slugify(str(request.data?.id, 60)); const v = Number(request.data?.version);
+  const vs = await db.doc(`knowledge/${id}/versions/${versionId(v)}`).get();
+  if (!vs.exists) throw new HttpsError("not-found", "Esa versión no existe.");
+  const e = sanitizeEntry(vs.data()!.entry, cats);
+  const r = await saveEntry(e, uid, `restaurar versión ${v}`);
+  await refreshKnowledgeIndex().catch(err => console.error("Índice", err)); await audit("knowledge_restore_version", uid, { id, from: v, version: r.version });
+  return { id, version: r.version };
+});
+
+/** Importa entradas (JSON). mode «skip»: no toca las existentes; «overwrite»: las actualiza guardando versión. */
+export const adminKnowledgeImport = onCall({ timeoutSeconds: 120 }, async request => {
+  const uid = requireOwner(request);
+  const cats = await knowledgeCategories();
+  const raw = Array.isArray(request.data?.entries) ? request.data.entries : null;
+  if (!raw) throw new HttpsError("invalid-argument", "El archivo no tiene una lista «entries».");
+  if (raw.length > 500) throw new HttpsError("invalid-argument", "Máximo 500 entradas por importación.");
+  const mode = request.data?.mode === "overwrite" ? "overwrite" : "skip";
+  const errors: string[] = []; let created = 0, updated = 0, skipped = 0;
+  for (const [i, item] of raw.entries()) {
+    let e: KnowledgeEntry;
+    try { e = sanitizeEntry(item, cats); } catch (err) { errors.push(`#${i + 1}: ${(err as Error).message}`); continue; }
+    const cur = await db.doc(`knowledge/${e.id}`).get();
+    const exists = cur.exists;
+    if (exists && mode === "skip") { skipped++; continue; }
+    // Al sobrescribir se conservan las imágenes ya subidas (el JSON puede no traerlas).
+    if (exists) e.imageIds = [...new Set([...(Array.isArray(cur.data()?.imageIds) ? cur.data()!.imageIds as string[] : []), ...e.imageIds])].slice(0, 12);
+    await saveEntry(e, uid, "importar"); exists ? updated++ : created++;
+  }
+  if (created || updated) await refreshKnowledgeIndex().catch(err => console.error("Índice", err));
+  await audit("knowledge_import", uid, { created, updated, skipped, errors: errors.length });
+  return { created, updated, skipped, errors: errors.slice(0, 50) };
+});
+
+const descHash = (d: unknown) => createHash("sha256").update(typeof d === "string" ? d : "").digest("hex").slice(0, 24);
+const unionBy = <T,>(a: T[], b: T[], key: (x: T) => string) => { const seen = new Set(a.map(key)); return [...a, ...b.filter(x => !seen.has(key(x)) && seen.add(key(x)))]; };
+
+/**
+ * «Cargar canon» (panel → Enciclopedia). Desplegar el código NO cambia la base de datos: hay que pulsar este botón.
+ * - Crea las entradas que faltan.
+ * - Actualiza las que siguen con el texto oficial anterior (huellas LEGACY_HASHES) o idéntico: añade alias, etiquetas y relaciones nuevas.
+ * - NO toca las que el propietario editó a mano: las devuelve en «review» para revisarlas.
+ * - Recalcula los términos de búsqueda de TODA la enciclopedia y el índice.
+ */
+export const adminKnowledgeSeed = onCall({ timeoutSeconds: 300 }, async request => {
+  const uid = requireOwner(request);
+  let created = 0, updated = 0, unchanged = 0;
+  const review: string[] = [];
+  const cats = await knowledgeCategories();
+  for (const s of CANON_SEED) {
+    const e = sanitizeEntry(s, cats);
+    const ref = db.doc(`knowledge/${e.id}`);
+    const current = await ref.get();
+    if (!current.exists) { await saveEntry(e, uid, `canon ${CANON_VERSION}`, { mustBeNew: true }); created++; continue; }
+    const d = current.data()!;
+    const known = d.description === e.description || (LEGACY_HASHES[e.id] ?? []).includes(descHash(d.description));
+    if (!known) { review.push(e.id); continue; }
+    const merged: KnowledgeEntry = {
+      ...e,
+      status: d.status === "archivado" ? "archivado" : e.status, // si el propietario lo archivó, se respeta
+      aliases: unionBy<string>(Array.isArray(d.aliases) ? d.aliases : [], e.aliases, x => x.toLowerCase()).slice(0, 20),
+      tags: unionBy<string>(Array.isArray(d.tags) ? d.tags : [], e.tags, x => x.toLowerCase()).slice(0, 40),
+      relations: unionBy<KnowledgeEntry["relations"][number]>(e.relations, Array.isArray(d.relations) ? d.relations : [], r => `${r.targetId}|${r.type}`.toLowerCase()).slice(0, 40),
+      imageIds: Array.isArray(d.imageIds) ? d.imageIds : [], // las imágenes subidas nunca se pierden
+      sources: typeof d.sources === "string" && d.sources ? d.sources : e.sources
+    };
+    const fields = ["name", "description", "category", "status", "aliases", "tags", "relations"] as const;
+    if (fields.every(k => JSON.stringify(d[k] ?? null) === JSON.stringify(merged[k] ?? null))) { unchanged++; continue; }
+    await saveEntry(merged, uid, `canon ${CANON_VERSION}`, { expectedVersion: Number(d.version ?? 0) }); updated++;
+  }
+  const reindexed = await reindexKnowledge();
+  await refreshKnowledgeIndex();
+  await audit("knowledge_seed", uid, { version: CANON_VERSION, created, updated, unchanged, review: review.length, reindexed });
+  return { created, updated, unchanged, review, reindexed, total: CANON_SEED.length };
+});
+
+/** Recalcula searchTokens de todas las entradas (las guardadas con versiones anteriores no tenían singulares ni todas las etiquetas). */
+async function reindexKnowledge(): Promise<number> {
+  const snap = await db.collection("knowledge").get();
+  let n = 0; let batch = db.batch(); let inBatch = 0;
+  for (const d of snap.docs) {
+    const x = d.data() as KnowledgeEntry;
+    const tokens = searchTokensFor({ name: String(x.name ?? ""), aliases: Array.isArray(x.aliases) ? x.aliases : [], tags: Array.isArray(x.tags) ? x.tags : [] });
+    if (JSON.stringify(tokens) === JSON.stringify(d.get("searchTokens"))) continue;
+    batch.update(d.ref, { searchTokens: tokens }); n++;
+    if (++inBatch === 400) { await batch.commit(); batch = db.batch(); inBatch = 0; }
+  }
+  if (inBatch) await batch.commit();
+  return n;
+}
+
+export const adminKnowledgeCategories = onCall(async request => {
+  const uid = requireOwner(request);
+  const extra = (Array.isArray(request.data?.extra) ? request.data.extra : []).map((c: unknown) => str(c, 60)).filter(Boolean).slice(0, 40);
+  await db.doc("config/knowledgeCategories").set({ extra, updatedAt: FieldValue.serverTimestamp() });
+  configCache.delete("knowledgeCategories");
+  await audit("knowledge_categories", uid, { extra });
+  return { ok: true };
+});
+
+// Imágenes: Firebase Storage exige el plan Blaze (con tarjeta) en proyectos nuevos, así que cada imagen
+// se guarda comprimida en SU PROPIO documento (nunca dentro de la ficha). Máximo ~260 KB por imagen.
+const MAX_KNOWLEDGE_IMAGE = 360_000;
+export const adminKnowledgeImage = onCall(async request => {
+  const uid = requireOwner(request);
+  const entryId = slugify(str(request.data?.entryId, 60));
+  const entryRef = db.doc(`knowledge/${entryId}`);
+  const data = request.data?.data;
+  if (typeof data !== "string" || !/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(data)) throw new HttpsError("invalid-argument", "La imagen debe ser JPG, PNG o WebP.");
+  if (data.length > MAX_KNOWLEDGE_IMAGE) throw new HttpsError("invalid-argument", "La imagen pesa demasiado incluso comprimida (máximo ~260 KB).");
+  const caption = str(request.data?.caption, 200);
+  const replaceId = str(request.data?.replaceId, 40);
+  const entry = await entryRef.get();
+  if (!entry.exists) throw new HttpsError("not-found", "Guarda la entrada antes de añadirle imágenes.");
+  const ids = (entry.data()!.imageIds ?? []) as string[];
+  if (!replaceId && ids.length >= 12) throw new HttpsError("failed-precondition", "Máximo 12 imágenes por entrada.");
+  const imgRef = replaceId && ids.includes(replaceId) ? db.doc(`knowledgeImages/${replaceId}`) : db.collection("knowledgeImages").doc();
+  await imgRef.set({ entryId, data, caption, size: data.length, mime: data.slice(5, data.indexOf(";")), by: uid, createdAt: Timestamp.now() });
+  if (!ids.includes(imgRef.id)) await entryRef.update({ imageIds: [...ids, imgRef.id], updatedAt: Timestamp.now(), updatedBy: uid });
+  await audit(replaceId ? "knowledge_image_replace" : "knowledge_image_add", uid, { entryId, imageId: imgRef.id });
+  return { imageId: imgRef.id };
+});
+export const adminKnowledgeImageDelete = onCall(async request => {
+  const uid = requireOwner(request);
+  const imageId = str(request.data?.imageId, 40);
+  const img = await db.doc(`knowledgeImages/${imageId}`).get();
+  if (!img.exists) throw new HttpsError("not-found", "Esa imagen ya no existe.");
+  const entryId = String(img.data()!.entryId);
+  const entryRef = db.doc(`knowledge/${entryId}`);
+  const e = await entryRef.get();
+  if (e.exists) await entryRef.update({ imageIds: ((e.data()!.imageIds ?? []) as string[]).filter(i => i !== imageId), updatedAt: Timestamp.now(), updatedBy: uid });
+  await img.ref.delete();
+  await audit("knowledge_image_delete", uid, { entryId, imageId });
+  return { ok: true };
+});
+
+// ───────── Recuperación para todos los modelos Mon ─────────
+const kCache = new Map<string, { at: number; value: unknown }>();
+const KNOW_TTL = 5 * 60_000; // los cambios del panel limpian esta caché al momento en la instancia que los hace
+async function kCached<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const hit = kCache.get(key); if (hit && Date.now() - hit.at < KNOW_TTL) return hit.value as T;
+  const value = await load(); kCache.set(key, { at: Date.now(), value }); if (kCache.size > 300) kCache.delete(kCache.keys().next().value!);
+  return value;
+}
+interface Retrieved { context: string; hits: string[]; image?: string; images?: string[] }
+const APPEARANCE = /(c[oó]mo (es|se ve|luce)|aspecto|apariencia|im[aá]gen|foto|dibujo|color(es)? de|qui[eé]n es|mu[eé]strame|ens[eé]ñame|h[aá]blame de|cu[eé]ntame sobre)/i;
+
+/** Firestore como almacén de la recuperación (con caché corta para cuidar la cuota gratuita de lecturas). */
+const knowledgeStore: KnowledgeStore = {
+  byTokens: (tokens, limit) => kCached(`q:${limit}:${tokens.join("|")}`, async () =>
+    (await db.collection("knowledge").where("searchTokens", "array-contains-any", tokens.slice(0, 30)).limit(limit).get()).docs.map(d => d.data() as KnowledgeEntry)),
+  byCategory: (category, limit) => kCached(`c:${limit}:${category}`, async () =>
+    (await db.collection("knowledge").where("category", "==", category).limit(limit).get()).docs.map(d => d.data() as KnowledgeEntry)),
+  byIds: ids => kCached(`r:${ids.join("|")}`, async () =>
+    (await db.getAll(...ids.map(id => db.doc(`knowledge/${id}`)))).filter(s => s.exists).map(s => s.data() as KnowledgeEntry))
+};
+
+/** Busca lo relevante (nombre, alias, etiquetas, palabras), el tema completo en preguntas amplias y una capa de relaciones. Nunca carga toda la enciclopedia. */
+async function retrieveKnowledge(text: string): Promise<Retrieved> {
+  const r = await retrieveFrom(knowledgeStore, text);
+  if (!r.entries.length) return { context: "", hits: [] };
+  let image: string | undefined;
+  let images: string[] = [];
+  if (APPEARANCE.test(text)) {
+    const imageIds = [...new Set(r.ranked.slice(0, 3).flatMap(e => e.imageIds ?? []))].slice(0, 2);
+    images = (await Promise.all(imageIds.map(id => kCached(`i:${id}`, async () => (await db.doc(`knowledgeImages/${id}`).get()).data()?.data as string | undefined))))
+      .filter((v): v is string => typeof v === "string" && v.startsWith("data:image/"));
+    image = images[0];
+  }
+  return { context: r.context, hits: r.entries.map(e => e.id), image, images };
+}
+
+/**
+ * Índice de la enciclopedia (nombres por categoría) en UN documento: config/knowledgeIndex.
+ * Se reconstruye al guardar/borrar/importar; el chat lo lee con 1 lectura (cacheada 5 min).
+ */
+async function refreshKnowledgeIndex(): Promise<void> {
+  const snap = await db.collection("knowledge").select("name", "category", "status").get();
+  const text = buildCanonIndex(snap.docs.map(d => d.data() as Pick<KnowledgeEntry, "name" | "category" | "status">));
+  await db.doc("config/knowledgeIndex").set({ text, count: snap.size, updatedAt: FieldValue.serverTimestamp() });
+  configCache.delete("knowledgeIndex"); kCache.clear();
+}
+async function loadKnowledgeIndex(): Promise<string> {
+  return cached("knowledgeIndex", 5 * 60_000, async () => {
+    const d = await db.doc("config/knowledgeIndex").get();
+    if (d.exists) return String(d.data()?.text ?? "");
+    await refreshKnowledgeIndex().catch(e => console.error("No se pudo crear el índice de la enciclopedia", e));
+    return String((await db.doc("config/knowledgeIndex").get()).data()?.text ?? "");
+  });
+}
+
+// ───────── //learn//: el propietario enseña; los demás proponen ─────────
+const LEARN_SYSTEM = `Eres el asistente de la enciclopedia de Clan Peluche. Conviertes un dato nuevo en entradas de enciclopedia.
+Responde SOLO con JSON válido, sin texto extra, con esta forma:
+{"summary":"resumen breve en español","entries":[{"id":"id-existente-o-nuevo","name":"Nombre","category":"una de las categorías","description":"texto completo actualizado","aliases":[],"tags":[],"relations":[{"targetId":"id","type":"relación"}]}],"conflicts":["contradicciones con lo existente, si las hay"]}
+Reglas: usa SOLO la información del dato nuevo y de las entradas existentes que te paso; no inventes nada. Si actualizas una entrada existente, usa su mismo id y conserva lo que ya decía, añadiendo lo nuevo. Si el dato contradice lo existente, NO lo resuelvas: anótalo en "conflicts" y deja la descripción con ambas versiones señaladas. Categorías válidas: `;
+
+function extractJson(text: string): Record<string, unknown> | null {
+  const start = text.indexOf("{"); const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+}
+
+async function draftLearn(content: string, model: string, maxTokens: number) {
+  const cats = await knowledgeCategories();
+  const ret = await retrieveKnowledge(content);
+  const existing = ret.hits.length ? (await db.getAll(...ret.hits.slice(0, 8).map(id => db.doc(`knowledge/${id}`)))).filter(s => s.exists).map(s => {
+    const d = s.data() as KnowledgeEntry; return { id: d.id, name: d.name, category: d.category, status: d.status, description: d.description, aliases: d.aliases, relations: d.relations };
+  }) : [];
+  let summary = ""; let conflicts: string[] = []; let entries: KnowledgeEntry[] = [];
+  try {
+    const r = await runRoutes({ model, maxTokens: Math.max(maxTokens, 2048), messages: [
+      { role: "system", content: LEARN_SYSTEM + cats.join(", ") },
+      { role: "user", content: `Entradas existentes relacionadas:\n${JSON.stringify(existing)}\n\nDato nuevo del propietario:\n${content}` }] });
+    const j = extractJson(r.answer);
+    if (j) {
+      summary = typeof j.summary === "string" ? j.summary.slice(0, 600) : "";
+      conflicts = Array.isArray(j.conflicts) ? j.conflicts.filter((c): c is string => typeof c === "string").map(c => c.slice(0, 400)).slice(0, 10) : [];
+      for (const raw of (Array.isArray(j.entries) ? j.entries : []).slice(0, 8)) {
+        try { entries.push(sanitizeEntry({ ...(raw as object), status: "canon" }, cats)); } catch { /* entrada inválida: se ignora */ }
+      }
+    }
+  } catch (e) { console.error("No se pudo preparar el borrador de //learn//", e instanceof HttpsError ? e.message : e); }
+  if (!entries.length) { // sin IA o respuesta inválida: el dato se guarda tal cual para revisarlo a mano
+    entries = [sanitizeEntry({ name: `Dato nuevo ${new Date().toISOString().slice(0, 10)}`, category: "Otros", status: "pendiente", description: content }, cats)];
+    summary ||= "No pude organizarlo automáticamente; revísalo y ajústalo antes de guardar.";
+  }
+  const before: Record<string, unknown> = {};
+  const changes: Record<string, string[]> = {};
+  for (const [i, e0] of entries.entries()) {
+    const cur = await db.doc(`knowledge/${e0.id}`).get();
+    const prev = cur.exists ? (cur.data() as KnowledgeEntry) : null;
+    // Al actualizar, //learn// SUMA: nunca borra alias, etiquetas, relaciones ni fuentes que ya existían.
+    const e = prev ? mergeLearned(prev, e0) : e0;
+    entries[i] = e;
+    if (prev) before[e.id] = { name: prev.name, category: prev.category, status: prev.status, description: prev.description, aliases: prev.aliases, tags: prev.tags, relations: prev.relations, version: (cur.data() as { version?: number }).version ?? 0 };
+    changes[e.id] = changedFields(prev, e);
+  }
+  return { summary, conflicts, entries, before, changes };
+}
+
+function mergeLearned(prev: KnowledgeEntry, next: KnowledgeEntry): KnowledgeEntry {
+  const uniq = (a: string[]) => [...new Map(a.map(x => [x.toLowerCase(), x])).values()];
+  const relKey = (r: { targetId: string; type: string }) => `${r.targetId}|${r.type.toLowerCase()}`;
+  const rels = new Map([...(prev.relations ?? []), ...next.relations].map(r => [relKey(r), r]));
+  return {
+    ...next, name: prev.name, category: next.category || prev.category,
+    description: next.description.trim() || prev.description,
+    aliases: uniq([...(prev.aliases ?? []), ...next.aliases]).slice(0, 12), tags: uniq([...(prev.tags ?? []), ...next.tags]).slice(0, 20),
+    relations: [...rels.values()].slice(0, 40), sources: prev.sources || next.sources, imageIds: prev.imageIds ?? []
+  };
+}
+
+export const adminKnowledgeDecide = onCall(async request => {
+  const uid = requireOwner(request);
+  const id = str(request.data?.proposalId, 60);
+  const ref = db.doc(`knowledgeProposals/${id}`);
+  const p = await ref.get();
+  if (!p.exists) throw new HttpsError("not-found", "Esa propuesta no existe.");
+  if (p.data()!.status !== "pending") throw new HttpsError("failed-precondition", "Esa propuesta ya se revisó.");
+  if (request.data?.decision === "reject") {
+    await ref.update({ status: "rejected", decidedBy: uid, decidedAt: Timestamp.now() });
+    await audit("knowledge_proposal_reject", uid, { id }); return { ok: true, saved: [] };
+  }
+  const status = ["canon", "teoria", "pendiente"].includes(request.data?.status) ? request.data.status : "canon";
+  const cats = await knowledgeCategories();
+  const list = Array.isArray(request.data?.entries) ? request.data.entries : p.data()!.entries;
+  const saved: string[] = [];
+  for (const raw of (list as unknown[]).slice(0, 8)) {
+    let e: KnowledgeEntry;
+    try { e = sanitizeEntry({ ...(raw as object), status }, cats); } catch (err) { throw new HttpsError("invalid-argument", (err as Error).message); }
+    const prevImages = ((await db.doc(`knowledge/${e.id}`).get()).data()?.imageIds ?? []) as string[];
+    await saveEntry({ ...e, imageIds: prevImages }, uid, `//learn// (${status})`); saved.push(e.id);
+  }
+  await ref.update({ status: "approved", approvedAs: status, saved, decidedBy: uid, decidedAt: Timestamp.now() });
+  await refreshKnowledgeIndex().catch(err => console.error("Índice", err)); await audit("knowledge_proposal_approve", uid, { id, status, saved });
+  return { ok: true, saved };
+});
+
+
+// ───────────────────────── Sandbox de IA ─────────────────────────
+async function loadAgent(uid: string, id: string): Promise<Agent | null> {
+  if (!/^[A-Za-z0-9]{6,40}$/.test(id)) return null;
+  const s = await db.doc(`users/${uid}/agents/${id}`).get();
+  return s.exists ? (s.data() as Agent) : null;
+}
+export const saveAgent = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para crear tu propia IA.", { kind: "login_required" });
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  let a: Agent;
+  try { a = sanitizeAgent(request.data?.agent, modelsForPlan(access.plan)); } catch (e) { throw new HttpsError("invalid-argument", (e as Error).message); }
+  const col = db.collection(`users/${uid}/agents`);
+  const id = str(request.data?.id, 40);
+  if (id) {
+    const ref = col.doc(id);
+    if (!(await ref.get()).exists) throw new HttpsError("not-found", "Esa IA ya no existe.");
+    await ref.set({ ...a, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { id };
+  }
+  const max = AGENT_LIMITS[access.plan];
+  const count = (await col.count().get()).data().count;
+  if (count >= max) throw new HttpsError("resource-exhausted", `Tu plan permite ${max} IA personalizadas. Borra alguna o mejora tu plan.`, { kind: "plan_required" });
+  const ref = await col.add({ ...a, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+  return { id: ref.id };
+});
+export const deleteAgent = onCall(async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40);
+  if (!/^[A-Za-z0-9]{6,40}$/.test(id)) throw new HttpsError("invalid-argument", "Identificador inválido.");
+  await db.doc(`users/${uid}/agents/${id}`).delete();
+  return { ok: true };
+});
+
+
+// ───────────────────────── Mon Pics: guardar ediciones ─────────────────────────
+const MAX_PICS = 300;
+/** Guarda una copia editada en la galería (sin gastar cupo de IA: la edición se hizo en el navegador). */
+export const savePicture = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para guardar imágenes.", { kind: "login_required" });
+  const image = readImage(request.data?.image);
+  if (!image) throw new HttpsError("invalid-argument", "Falta la imagen.");
+  const col = db.collection(`users/${uid}/pics`);
+  if ((await col.count().get()).data().count >= MAX_PICS) throw new HttpsError("resource-exhausted", `Tu galería llegó a ${MAX_PICS} imágenes. Borra algunas para guardar más.`, { kind: "gallery_full" });
+  const ref = await col.add({ prompt: str(request.data?.prompt, 300) || "Imagen editada", image, model: PICTURE_MODEL, edited: "editor", createdAt: Timestamp.now() });
+  return { id: ref.id };
+});
+
+// ───────────────────────── Apps instalables (publicadas desde Mon Code o el chat) ─────────────────────────
+// La app se sirve en /a/{id} dentro de un marco aislado: su código nunca puede leer la sesión ni los datos de Mon IA.
+const APP_LIMITS: Record<PlanId, number> = { free: 3, pro: 15, coding: 40, max: 100 };
+const MAX_APP_CHARS = 600_000;
+export const publishApp = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para publicar apps.", { kind: "login_required" });
+  if (!(await appConfig()).apps.publish && request.auth?.token.admin !== true) throw featureOff("Publicar apps");
+  const html = typeof request.data?.html === "string" ? request.data.html : "";
+  if (html.length < 20) throw new HttpsError("invalid-argument", "La app está vacía.");
+  if (html.length > MAX_APP_CHARS) throw new HttpsError("invalid-argument", "La app pesa demasiado para publicarla (máximo ~600 KB en un solo archivo).");
+  const name = str(request.data?.name, 40) || "Mi app";
+  const color = /^#[0-9a-f]{6}$/i.test(String(request.data?.color)) ? String(request.data.color) : "#2a8cff";
+  const display = request.data?.display === "fullscreen" ? "fullscreen" : "standalone";
+  const source = str(request.data?.source, 60); // id del proyecto de Mon Code (para volver a publicar en la misma dirección)
+  // Ícono propio de la app (PNG hecho en el navegador): así la app instalada no lleva el ícono de Mon IA.
+  const pngIcon = (v: unknown) => (typeof v === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 200_000 ? v : "");
+  const icons = { icon192: pngIcon(request.data?.icon192), icon512: pngIcon(request.data?.icon512), iconMask: pngIcon(request.data?.iconMask) };
+  const hasIcons = !!(icons.icon192 && icons.icon512);
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const nowMs = Date.now();
+  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const col = db.collection("publishedApps");
+  // Solo se filtra por dueño (índice automático) y el proyecto se busca aquí: así no hace falta crear otro índice en Firebase.
+  const mine = await col.where("owner", "==", uid).select("source").get();
+  let ref = source ? mine.docs.find(d => d.get("source") === source)?.ref : undefined;
+  if (!ref) {
+    const count = mine.size;
+    if (count >= APP_LIMITS[access.plan]) throw new HttpsError("resource-exhausted", `Tu plan permite ${APP_LIMITS[access.plan]} apps publicadas. Despublica alguna o mejora tu plan.`, { kind: "plan_required" });
+    ref = col.doc();
+  }
+  await ref.set({ owner: uid, ownerName: str(u.displayName, 60), name, color, display, html, source, size: html.length, updatedAt: Timestamp.now(),
+    ...(hasIcons ? { ...icons, iconVersion: Date.now() } : {}) }, { merge: true });
+  await audit("app_publish", uid, { id: ref.id, size: html.length });
+  return { id: ref.id, url: `/a/${ref.id}` };
+});
+export const unpublishApp = onCall(async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40);
+  const ref = db.doc(`publishedApps/${id}`); const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "Esa app ya no está publicada.");
+  if (snap.data()!.owner !== uid && request.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Solo quien la publicó puede quitarla.");
+  await ref.delete(); await audit("app_unpublish", uid, { id });
+  return { ok: true };
+});
+/** Manifiesto PWA de una app publicada (GET /api/appManifest?id=…). */
+export async function appManifest(id: string): Promise<Record<string, unknown> | null> {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
+  const s = await db.doc(`publishedApps/${id}`).get();
+  if (!s.exists) return null;
+  const a = s.data()!;
+  return {
+    id: `/a/${id}`, name: a.name, short_name: String(a.name).slice(0, 12), start_url: `/a/${id}`, scope: `/a/${id}`,
+    display: a.display ?? "standalone", background_color: a.color, theme_color: a.color, lang: "es",
+    description: `App creada con Mon Code por ${a.ownerName || "un usuario"}.`,
+    icons: a.icon192 && a.icon512
+      ? [{ src: `/api/appIcon?id=${id}&k=192&v=${a.iconVersion ?? 0}`, sizes: "192x192", type: "image/png" }, { src: `/api/appIcon?id=${id}&k=512&v=${a.iconVersion ?? 0}`, sizes: "512x512", type: "image/png" },
+        ...(a.iconMask ? [{ src: `/api/appIcon?id=${id}&k=mask&v=${a.iconVersion ?? 0}`, sizes: "512x512", type: "image/png", purpose: "maskable" }] : [])]
+      : [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+        { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }]
+  };
+}
+/** Ícono de una app publicada (GET /api/appIcon?id=…&k=192|512|mask) como PNG. */
+export async function appIcon(id: string, k: string): Promise<Buffer | null> {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
+  const field = k === "512" ? "icon512" : k === "mask" ? "iconMask" : "icon192";
+  const d = (await db.doc(`publishedApps/${id}`).get()).get(field);
+  return typeof d === "string" && d.startsWith("data:image/png;base64,") ? Buffer.from(d.slice(22), "base64") : null;
+}
+
+
+// ───────────────────────── Panel: estado, claves y ajustes ─────────────────────────
+/** Todo lo que el panel necesita para «Manual y instalación»: qué está configurado (nunca el valor de una clave). */
+export const adminStatus = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const secrets = await Promise.all(PANEL_SECRETS.map(async d => { const v = await secretValue(d.name); return { ...d, source: v.source, masked: v.source === "panel" ? mask(v.value) : v.source === "vercel" ? "en Vercel" : "" }; }));
+  const provSnap = await db.collection("aiProviders").get();
+  const routes = ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>;
+  const missing = ALL_MON_MODELS.filter(m => !(routes[m] ?? []).some(r => r.providerId && r.modelId));
+  const [users, apps] = await Promise.all([db.collection("users").count().get(), db.collection("publishedApps").count().get()]);
+  const phraseEnv = !!adminPhrase.value(); const phrasePanel = !!(await panelSecrets()).MON_ADMIN_PHRASE_SHA256;
+  return {
+    isOwner: isOwner(uid), time: new Date().toISOString(),
+    env: { FIREBASE_SERVICE_ACCOUNT: !!process.env.FIREBASE_SERVICE_ACCOUNT, MON_ADMIN_BOOTSTRAP_UID: ownerUids().length, MON_ADMIN_PHRASE: phraseEnv ? "vercel" : phrasePanel ? "panel" : "none" },
+    secrets,
+    providers: await Promise.all(provSnap.docs.map(async d => ({ id: d.id, name: String(d.data().name ?? d.id), enabled: d.data().enabled === true, status: String(d.data().status ?? "ok"), models: (d.data().models ?? []).length, hasKey: !!(await apiKeyFor(d.id)) }))),
+    models: { total: ALL_MON_MODELS.length, missing },
+    images: !!(await cfConfig()),
+    counts: { users: users.data().count, apps: apps.data().count }
+  };
+});
+/** Guarda (o borra con valor vacío) una clave en el panel. Solo los creadores. La frase del panel se guarda solo como huella (SHA-256). */
+export const adminSetSecret = onCall(async request => {
+  const uid = requireOwner(request);
+  const name = request.data?.name; const value = typeof request.data?.value === "string" ? request.data.value.trim() : "";
+  const ref = db.doc("secrets/providers");
+  if (name === "MON_ADMIN_PHRASE") {
+    if (value.length < 8) throw new HttpsError("invalid-argument", "La frase del panel debe tener al menos 8 caracteres.");
+    await ref.set({ MON_ADMIN_PHRASE_SHA256: createHash("sha256").update(value).digest("hex") }, { merge: true });
+  } else {
+    if (!isPanelSecret(name)) throw new HttpsError("invalid-argument", "Esa clave no se puede guardar desde el panel.");
+    if (value.length > 4000 || /\s/.test(value)) throw new HttpsError("invalid-argument", "La clave no es válida (no debe tener espacios).");
+    await ref.set({ [name]: value ? value : FieldValue.delete() }, { merge: true });
+  }
+  configCache.delete("panelSecrets");
+  await audit(value ? "secret_set" : "secret_delete", uid, { name }); // nunca se guarda el valor en la auditoría
+  return { ok: true };
+});
+
+/** Solo para pruebas de extremo a extremo (no es una acción: la API solo expone funciones). */
+export const knowledgeInternals = { retrieveKnowledge, loadKnowledgeIndex };

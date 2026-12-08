@@ -1,0 +1,57 @@
+// Fuente única de verdad de planes en el backend. Los precios y nombres vienen
+// de la especificación del creador. Los LÍMITES son valores iniciales propuestos
+// y se pueden sobrescribir desde Firestore (config/planLimits) en el panel admin.
+
+export type PlanId = "free" | "pro" | "coding" | "max";
+export const PLAN_ORDER: PlanId[] = ["free", "pro", "coding", "max"];
+
+export const PLAN_PRICE_Q: Record<PlanId, number> = { free: 0, pro: 12, coding: 17, max: 23 };
+
+// Modelos NUEVOS que aporta cada plan (los planes superiores incluyen los inferiores).
+const PLAN_OWN_MODELS: Record<PlanId, string[]> = {
+  free: ["Mon-5.5", "Mon-5.3-flash", "Mon-6.3-smart"],
+  pro: ["Mon-7.5", "Mon-2.4-Picture"],
+  coding: ["Mon-7.7", "Mon-6.8-Code"],
+  max: ["Mon-10.2-Thinking", "Mon-9.8-code"]
+};
+export const DEFAULT_MODEL = "Mon-5.5";
+export const ALL_MON_MODELS = PLAN_ORDER.flatMap(p => PLAN_OWN_MODELS[p]);
+
+export function modelsForPlan(plan: PlanId): string[] {
+  const idx = PLAN_ORDER.indexOf(plan);
+  return PLAN_ORDER.slice(0, idx + 1).flatMap(p => PLAN_OWN_MODELS[p]);
+}
+export function hasMonCode(plan: PlanId): boolean {
+  return PLAN_ORDER.indexOf(plan) >= PLAN_ORDER.indexOf("coding");
+}
+
+export interface PlanLimits {
+  messagesPerDay: number;
+  messagesPerMonth: number;
+  maxInputChars: number; // por mensaje
+  maxOutputTokens: number; // por respuesta
+  /** Sin tope de mensajes (día/mes se ignoran). Los límites gratuitos de los proveedores siguen aplicando. */
+  unlimitedMessages: boolean;
+  /** Imágenes de Mon Pics al día. */
+  imagesPerDay: number;
+}
+
+// Valores iniciales PROPUESTOS (no verificados contra cuotas reales). Ajustables en el panel → Consumo.
+// Cada plan da más que el anterior; Max no tiene tope de mensajes.
+export const DEFAULT_PLAN_LIMITS: Record<PlanId, PlanLimits> = {
+  free: { messagesPerDay: 80, messagesPerMonth: 2000, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
+  pro: { messagesPerDay: 500, messagesPerMonth: 12000, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
+  coding: { messagesPerDay: 900, messagesPerMonth: 22000, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
+  max: { messagesPerDay: 1500, messagesPerMonth: 40000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
+};
+
+export function isPlanId(v: unknown): v is PlanId {
+  return typeof v === "string" && (PLAN_ORDER as string[]).includes(v);
+}
+
+/** Plan efectivo: si venció, vuelve a gratis. */
+export function effectivePlan(plan: unknown, expiresAtMs: number | null, nowMs: number): PlanId {
+  if (!isPlanId(plan) || plan === "free") return "free";
+  if (expiresAtMs === null || expiresAtMs <= nowMs) return "free";
+  return plan;
+}

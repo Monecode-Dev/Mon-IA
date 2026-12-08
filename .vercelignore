@@ -1,0 +1,10 @@
+# Vercel publica la página (src → dist) y el servidor (api/ + server/).
+node_modules
+dist
+tests
+*.log
+.env.local
+.firebase
+vitest.rules.config.ts
+server/*.test.ts
+server/dev-server.ts

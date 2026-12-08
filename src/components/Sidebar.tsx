@@ -1,0 +1,66 @@
+import { useMemo, useState } from "react";
+import type { User } from "firebase/auth";
+import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Trash2, X, Cpu } from "lucide-react";
+import type { ChatMeta } from "../lib/types";
+import Mascot from "./Mascot";
+
+export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "games" | "arduino" | "plans" | "settings";
+
+interface Props {
+  user: User | null; localMode: boolean; tab: Tab; setTab: (t: Tab) => void; open: boolean; close: () => void;
+  chats: ChatMeta[]; activeId: string | null; onSelect: (id: string) => void; onNew: () => void;
+  onRename: (id: string, title: string) => void; onDelete: (id: string) => void; onLogin: () => void; onLogout: () => void;
+}
+
+export default function Sidebar(p: Props) {
+  const [q, setQ] = useState("");
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
+  const shown = useMemo(() => p.chats.filter(c => c.title.toLowerCase().includes(q.trim().toLowerCase())), [p.chats, q]);
+  const nav = (t: Tab, icon: React.ReactNode, label: string) =>
+    <button className={p.tab === t ? "nav active" : "nav"} onClick={() => { p.setTab(t); p.close(); }}>{icon}<span>{label}</span></button>;
+
+  return <>
+    {p.open && <div className="scrim" onClick={p.close}/>}
+    <aside className={p.open ? "sidebar open" : "sidebar"} aria-label="Menú principal">
+      <div className="brand">
+        <img className="brand-mark" src="/brand/mon-ia-mark.webp" alt="" width={42} height={42}/>
+        <div><strong className="brand-name">Mon <span>IA</span></strong><small>De Clan Peluche X Monecode</small></div>
+        <button className="ghost close-side" onClick={p.close} aria-label="Cerrar menú"><X size={18}/></button>
+      </div>
+      <button className="primary full" onClick={() => { p.onNew(); p.setTab("chat"); p.close(); }}><Plus size={16}/> Nueva conversación</button>
+      <nav>
+        {nav("chat", <MessageSquare size={17}/>, "Chat")}
+        {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
+        {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
+        {nav("sandbox", <FlaskConical size={17}/>, "Sandbox de IA")}
+        {nav("stickys", <Mascot kind="stickys" size={20} still/>, "Mon Stickys")}
+        {nav("games", <Gamepad2 size={17}/>, "Juegos del clan")}
+        {nav("arduino", <Cpu size={17}/>, "Arduino Local")}
+        {nav("plans", <Crown size={17}/>, "Planes")}
+        {nav("settings", <Settings size={17}/>, "Configuración")}
+      </nav>
+      {(p.user || p.chats.length > 0) && <div className="history">
+        <div className="search"><Search size={14}/><input value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar conversaciones" aria-label="Buscar conversaciones"/></div>
+        <ul>{shown.map(c => <li key={c.id} className={c.id === p.activeId && p.tab === "chat" ? "chat-item active" : "chat-item"}>
+          {renaming?.id === c.id ? <input autoFocus className="rename" value={renaming.title} maxLength={80}
+              onChange={e => setRenaming({ id: c.id, title: e.target.value })}
+              onBlur={() => { p.onRename(c.id, renaming.title); setRenaming(null); }}
+              onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setRenaming(null); }}/>
+            : <button className="chat-title" onClick={() => { p.onSelect(c.id); p.setTab("chat"); p.close(); }} title={c.title}>{c.title}</button>}
+          <button className="ghost small" aria-label="Renombrar" onClick={() => setRenaming({ id: c.id, title: c.title })}><Pencil size={12}/></button>
+          <button className="ghost small" aria-label="Eliminar" onClick={() => { if (confirm(`¿Eliminar la conversación «${c.title}»? No se puede deshacer.`)) p.onDelete(c.id); }}><Trash2 size={12}/></button>
+        </li>)}
+        {!shown.length && <li className="muted tiny">{p.chats.length ? "Sin resultados." : "Aún no tienes conversaciones."}</li>}</ul>
+      </div>}
+      <div className="sidebar-bottom">
+        <div className="user-box">
+          {p.user ? <>{p.user.photoURL ? <img src={p.user.photoURL} alt="" referrerPolicy="no-referrer"/> : <div className="avatar">{p.user.displayName?.[0] ?? "U"}</div>}
+            <div className="user-info"><b>{p.user.displayName || "Usuario"}</b><small>{p.user.email}</small></div></>
+            : <div className="user-info"><b>Invitado</b><small>{p.localMode ? "Historial local en este dispositivo" : "Inicia sesión para sincronizar"}</small></div>}
+        </div>
+        {p.user ? <button className="secondary full" onClick={p.onLogout}>Cerrar sesión</button>
+          : <button className="secondary full" onClick={p.onLogin}><LogIn size={15}/> Continuar con Google</button>}
+      </div>
+    </aside></>;
+}
+
