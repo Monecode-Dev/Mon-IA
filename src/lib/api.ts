@@ -70,6 +70,7 @@ export const call = {
   setUnlimited: (d: { uid: string; unlimited: boolean }) => fn<typeof d, { ok: true }>("adminSetUnlimited")(d),
   takeover: async (d: { uid: string; chatId: string; action: "start" | "heartbeat" | "end"; answerPending?: boolean }) =>
     (await fn<typeof d, { active: boolean; answered?: boolean; error?: string }>("adminTakeover")(d)).data,
+  adminAddLibraryImage: (d: { name: string; data: string }) => fn<typeof d, { id: string }>("adminAddLibraryImage")(d),
   adminReply: (d: { uid: string; chatId: string; text: string; attachments?: Attachment[] }) => fn<typeof d, { messageId: string }>("adminReply")(d),
   reviewPayment: (d: { requestId: string; decision: "confirmed" | "rejected"; approvedPlan?: string; amountReceivedQ?: number; note?: string }) =>
     fn<typeof d, { ok: true }>("reviewManualPayment")(d)

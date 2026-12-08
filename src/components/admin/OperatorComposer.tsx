@@ -4,6 +4,7 @@ import { BarChart3, Code2, Eye, EyeOff, FileUp, Image as ImageIcon, ImagePlus, L
 import { auth, storage } from "../../lib/firebase";
 import { call, explainError } from "../../lib/api";
 import { compressImage } from "../../lib/image";
+import { storeImageFile } from "../../lib/libraryImage";
 import { sizeLabel } from "../../lib/files";
 import { usePublicConfig } from "../../lib/publicConfig";
 import type { Attachment } from "../../lib/types";
@@ -24,12 +25,18 @@ const fence = (info: string, body: string) => `\`\`\`${info}\n${body}\n\`\`\``;
 const readDataUrl = (f: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(new Error("No se pudo leer el archivo.")); r.readAsDataURL(f); });
 const readText = (f: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(new Error("No se pudo leer el archivo.")); r.readAsText(f); });
 
-/** Sube a Firebase Storage (si está configurado). Devuelve la URL https para mostrar el archivo. */
+/** Si Firebase Storage falla una vez (p. ej. no está activado en el proyecto), no se vuelve a intentar en esta sesión. */
+let storageBroken = false;
+const storageUsable = () => !!storage && !storageBroken;
+/** Sube a Firebase Storage (si está activado). Devuelve la URL https. Si no responde en 30 s, falla en vez de colgarse. */
 async function uploadToStorage(uid: string, chatId: string, file: File): Promise<string> {
   if (!storage || !auth?.currentUser) throw new Error("Firebase Storage no está configurado.");
   const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80) || "archivo";
-  const snap = await uploadBytes(ref(storage, `chat-attachments/${uid}/${chatId}/${Date.now()}-${safe}`), file, { contentType: file.type || "application/octet-stream" });
-  return getDownloadURL(snap.ref);
+  const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Firebase Storage no responde (¿está activado en Firebase Console → Storage?).")), 30_000));
+  try {
+    const snap = await Promise.race([uploadBytes(ref(storage, `chat-attachments/${uid}/${chatId}/${Date.now()}-${safe}`), file, { contentType: file.type || "application/octet-stream" }), timeout]);
+    return await getDownloadURL(snap.ref);
+  } catch (e) { storageBroken = true; throw e; }
 }
 
 /**
@@ -67,10 +74,16 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
         const type = f.type || "application/octet-stream";
         if (photosOnly && !type.startsWith("image/")) throw new Error(`«${f.name}» no es una imagen.`);
         let url = "";
-        if (storage) {
+        const isPhoto = type.startsWith("image/") && !UNSAFE_INLINE.test(type);
+        if (isPhoto) {
+          // Las fotos se guardan en Mon IA (no necesitan Storage); si eso falla, van comprimidas dentro del mensaje.
+          try { url = await storeImageFile(f); } catch { url = ""; }
+        } else if (storageUsable()) {
           if (f.size > MAX_STORAGE_BYTES) throw new Error(`«${f.name}» pesa más de 50 MB.`);
-          url = await uploadToStorage(uid, chatId, f);
-        } else if (type.startsWith("image/") && !UNSAFE_INLINE.test(type)) {
+          try { url = await uploadToStorage(uid, chatId, f); } catch { url = ""; }
+        }
+        if (url) { /* ya subido */ }
+        else if (isPhoto) {
           url = await compressImage(f, Math.min(650_000, MAX_INLINE_CHARS - inline));
         } else if (TEXT_EXT.test(f.name) && f.size <= 100_000) {
           // Sin Storage, los archivos de texto/código van dentro del mensaje como archivo descargable (con vista previa).
@@ -81,7 +94,7 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
         } else if (!UNSAFE_INLINE.test(type) && f.size <= (MAX_INLINE_CHARS - inline) * 0.74) {
           url = await readDataUrl(f);
         } else {
-          throw new Error(`«${f.name}» es demasiado grande para enviarlo sin Firebase Storage (configura VITE_FIREBASE_STORAGE_BUCKET).`);
+          throw new Error(`«${f.name}» es demasiado grande para enviarlo sin Firebase Storage (actívalo en Firebase Console → Storage) o comparte un enlace https.`);
         }
         if (url.startsWith("data:")) inline += url.length;
         const kind = url.startsWith("data:image/jpeg") ? "image" : kindOf(type);
@@ -132,7 +145,7 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
         {a.kind === "image" ? "🖼" : a.kind === "audio" ? "🎵" : a.kind === "video" ? "🎬" : "📎"} {a.name.length > 28 ? `${a.name.slice(0, 25)}…` : a.name}{a.size ? ` · ${sizeLabel(a.size)}` : ""}
         <button type="button" className="ghost small" onClick={() => setFiles(old => old.filter((_, j) => j !== i))} aria-label={`Quitar ${a.name}`}><X size={11}/></button></span>)}
       {uploading && <span className="tiny muted">Subiendo «{uploading}»…</span>}
-      {!storage && <small className="tiny muted">Sin Firebase Storage: fotos comprimidas y archivos pequeños (≤ ~550 KB en total) van dentro del mensaje.</small>}
+      {!storageUsable() && <small className="tiny muted">Sin Firebase Storage: las fotos se guardan en Mon IA y los archivos pequeños (≤ ~550 KB en total) van dentro del mensaje.</small>}
     </div>}
 
     {preview && <div className="op-preview">
@@ -183,7 +196,7 @@ function CardBuilder({ onInsert, uid, chatId, library, onError }: { onInsert: (b
   const ok = (c.title.trim() || c.note.trim() || c.imageUrl.trim()) && !bad;
   async function upload(k: "imageUrl" | "audioUrl" | "videoUrl", f?: File) {
     if (!f) return; setUp(k); onError("");
-    try { set(k, await uploadToStorage(uid, chatId, f)); } catch (e) { onError(explainError(e)); } finally { setUp(""); }
+    try { set(k, k === "imageUrl" ? await storeImageFile(f) : await uploadToStorage(uid, chatId, f)); } catch (e) { onError(explainError(e)); } finally { setUp(""); }
   }
   function build() {
     const card: Record<string, unknown> = { title: c.title.trim(), note: c.note.trim(), appearance: c.appearance, imagePosition: c.imagePosition };
@@ -202,7 +215,7 @@ function CardBuilder({ onInsert, uid, chatId, library, onError }: { onInsert: (b
     </div>
     {([["imageUrl", "Imagen", "image/*"], ["audioUrl", "Audio", "audio/*"], ["videoUrl", "Video", "video/*"]] as const).map(([k, label, accept]) => <div className="row" key={k} style={{ marginTop: 4 }}>
       <input value={c[k]} onChange={e => set(k, e.target.value)} placeholder={`${label}: URL https (opcional)`}/>
-      {storage && <label className="secondary small file-upload">{up === k ? "Subiendo…" : "Subir"}<input type="file" accept={accept} hidden disabled={!!up} onChange={e => { void upload(k, e.target.files?.[0]); e.target.value = ""; }}/></label>}
+      {(k === "imageUrl" || storageUsable()) && <label className="secondary small file-upload">{up === k ? "Subiendo…" : "Subir"}<input type="file" accept={accept} hidden disabled={!!up} onChange={e => { void upload(k, e.target.files?.[0]); e.target.value = ""; }}/></label>}
       {k === "imageUrl" && library.length > 0 && <select value="" onChange={e => e.target.value && set("imageUrl", e.target.value)} aria-label="Biblioteca"><option value="">Biblioteca…</option>{library.map(l => <option key={l.id} value={l.url}>{l.name}</option>)}</select>}
     </div>)}
     {bad && <small className="warn">Las direcciones deben empezar con https://</small>}

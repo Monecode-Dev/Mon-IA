@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
 import { collection, doc, getDocs, serverTimestamp, setDoc } from "firebase/firestore";
-import { getDownloadURL, ref, uploadBytes, uploadString } from "firebase/storage";
+import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { ImagePlus, Plus, Save, Trash2 } from "lucide-react";
 import { auth, db, storage } from "../../lib/firebase";
 import { DEFAULT_PUBLIC, usePublicConfig, type PublicConfig, type SpecialInteraction } from "../../lib/publicConfig";
 import ErrorCard from "../ErrorCard";
+import { compressImage } from "../../lib/image";
+import { LIB_MAX_CHARS, LIB_SIZES, storeImageData as storeLibraryImage } from "../../lib/libraryImage";
+
+export const MAX_LIBRARY = 100;
+/** Sube audio/vídeo a Firebase Storage; si Storage no está activado, avisa en vez de quedarse «Subiendo…» para siempre. */
+async function uploadToStorage(path: string, file: File): Promise<string> {
+  if (!storage) throw new Error("Firebase Storage no está configurado. Pega una URL https:// del audio o vídeo.");
+  const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Firebase Storage no responde: actívalo en Firebase Console → Storage, o pega una URL https:// del archivo.")), 45_000));
+  const snap = await Promise.race([uploadBytes(ref(storage, path), file, { contentType: file.type }), timeout]);
+  return getDownloadURL(snap.ref);
+}
 
 const Toggle = ({ on, set, label, help }: { on: boolean; set: (v: boolean) => void; label: string; help?: string }) =>
   <label className="toggle-row"><input type="checkbox" role="switch" checked={on} onChange={e => set(e.target.checked)}/><span className="toggle-ui" aria-hidden/><span><b>{label}</b>{help && <small className="muted">{help}</small>}</span></label>;
@@ -16,21 +27,36 @@ export default function AppConfig() {
   useEffect(() => { if (!dirty) setC(live); }, [live, dirty]);
   const up = (f: (x: PublicConfig) => PublicConfig) => { setC(f); setDirty(true); };
   useEffect(() => { if (!db) return; void getDocs(collection(db, "knowledgeImages")).then(s => setEncyclopediaImages(s.docs.map(d => ({ id:d.id, name:String(d.data().caption || `Imagen ${d.id.slice(0,6)}`), data:String(d.data().data || "") })).filter(x => x.data.startsWith("data:image/")))).catch(() => undefined); }, []);
-  async function addLibraryImage(file: File) {
-    if (!storage || !auth?.currentUser) throw new Error("Inicia sesión como administrador y configura Firebase Storage.");
-    if (!file.type.startsWith("image/")) throw new Error("Elige un archivo de imagen.");
-    if (file.size > 12 * 1024 * 1024) throw new Error("La imagen debe pesar menos de 12 MB.");
-    const id = `gallery-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
-    const path = `public-interactions/${auth.currentUser.uid}/gallery/${id}-${file.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-70)}`;
-    const snap = await uploadBytes(ref(storage,path),file,{contentType:file.type}); const url = await getDownloadURL(snap.ref);
-    up(x => ({...x,imageLibrary:[...x.imageLibrary,{id,name:file.name.slice(0,100),url}].slice(-40)}));
+  const [libUrl, setLibUrl] = useState("");
+  const addToLibrary = (img: { id: string; name: string; url: string }) => up(x => ({ ...x, imageLibrary: [...x.imageLibrary.filter(y => y.id !== img.id), img].slice(-MAX_LIBRARY) }));
+  async function addLibraryImages(files: File[]) {
+    if (!auth?.currentUser) throw new Error("Inicia sesión como administrador.");
+    const room = MAX_LIBRARY - c.imageLibrary.length;
+    if (room <= 0) throw new Error(`La biblioteca ya tiene ${MAX_LIBRARY} imágenes. Quita alguna para subir más.`);
+    for (const [n, file] of files.slice(0, room).entries()) {
+      setUploading(`gallery:${n + 1}/${Math.min(files.length, room)}`);
+      const data = await compressImage(file, LIB_MAX_CHARS, LIB_SIZES);
+      const name = file.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 100) || "Imagen";
+      addToLibrary({ id: `gallery-${Date.now()}-${n}`, name, url: await storeLibraryImage(name, data) });
+    }
+    setMsg("Imagen añadida. Pulsa «Guardar cambios» para que quede en la biblioteca.");
+  }
+  function addLibraryUrl() {
+    const url = libUrl.trim();
+    if (!/^https:\/\/\S+$/i.test(url)) { setError(new Error("Pega una URL que empiece por https://")); return; }
+    if (c.imageLibrary.length >= MAX_LIBRARY) { setError(new Error(`La biblioteca ya tiene ${MAX_LIBRARY} imágenes.`)); return; }
+    const name = decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() || "Imagen web").slice(0, 100);
+    addToLibrary({ id: `url-${Date.now()}`, name, url }); setLibUrl("");
   }
   async function importEncyclopediaImage(item: {id:string;name:string;data:string}) {
-    if (!storage || !auth?.currentUser) throw new Error("Configura Firebase Storage para importar imágenes.");
     const id = `ency-${item.id}`; if (c.imageLibrary.some(x=>x.id===id)) return;
-    const path = `public-interactions/${auth.currentUser.uid}/gallery/${id}.png`;
-    const snap = await uploadString(ref(storage,path),item.data,"data_url"); const url = await getDownloadURL(snap.ref);
-    up(x=>({...x,imageLibrary:[...x.imageLibrary,{id,name:item.name,url}].slice(-40)}));
+    if (c.imageLibrary.length >= MAX_LIBRARY) throw new Error(`La biblioteca ya tiene ${MAX_LIBRARY} imágenes.`);
+    let data = item.data;
+    if (data.length > LIB_MAX_CHARS || !/^data:image\/(jpeg|png|webp|gif);base64,/.test(data)) {
+      const blob = await (await fetch(data)).blob();
+      data = await compressImage(new File([blob], `${item.id}.png`, { type: blob.type || "image/png" }), LIB_MAX_CHARS, LIB_SIZES);
+    }
+    addToLibrary({ id, name: item.name, url: await storeLibraryImage(item.name, data) });
   }
   async function save() {
     if (!db) return; setBusy(true); setError(null);
@@ -63,8 +89,9 @@ export default function AppConfig() {
     </div>
     <div className="panel interaction-admin"><h3><ImagePlus size={17}/> Biblioteca de imágenes del chat</h3>
       <p className="tiny muted">Sube imágenes reutilizables, importa las de la enciclopedia y selecciónalas en cualquier interacción. También puedes pegar una URL HTTPS de una imagen encontrada en Chrome.</p>
-      <div className="row wrap"><label className="secondary small file-upload">Subir imagen a la biblioteca<input type="file" accept="image/*" hidden disabled={!storage || uploading==="gallery" || c.imageLibrary.length>=40} onChange={async e=>{const f=e.target.files?.[0];e.target.value="";if(!f)return;setUploading("gallery");try{await addLibraryImage(f);}catch(err){setError(err);}finally{setUploading("");}}}/></label><small className="muted">{uploading==="gallery"?"Subiendo…":`${c.imageLibrary.length}/40 imágenes`}</small></div>
-      {encyclopediaImages.length>0 && <label className="field">Importar imagen de la enciclopedia<select defaultValue="" onChange={async e=>{const item=encyclopediaImages.find(x=>x.id===e.target.value);e.target.value="";if(!item)return;setUploading(item.id);try{await importEncyclopediaImage(item);}catch(err){setError(err);}finally{setUploading("");}}}><option value="">Elegir imagen…</option>{encyclopediaImages.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
+      <div className="row wrap"><label className="secondary small file-upload">Subir imágenes a la biblioteca<input type="file" accept="image/*" multiple hidden disabled={uploading.startsWith("gallery") || c.imageLibrary.length>=MAX_LIBRARY} onChange={async e=>{const files=[...(e.target.files??[])];e.target.value="";if(!files.length)return;try{await addLibraryImages(files);}catch(err){setError(err);}finally{setUploading("");}}}/></label><small className="muted">{uploading.startsWith("gallery")?`Subiendo ${uploading.slice(8)}…`:`${c.imageLibrary.length}/${MAX_LIBRARY} imágenes`}</small></div>
+      <div className="row"><input value={libUrl} onChange={e=>setLibUrl(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")addLibraryUrl();}} placeholder="O pega la URL https:// de una imagen de internet"/><button className="secondary small" onClick={addLibraryUrl} disabled={!libUrl.trim()}><Plus size={13}/> Añadir URL</button></div>
+      {encyclopediaImages.length>0 && <label className="field">Importar imagen de la enciclopedia<select defaultValue="" onChange={async e=>{const item=encyclopediaImages.find(x=>x.id===e.target.value);e.target.value="";if(!item)return;setUploading(`ency:${item.id}`);try{await importEncyclopediaImage(item);setMsg("Imagen importada. Pulsa «Guardar cambios».");}catch(err){setError(err);}finally{setUploading("");}}}><option value="">Elegir imagen…</option>{encyclopediaImages.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
       {c.imageLibrary.length>0 && <div className="grid2">{c.imageLibrary.map(img=><div className="row" key={img.id} style={{alignItems:"center"}}><img src={img.url} alt={img.name} style={{width:64,height:52,objectFit:"cover",borderRadius:8}}/><span className="tiny" style={{flex:1}}>{img.name}</span><button className="ghost small" title="Quitar de la biblioteca" onClick={()=>up(x=>({...x,imageLibrary:x.imageLibrary.filter(y=>y.id!==img.id)}))}><Trash2 size={13}/></button></div>)}</div>}
     </div>
     <div className="panel interaction-admin"><h3>Interacciones especiales del chat</h3>
@@ -78,7 +105,7 @@ export default function AppConfig() {
         <label className="field">Posición de la imagen<select value={r.imagePosition} onChange={e => up(x => ({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,imagePosition:e.target.value as SpecialInteraction["imagePosition"]}:z)}))}><option value="top">Arriba del texto</option><option value="side">Al lado del texto</option></select></label>
         <label className="field">Elegir imagen de tu biblioteca<select value={c.imageLibrary.some(img=>img.url===r.imageUrl)?r.imageUrl:""} onChange={e=>up(x=>({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,imageUrl:e.target.value}:z)}))}><option value="">Sin imagen de biblioteca</option>{c.imageLibrary.map(img=><option key={img.id} value={img.url}>{img.name}</option>)}</select></label>
         <label className="field">Nota / texto especial<textarea rows={3} maxLength={1000} value={r.note} placeholder="Información breve, instrucciones o mensaje…" onChange={e => up(x => ({...x, interactions:x.interactions.map((z,j)=>j===i?{...z,note:e.target.value}:z)}))}/></label>
-        {([ ["imageUrl","Imagen (URL HTTPS o archivo)","image/*"], ["audioUrl","Audio","audio/*"], ["videoUrl","Video","video/*"] ] as const).map(([key,label,accept]) => <div className="field" key={key}><label>{label} (URL opcional)</label><input value={r[key]} placeholder={`URL de ${label.toLowerCase()}`} onChange={e => up(x => ({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,[key]:e.target.value}:z)}))}/><div className="row"><label className="secondary small file-upload">Adjuntar {label.toLowerCase()}<input type="file" accept={accept} hidden disabled={!storage || uploading===`${i}-${key}`} onChange={async e => { const file=e.target.files?.[0]; e.target.value=""; if(!file || !storage || !auth?.currentUser) return; setUploading(`${i}-${key}`); try { const safe=file.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-80); const path=`public-interactions/${auth.currentUser.uid}/${r.id}/${key}-${Date.now()}-${safe}`; const snap=await uploadBytes(ref(storage,path),file,{contentType:file.type}); const url=await getDownloadURL(snap.ref); up(x=>({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,[key]:url}:z)})); } catch(err) { setError(err); } finally {setUploading("");} }}/>{uploading===`${i}-${key}`?"Subiendo…":"Elegir archivo"}</label><small className="muted">{r[key] ? "Contenido adjunto" : "Puedes pegar una URL o subir un archivo"}</small></div></div>)}
+        {([ ["imageUrl","Imagen (URL HTTPS o archivo)","image/*"], ["audioUrl","Audio","audio/*"], ["videoUrl","Video","video/*"] ] as const).map(([key,label,accept]) => <div className="field" key={key}><label>{label} (URL opcional)</label><input value={r[key]} placeholder={`URL de ${label.toLowerCase()}`} onChange={e => up(x => ({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,[key]:e.target.value}:z)}))}/><div className="row"><label className="secondary small file-upload">Adjuntar {label.toLowerCase()}<input type="file" accept={accept} hidden disabled={(key!=="imageUrl" && !storage) || uploading===`${i}-${key}`} onChange={async e => { const file=e.target.files?.[0]; e.target.value=""; if(!file || !auth?.currentUser) return; setUploading(`${i}-${key}`); try { const url = key==="imageUrl" ? await storeLibraryImage(file.name.slice(0,100), await compressImage(file, LIB_MAX_CHARS, LIB_SIZES)) : await uploadToStorage(`public-interactions/${auth.currentUser.uid}/${r.id}/${key}-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-80)}`, file); up(x=>({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,[key]:url}:z)})); } catch(err) { setError(err); } finally {setUploading("");} }}/>{uploading===`${i}-${key}`?"Subiendo…":"Elegir archivo"}</label><small className="muted">{r[key] ? "Contenido adjunto" : "Puedes pegar una URL o subir un archivo"}</small></div></div>)}
         <div className="tiny muted">Transiciones de sonido (milisegundos; 0 = desactivado)</div>
         <div className="grid2">
           {([ ["audioFadeInMs","Audio: Fade In"], ["audioFadeOutMs","Audio: Fade Out"], ["videoFadeInMs","Vídeo: Fade In"], ["videoFadeOutMs","Vídeo: Fade Out"] ] as const).map(([key,label]) => <label className="field" key={key}>{label}<input type="number" min={0} max={30000} step={100} value={r[key]} onChange={e=>up(x=>({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,[key]:Math.max(0,Math.min(30000,Number(e.target.value)||0))}:z)}))}/></label>)}
@@ -88,7 +115,7 @@ export default function AppConfig() {
         {r.buttons.length<4 && <button className="secondary small" onClick={()=>up(x=>({...x,interactions:x.interactions.map((z,j)=>j===i?{...z,buttons:[...z.buttons,{label:"",prompt:""}]}:z)}))}><Plus size={13}/> Añadir botón</button>}
       </div>)}
       {c.interactions.length<20 && <button className="secondary small" onClick={()=>up(x=>({...x,interactions:[...x.interactions,{id:`interaction-${Date.now()}`,enabled:true,trigger:"",match:"contains",title:"",note:"",appearance:"card",imagePosition:"top",imageUrl:"",audioUrl:"",videoUrl:"",audioFadeInMs:0,audioFadeOutMs:0,videoFadeInMs:0,videoFadeOutMs:0,buttons:[]}]}))}><Plus size={13}/> Crear interacción especial</button>}
-      {!storage && <p className="tiny warn">Para adjuntar archivos, configura VITE_FIREBASE_STORAGE_BUCKET y las reglas de Storage. Las URL externas siguen funcionando.</p>}
+      <p className="tiny muted">Las imágenes se guardan en Mon IA directamente. Para subir audio o vídeo hace falta Firebase Storage activado; si no, pega una URL https://.</p>
     </div>
     <div className="panel"><h3>Invitados (sin cuenta)</h3>
       <Toggle on={c.guests.enabled} set={v => up(x => ({ ...x, guests: { ...x.guests, enabled: v } }))} label="Permitir chatear sin cuenta"/>

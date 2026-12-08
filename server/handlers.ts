@@ -1444,6 +1444,32 @@ export async function appIcon(id: string, k: string): Promise<Buffer | null> {
 }
 
 
+// ───────────────────────── Biblioteca de imágenes (sin Firebase Storage) ─────────────────────────
+// Las imágenes se guardan comprimidas en Firestore (libraryImages/{id}) y se sirven por GET /api/libraryImage?id=…
+// Así la biblioteca funciona aunque el proyecto de Firebase no tenga Storage activado.
+export const MAX_LIBRARY_IMAGE_CHARS = 900_000;
+const LIBRARY_IMAGE_RE = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
+export function parseLibraryImage(data: unknown): { type: string; base64: string } | null {
+  if (typeof data !== "string" || data.length > MAX_LIBRARY_IMAGE_CHARS) return null;
+  const m = LIBRARY_IMAGE_RE.exec(data);
+  return m ? { type: m[1], base64: m[2] } : null;
+}
+export const adminAddLibraryImage = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const d = (request.data ?? {}) as { name?: unknown; data?: unknown };
+  const img = parseLibraryImage(d.data);
+  if (!img) throw new HttpsError("invalid-argument", "La imagen debe ser JPG, PNG, WEBP o GIF y pesar menos de ~650 KB una vez comprimida.");
+  const name = (typeof d.name === "string" ? d.name : "Imagen").replace(/[\r\n<>]/g, " ").trim().slice(0, 100) || "Imagen";
+  const ref = db.collection("libraryImages").doc();
+  await ref.set({ name, type: img.type, data: d.data, uploadedBy: uid, createdAt: FieldValue.serverTimestamp() });
+  return { id: ref.id };
+});
+export async function libraryImage(id: string): Promise<{ type: string; body: Buffer } | null> {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
+  const img = parseLibraryImage((await db.doc(`libraryImages/${id}`).get()).get("data"));
+  return img ? { type: img.type, body: Buffer.from(img.base64, "base64") } : null;
+}
+
 // ───────────────────────── Panel: estado, claves y ajustes ─────────────────────────
 /** Todo lo que el panel necesita para «Manual y instalación»: qué está configurado (nunca el valor de una clave). */
 export const adminStatus = onCall(async request => {
