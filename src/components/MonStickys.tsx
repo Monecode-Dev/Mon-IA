@@ -6,6 +6,7 @@ import ErrorCard from "./ErrorCard";
 import { db } from "../lib/firebase";
 import { call } from "../lib/api";
 import { ANIMS, cutout, drawFrame, exportGif, exportStill, loadImage, outline, type AnimId, type Caption } from "../lib/sticker";
+import VoiceButton from "./VoiceButton";
 
 interface Sticker { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [["Kawaii", "cute kawaii style"], ["Pixel art", "pixel art style"], ["Caricatura", "cartoon style"], ["Emoji 3D", "3D emoji style, glossy"], ["Anime", "anime chibi style"], ["Graffiti", "street graffiti style"]];
@@ -52,8 +53,8 @@ function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
     </div>
     {usage && !usage.enabled ? <ErrorCard error={{ code: "functions/failed-precondition", details: { kind: "images_unconfigured" } }}/> : <>
       <div className="composer pics-composer">
-        <textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={2} maxLength={600} placeholder="Ej.: un conejito con lentes de sol haciendo pulgar arriba" aria-label="Describe tu sticker"
-          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void create(); } }}/>
+        <div className="voice-field"><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={2} maxLength={600} placeholder="Ej.: un conejito con lentes de sol haciendo pulgar arriba" aria-label="Describe tu sticker"
+          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void create(); } }}/><VoiceButton value={prompt} onChange={v => setPrompt(v.slice(0, 600))}/></div>
         <div className="composer-bar">
           <div className="chips style-chips">{STYLES.map(([n]) => <button key={n} className={`chip${style === n ? " on" : ""}`} onClick={() => setStyle(s => (s === n ? "" : n))}>{n}</button>)}</div>
           <span className="spacer"/>

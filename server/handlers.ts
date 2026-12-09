@@ -1587,3 +1587,49 @@ export const adminSetSecret = onCall(async request => {
 
 /** Solo para pruebas de extremo a extremo (no es una acción: la API solo expone funciones). */
 export const knowledgeInternals = { retrieveKnowledge, loadKnowledgeIndex, ensureChunks };
+
+// ───────────────────────── Dictado por voz (como en ChatGPT) ─────────────────────────
+// El navegador graba y manda el audio; Whisper (Groq, gratis) lo transcribe. Si no hay clave de Groq, la app usa el
+// reconocimiento de voz del propio navegador.
+export const MAX_AUDIO_CHARS = 1_400_000; // ~1 MB de audio: unos 4 min en Opus a 32 kbps
+export const STT_PER_DAY = { guest: 15, user: 150 };
+const AUDIO_RE = /^data:(audio\/[a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,([A-Za-z0-9+/=]+)$/i;
+const STT_HINT = "Mon IA, Clan Peluche, Mone, Pingüi, Zorry, Mon Code, Mon Pics, Kunan, Black Flash.";
+export function parseAudio(data: unknown): { type: string; ext: string; body: Buffer } | null {
+  if (typeof data !== "string" || data.length > MAX_AUDIO_CHARS) return null;
+  const m = AUDIO_RE.exec(data); if (!m) return null;
+  const type = m[1].toLowerCase();
+  const ext = /webm/.test(type) ? "webm" : /ogg/.test(type) ? "ogg" : /mp4|m4a|aac/.test(type) ? "m4a" : /mpeg|mp3/.test(type) ? "mp3" : /wav/.test(type) ? "wav" : "";
+  return ext ? { type, ext, body: Buffer.from(m[2], "base64") } : null;
+}
+export const transcribe = onCall(async request => {
+  const uid = requireAuth(request);
+  const audio = parseAudio(request.data?.audio);
+  if (!audio) throw new HttpsError("invalid-argument", "Audio no válido o demasiado largo (máximo unos 4 minutos).");
+  const key = await apiKeyFor("groq");
+  if (!key) throw new HttpsError("failed-precondition", "La transcripción con Whisper necesita la clave de Groq.", { kind: "stt-unavailable" });
+  const ref = db.doc(`userUsage/${uid}_stt${dayKey(Date.now())}`);
+  const max = isGuest(request) ? STT_PER_DAY.guest : STT_PER_DAY.user;
+  const ok = await db.runTransaction(async tx => {
+    const n = Number((await tx.get(ref)).data()?.count ?? 0); if (n >= max) return false;
+    tx.set(ref, { uid, count: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true }); return true;
+  });
+  if (!ok) throw new HttpsError("resource-exhausted", `Llegaste al límite de ${max} dictados por hoy.`);
+  const lang = /^[a-z]{2}$/.test(String(request.data?.lang ?? "")) ? String(request.data.lang) : "";
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(audio.body)], { type: audio.type }), `dictado.${audio.ext}`);
+  form.append("model", "whisper-large-v3-turbo");
+  form.append("response_format", "json");
+  form.append("prompt", STT_HINT);
+  if (lang) form.append("language", lang);
+  const groq = PROVIDER_DEFS.find(p => p.id === "groq")!;
+  const res = await fetch(`${groq.baseUrl}/audio/transcriptions`, { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(45_000) })
+    .catch(e => { throw new HttpsError("unavailable", `No se pudo contactar con el servicio de transcripción (${(e as Error).message}).`); });
+  if (!res.ok) {
+    await ref.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+    const detail = (await res.text().catch(() => "")).slice(0, 200);
+    throw new HttpsError(res.status === 429 ? "resource-exhausted" : "unavailable", res.status === 429 ? "El servicio de voz está saturado; prueba en un minuto." : `La transcripción falló (${res.status}). ${detail}`);
+  }
+  const text = String(((await res.json()) as { text?: unknown }).text ?? "").trim().slice(0, 20_000);
+  return { text };
+});

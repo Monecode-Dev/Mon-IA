@@ -1,4 +1,4 @@
-# Estado del proyecto Mon IA (v1.6.10)
+# Estado del proyecto Mon IA (v1.6.11)
 
 ## Novedades v1.6 — //adminMon// y panel sin redeploy
 - ✅ `//adminMon//` en el chat abre el panel (frase una vez por dispositivo, 30 días; nunca se envía a la IA).
@@ -253,3 +253,10 @@ Se pidió que el usuario no pudiera notar que responde una persona. No se implem
 - ✅ La IA recibe cada foto con el nombre de su ficha y su pie de foto, y la coloca donde habla de esa ficha (`/api/knowledgeImage`).
 - ✅ Las fotos aparecen con su nombre debajo; si la IA no las coloca, van al final (solo en preguntas sobre el aspecto).
 - ✅ Biblioteca: campos «Quién o qué aparece» y «Descripción»; a la IA solo le llegan las pertinentes (máx. 8), no las 100.
+
+## 1.6.11 — Dictado por voz y Mon Code más cómodo
+- ✅ Botón de micrófono (como ChatGPT) en el chat, Mon Code, Mon Pics, Mon Stickys, editor de fotos, Arduino, modo operador y la descripción de la enciclopedia.
+- ✅ Transcribe con Whisper de Groq (`transcribe`, usa GROQ_API_KEY); si no hay clave o falla, usa el reconocimiento del navegador. Límite: 150 dictados/día (15 invitados), máx. ~4 min.
+- ✅ `vercel.json`: `microphone=(self)` (antes el micrófono estaba bloqueado).
+- ✅ Mon Code: el panel de Archivos/Agente se arrastra para cambiar el ancho, se agranda con un botón y se puede poner a la izquierda o a la derecha.
+- ✅ El agente entrega los programas como artefactos: la app funcionando y las tarjetas de archivo, antes de aplicar.

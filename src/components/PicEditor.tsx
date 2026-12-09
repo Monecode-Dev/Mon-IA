@@ -5,6 +5,7 @@ import { CROPS, FILTERS, NEW_STATE, NO_ADJUST, fromModel, render, toModelInputs,
 import { downloadBlob } from "../lib/files";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
+import VoiceButton from "./VoiceButton";
 
 type Tool = "ajustes" | "filtros" | "recortar" | "texto" | "ia";
 const SLIDERS: [keyof Adjust, string, number, number][] = [["brightness", "Brillo", 40, 160], ["contrast", "Contraste", 40, 180], ["saturate", "Saturación", 0, 220], ["warmth", "Temperatura", -60, 60], ["hue", "Tono", -180, 180], ["sepia", "Sepia", 0, 100], ["grayscale", "Blanco y negro", 0, 100], ["blur", "Desenfoque", 0, 8]];
@@ -96,7 +97,7 @@ export default function PicEditor({ src, prompt, aiLeft, onClose, onSaved, onPla
           <p className="tiny muted"><Brush size={12}/> Pinta sobre la imagen la zona que quieres cambiar y escribe qué poner ahí. También puedes transformar la imagen completa.{aiLeft !== null && <> Te quedan <b>{aiLeft}</b> usos de IA hoy.</>}</p>
           <label className="pe-slider"><span>Tamaño del pincel<b>{brush}</b></span><input type="range" min={8} max={120} value={brush} onChange={e => setBrush(Number(e.target.value))}/></label>
           <button className="ghost small" onClick={clearMask} disabled={!hasMask}><Eraser size={14}/> Borrar selección</button>
-          <label className="field">¿Qué quieres que haga la IA?<textarea rows={3} value={aiText} maxLength={500} onChange={e => setAiText(e.target.value)} placeholder="Ej.: un sombrero de pirata · cielo de atardecer · quitar el objeto"/></label>
+          <label className="field">¿Qué quieres que haga la IA?<span className="voice-field"><textarea rows={3} value={aiText} maxLength={500} onChange={e => setAiText(e.target.value)} placeholder="Ej.: un sombrero de pirata · cielo de atardecer · quitar el objeto"/><VoiceButton value={aiText} onChange={v => setAiText(v.slice(0, 500))}/></span></label>
           <label className="pe-slider"><span>Cuánto cambiar<b>{strength < 0.45 ? "poco" : strength < 0.75 ? "medio" : "mucho"}</b></span><input type="range" min={0.2} max={0.9} step={0.05} value={strength} onChange={e => setStrength(Number(e.target.value))}/></label>
           <div className="row">
             <button className="primary small" disabled={!!busy || !hasMask || aiLeft === 0} onClick={() => void aiEdit(false)}><Wand2 size={14}/> Cambiar zona</button>

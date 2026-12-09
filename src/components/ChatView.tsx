@@ -13,6 +13,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import InteractionCard, { findInteractions } from "./InteractionCard";
 import Attachments from "./Attachments";
+import VoiceButton from "./VoiceButton";
 
 const SUGGESTIONS: [string, string][] = [
   ["🎮 Recomiéndame un juego del clan", "Recomiéndame un juego del clan. Pregúntame lo que necesites para acertar."],
@@ -170,6 +171,7 @@ export default function ChatView(p: Props) {
         <span className="spacer"/>
         {!p.localMode && <UsagePill usage={p.usage}/> }
         {generatingImage ? <span className="tiny muted">Mon Pics…</span> : null}
+        {!p.sending && <VoiceButton value={text} onChange={setText}/>}
         {p.sending ? <button className="send" onClick={p.onStop} aria-label="Detener"><Square size={15}/></button>
           : <button className="send" onClick={() => void submit()} disabled={(!text.trim() && !image) || (!p.localMode && p.usage?.level === "out")} aria-label="Enviar"><ArrowUp size={18}/></button>}
       </div>

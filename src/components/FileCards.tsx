@@ -5,13 +5,18 @@ import { bytes, downloadBlob, exportDocx, exportPdf, exportPptx, exportXlsx, ext
 
 /** Archivos que la IA entregó en su respuesta: descargar uno, verlo o bajar todo en ZIP. */
 export interface ArtifactActions { signedIn: boolean; onLogin: () => void; onOpenInCode: (files: Record<string, string>, name: string) => void; onPlans: () => void }
-export function FileCards({ content, title = "Mi app", autoOpen = false, actions }: { content: string; title?: string; autoOpen?: boolean; actions?: ArtifactActions }) {
-  const files = useMemo(() => extractFiles(content), [content]);
+/**
+ * Tarjetas de archivos y artefacto en vivo. Por defecto lee los bloques ```ext:ruta del texto; también acepta la lista
+ * de archivos directamente (`files`) y, para la vista previa, el proyecto completo (`projectFiles`).
+ */
+export function FileCards({ content = "", files: given, projectFiles, title = "Mi app", autoOpen = false, actions }: { content?: string; files?: ProjectFile[]; projectFiles?: ProjectFile[]; title?: string; autoOpen?: boolean; actions?: ArtifactActions }) {
+  const files = useMemo(() => given ?? extractFiles(content), [given, content]);
+  const runFiles = projectFiles ?? files;
   const [preview, setPreview] = useState<ProjectFile | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
   if (!files.length) return null;
   const total = files.reduce((s, f) => s + bytes(f.content), 0);
-  const entry = files.find(f => f.path === "index.html") ?? files.find(f => /\.html?$/.test(f.path));
-  return <>{entry && <Artifact entry={entry} files={files} title={title} autoOpen={autoOpen} actions={actions}/>}<div className="file-cards">
+  const entry = runFiles.find(f => f.path === "index.html") ?? runFiles.find(f => /\.html?$/.test(f.path));
+  return <>{entry && <Artifact entry={entry} files={runFiles} title={title} autoOpen={autoOpen} actions={actions}/>}<div className="file-cards">
     <div className="file-cards-head"><FileArchive size={15}/> <b>{files.length} archivo{files.length > 1 ? "s" : ""}</b> <span className="muted">· {sizeLabel(total)}</span>
       {files.length > 1 && <button className="secondary small" disabled={busy} onClick={() => { setBusy(true); setErr(""); zipFiles(files, "proyecto-mon-ia").then(b => downloadBlob(b, "proyecto-mon-ia.zip")).catch(e => setErr((e as Error).message)).finally(() => setBusy(false)); }}>
         <Download size={13}/> {busy ? "Creando ZIP…" : "Descargar todo (.zip)"}</button>}</div>

@@ -7,6 +7,7 @@ import { CATEGORIES, STATUSES, slugify, type KStatus } from "../../lib/knowledge
 import { compressImage, kb } from "../../lib/image";
 import ErrorCard from "../ErrorCard";
 import LearnCard from "../LearnCard";
+import VoiceButton from "../VoiceButton";
 
 interface Rel { targetId: string; type: string; note?: string }
 interface Entry {
@@ -171,7 +172,7 @@ function EntryEditor({ initial, isNew, cats, entries, onClose }: { initial: Entr
       <label className="field">Categoría<select value={e.category} onChange={x => set({ category: x.target.value })}>{cats.map(c => <option key={c}>{c}</option>)}</select></label>
       <label className="field">Estado del canon<select value={e.status} onChange={x => set({ status: x.target.value as KStatus })}>{STATUSES.map(s => <option key={s.id} value={s.id}>{s.name}: {s.desc}</option>)}</select></label>
     </div>
-    <label className="field">Descripción <small className="muted">({e.description.length.toLocaleString("es")}/100.000 caracteres · los textos largos se dividen en fragmentos para que Mon IA los encuentre)</small><textarea rows={7} value={e.description} maxLength={100000} onChange={x => set({ description: x.target.value })} placeholder={e.status === "pendiente" ? "Pendiente de información del propietario." : ""}/></label>
+    <label className="field">Descripción <small className="muted">({e.description.length.toLocaleString("es")}/100.000 caracteres · los textos largos se dividen en fragmentos para que Mon IA los encuentre)</small><span className="voice-field"><textarea rows={7} value={e.description} maxLength={100000} onChange={x => set({ description: x.target.value })} placeholder={e.status === "pendiente" ? "Pendiente de información del propietario." : ""}/><VoiceButton value={e.description} onChange={v => set({ description: v.slice(0, 100000) })}/></span></label>
     <div className="grid2">
       <label className="field">Alias o variantes (comas)<input value={e.aliases.join(", ")} onChange={x => set({ aliases: csv(x.target.value) })}/></label>
       <label className="field">Etiquetas (comas)<input value={e.tags.join(", ")} onChange={x => set({ tags: csv(x.target.value) })}/></label>

@@ -1,25 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
-import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
+import { ArrowLeftRight, ArrowUp, Bot, Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
   Maximize2, Minimize2, Monitor, Rocket, PanelBottom, PanelLeft, PanelRight, Pencil, Play, Plus, RefreshCw, Search, Smartphone, Sparkles, Square, Trash2, Upload, X } from "lucide-react";
 import { db } from "../lib/firebase";
 import { streamCall } from "../lib/api";
 import { EFFORTS, effortsForPlan, hasMonCode, modelsForPlan, type EffortId } from "../lib/plans";
 import { downloadBlob, safePath, sizeLabel, unzipFiles, zipFiles } from "../lib/files";
 import { CONSOLE_BRIDGE, MAX_PROJECT_CHARS, createProject, deleteProject, listHistory, parseAgentReply, projectChars, saveProject, snapshot, type AgentChange, type CodeProject } from "../lib/codeProjects";
-import { bundleHtml } from "./FileCards";
+import { FileCards, bundleHtml } from "./FileCards";
+import type { ProjectFile } from "../lib/files";
 import CodeEditor from "./code/CodeEditor";
 import Markdown from "./Markdown";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import PublishDialog from "./PublishDialog";
+import VoiceButton from "./VoiceButton";
 
 type Pos = "right" | "left" | "bottom" | "hidden";
-interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; side: boolean }
+interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; side: boolean; /** ancho del panel de archivos/agente (px) */ sideW: number; /** panel a la derecha */ sideRight: boolean }
 const LAYOUT_KEY = "mon-code-layout";
-const loadLayout = (): Layout => { try { return { pos: "right", size: 46, max: false, device: "desktop", side: true, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") }; } catch { return { pos: "right", size: 46, max: false, device: "desktop", side: true }; } };
+const LAYOUT_DEFAULT: Layout = { pos: "right", size: 46, max: false, device: "desktop", side: true, sideW: 380, sideRight: false };
+const loadLayout = (): Layout => { try { return { ...LAYOUT_DEFAULT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") }; } catch { return LAYOUT_DEFAULT; } };
+export const SIDE_MIN = 260;
+/** Ancho del panel lateral: entre 260 px y el 75 % de Mon Code (deja sitio al editor). */
+export const clampSide = (w: number, total: number) => Math.round(Math.max(SIDE_MIN, Math.min(w, Math.max(SIDE_MIN, total * 0.75))));
 interface Log { type: "error" | "warn" | "log"; msg: string; at: number }
-interface Turn { role: "user" | "assistant"; text: string }
+interface Turn { role: "user" | "assistant"; text: string; /** archivos que propuso la IA (se muestran como artefactos) */ files?: ProjectFile[]; project?: ProjectFile[] }
 
 export default function MonCode({ uid, plan, dark, onLogin, onPlans }: { uid: string | null; plan: string; dark: boolean; onLogin: () => void; onPlans: () => void }) {
   if (!uid) return <section className="content-view feature-locked"><Mascot kind="code" size={120} title="Conejito de Mon Code"/><h1>Mon Code</h1>
@@ -143,6 +149,17 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   }
   async function exportZip() { try { downloadBlob(await zipFiles(Object.entries(files).map(([path, content]) => ({ path, content })), slug(name)), `${slug(name)}.zip`); } catch (e) { setError(e); } }
 
+  // Divisor del panel lateral (archivos / agente): se arrastra para cambiar su ancho.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  function dragSide(e: RPointerEvent) {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const box = bodyRef.current?.getBoundingClientRect(); if (!box) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setLayout({ sideW: clampSide(layout.sideRight ? box.right - ev.clientX : ev.clientX - box.left, box.width) });
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  }
+  const wideSide = () => { const w = bodyRef.current?.getBoundingClientRect().width ?? 1200; const big = clampSide(w * 0.6, w); setLayout({ side: true, sideW: layout.sideW >= big - 10 ? 380 : big }); };
   // Divisor arrastrable
   function drag(e: RPointerEvent) {
     const box = mainRef.current?.getBoundingClientRect(); if (!box) return;
@@ -204,9 +221,11 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
       <button className="primary small" onClick={run}><Play size={14}/> Ejecutar</button>
     </div>
     <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans}/>
-    <div className={`mc-body${layout.side ? "" : " no-side"}`}>
+    <div ref={bodyRef} className={`mc-body${layout.side ? "" : " no-side"}${layout.sideRight ? " side-right" : ""}`} style={{ ["--side" as string]: `${layout.sideW}px` }}>
       {layout.side && <aside className="mc-side">
-        <div className="seg mc-side-tabs"><button className={side === "files" ? "on" : ""} onClick={() => setSide("files")}><Files size={14}/> Archivos</button><button className={side === "ai" ? "on" : ""} onClick={() => setSide("ai")}><Sparkles size={14}/> Agente IA</button></div>
+        <div className="mc-side-head"><div className="seg mc-side-tabs"><button className={side === "files" ? "on" : ""} onClick={() => setSide("files")}><Files size={14}/> Archivos</button><button className={side === "ai" ? "on" : ""} onClick={() => setSide("ai")}><Sparkles size={14}/> Agente IA</button></div>
+          <button className="ghost small" onClick={wideSide} title={layout.sideW > 500 ? "Panel normal" : "Agrandar el panel (más sitio para escribir)"} aria-label="Cambiar el ancho del panel">{layout.sideW > 500 ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
+          <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
         {side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
           : hasMonCode(plan) ? <Agent uid={uid} plan={plan} projectId={current.id} files={files} logs={logs} onApply={(next, note) => {
               void snapshot(uid, current.id, files, note).catch(() => undefined);
@@ -214,7 +233,9 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
             }}/>
           : <div className="mc-locked"><Mascot kind="code" size={70}/><p>El agente de Mon Code (crea y modifica proyectos completos contigo) está en los planes <b>Coding</b> y <b>Max</b>. El editor y la vista previa son gratis.</p><button className="primary small" onClick={onPlans}><Sparkles size={13}/> Ver planes</button></div>}
       </aside>}
-      <button className="mc-side-toggle" onClick={() => setLayout({ side: !layout.side })} aria-label={layout.side ? "Ocultar panel lateral" : "Mostrar panel lateral"} title={layout.side ? "Ocultar panel" : "Mostrar panel"}>{layout.side ? <ChevronDown size={14} style={{ transform: "rotate(90deg)" }}/> : <ChevronRight size={14}/>}</button>
+      <div className="mc-side-split" onPointerDown={layout.side ? dragSide : undefined} role="separator" aria-label="Arrastra para cambiar el ancho del panel" tabIndex={layout.side ? 0 : -1}
+        onKeyDown={e => { const d = e.key === "ArrowRight" ? 24 : e.key === "ArrowLeft" ? -24 : 0; if (d && layout.side) setLayout({ sideW: clampSide(layout.sideW + (layout.sideRight ? -d : d), bodyRef.current?.getBoundingClientRect().width ?? 1200) }); }}>
+        <button className="mc-side-toggle" onClick={() => setLayout({ side: !layout.side })} aria-label={layout.side ? "Ocultar panel lateral" : "Mostrar panel lateral"} title={layout.side ? "Ocultar panel" : "Mostrar panel"}>{(layout.side !== layout.sideRight) ? <ChevronDown size={14} style={{ transform: "rotate(90deg)" }}/> : <ChevronRight size={14}/>}</button></div>
       <div ref={mainRef} className={`mc-main pos-${layout.max ? "max" : layout.pos}`} style={{ ["--pv" as string]: `${layout.size}%` }}>
         {!layout.max && editorPane}
         {showPreview && !layout.max && <div className="mc-divider" onPointerDown={drag} role="separator" aria-label="Cambiar tamaño de la vista previa" tabIndex={0}
@@ -292,7 +313,10 @@ function Agent({ plan, files, logs, onApply }: { uid: string; plan: string; proj
       }, abort.current.signal, setStatus);
       setStatus("Preparando cambios para revisar");
       const { notes, changes } = parseAgentReply(r.text, files);
-      setTurns(t => [...t, { role: "assistant", text: notes || (changes.length ? "Listo. Revisa los cambios." : r.text) }]);
+      // Los programas llegan como artefactos: tarjetas de archivo y la app funcionando, antes de aplicarlos.
+      const proposed = changes.filter(c => c.kind !== "eliminado").map(c => ({ path: c.path, content: c.content, lang: c.path.split(".").pop() ?? "" }));
+      const merged = { ...files }; changes.forEach(c => { if (c.kind === "eliminado") delete merged[c.path]; else merged[c.path] = c.content; });
+      setTurns(t => [...t, { role: "assistant", text: notes || (changes.length ? "Listo. Revisa los cambios." : r.text), ...(proposed.length ? { files: proposed, project: Object.entries(merged).map(([path, content]) => ({ path, content, lang: path.split(".").pop() ?? "" })) } : {}) }]);
       if (changes.length) setReview({ notes, changes, accepted: changes.map(c => c.path), instruction, fix }); else setStatus("Trabajo terminado");
     } catch (e) { if ((e as Error).name !== "AbortError") { setError(e); setText(instruction); } setStatus(""); }
     finally { setBusy(false); setLive(""); }
@@ -321,7 +345,7 @@ function Agent({ plan, files, logs, onApply }: { uid: string; plan: string; proj
     <div className="mc-agent-log" ref={logRef}>
       {!turns.length && !busy && <div className="code-empty"><p>Pídele al agente que cree o cambie tu proyecto. Hace un plan, escribe los archivos y tú revisas los cambios antes de aplicarlos.</p>
         <div className="chips">{["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Añade sonidos y controles táctiles", "Haz que se vea moderno y que funcione en celular"].map(s => <button key={s} className="chip" onClick={() => void send(s)}>{s}</button>)}</div></div>}
-      {turns.map((t, i) => <div key={i} className={`code-turn ${t.role}`}>{t.role === "assistant" ? <Markdown text={t.text}/> : t.text}</div>)}
+      {turns.map((t, i) => <div key={i} className={`code-turn ${t.role}`}>{t.role === "assistant" ? <><Markdown text={t.text}/>{t.files && <FileCards files={t.files} projectFiles={t.project} title="Propuesta del agente" autoOpen={i === turns.length - 1}/>}</> : t.text}</div>)}
       {busy && <div className="code-turn assistant working"><Mascot kind="code" size={30} busy/> <span><b>{status || "Trabajando"}…</b>{live && <small className="muted"> · {Math.round(live.length / 1000)} mil caracteres</small>}</span></div>}
       {review && <div className="mc-review">
         <b>Cambios propuestos ({review.changes.length})</b><p className="tiny muted">Elige cuáles aplicar. Se guarda una copia en el historial antes de cambiar nada.</p>
@@ -342,6 +366,7 @@ function Agent({ plan, files, logs, onApply }: { uid: string; plan: string; proj
         <select className="mini-select" value={mode} onChange={e => setMode(e.target.value as typeof mode)} aria-label="Modo de trabajo"><option value="automatico">Automático</option><option value="crear">Crear</option><option value="corregir">Corregir</option><option value="explicar">Explicar</option><option value="optimizar">Optimizar</option></select>
         <select className="mini-select" value={effort} onChange={e => setEffort(e.target.value as EffortId)} aria-label="Esfuerzo">{EFFORTS.filter(x => efforts.includes(x.id)).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         <span className="spacer"/>
+        {!busy && <VoiceButton value={text} onChange={setText}/>}
         {busy ? <button className="send" onClick={() => abort.current?.abort()} aria-label="Cancelar"><Square size={14}/></button>
           : <button className="send" onClick={() => void send()} disabled={!text.trim()} aria-label="Enviar"><ArrowUp size={17}/></button>}
       </div>

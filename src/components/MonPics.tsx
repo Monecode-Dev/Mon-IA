@@ -9,6 +9,7 @@ import { Pencil, Shuffle } from "lucide-react";
 import { db } from "../lib/firebase";
 import { call } from "../lib/api";
 import { usePublicConfig } from "../lib/publicConfig";
+import VoiceButton from "./VoiceButton";
 
 interface Pic { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [
@@ -73,8 +74,8 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
         {photo && <div className="attach-preview photo-attach"><img src={photo} alt="Foto que se va a transformar"/><button className="ghost small" onClick={() => { setPhoto(""); setModel("Mon-2.4-Picture"); }} aria-label="Quitar foto"><X size={14}/></button>
           <label className="strength">Cuánto cambiarla: <b>{strength < 0.4 ? "poco" : strength < 0.7 ? "medio" : "mucho"}</b>
             <input type="range" min={0.2} max={0.9} step={0.05} value={strength} onChange={e => setStrength(Number(e.target.value))}/></label></div>}
-        <textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={3} maxLength={1000} placeholder={photo ? "¿Cómo quieres transformar tu foto? Ej.: estilo pintura al óleo" : "Ej.: un conejito astronauta en la luna, con estrellas brillantes"} aria-label="Describe la imagen"
-          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void create(); } }}/>
+        <div className="voice-field"><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={3} maxLength={1000} placeholder={photo ? "¿Cómo quieres transformar tu foto? Ej.: estilo pintura al óleo" : "Ej.: un conejito astronauta en la luna, con estrellas brillantes"} aria-label="Describe la imagen"
+          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void create(); } }}/><VoiceButton value={prompt} onChange={v => setPrompt(v.slice(0, 1000))}/></div>
         <div className="composer-bar">
           <div className="chips style-chips">{STYLES.map(([name]) => <button key={name} className={`chip${style === name ? " on" : ""}`} onClick={() => setStyle(s => (s === name ? "" : name))}>{name}</button>)}</div>
           <span className="spacer"/>

@@ -11,6 +11,7 @@ import type { Attachment } from "../../lib/types";
 import Markdown from "../Markdown";
 import Attachments from "../Attachments";
 import { FileCards } from "../FileCards";
+import VoiceButton from "../VoiceButton";
 
 type Tool = "poll" | "card" | "image" | "pics" | "code" | null;
 /** Igual que el servidor (server/operator.ts). */
@@ -155,9 +156,9 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
     </div>}
 
     <div className="composer" style={{ marginTop: 8 }}>
-      <textarea ref={inputRef} value={text} onChange={e => setText(e.target.value)} rows={3} placeholder="Escribe tu respuesta (Markdown: **negrita**, listas, tablas, ![imagen](https://…))… Aparecerá como «Equipo Mon»." autoFocus
+      <div className="voice-field"><textarea ref={inputRef} value={text} onChange={e => setText(e.target.value)} rows={3} placeholder="Escribe tu respuesta (Markdown: **negrita**, listas, tablas, ![imagen](https://…))… Aparecerá como «Equipo Mon»." autoFocus
         onPaste={e => { const imgs = [...e.clipboardData.files].filter(f => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach(f => dt.items.add(f)); void addFiles(dt.files, true); } }}
-        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>
+        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/><VoiceButton value={text} onChange={setText}/></div>
       <button className="send" disabled={busy || !!uploading || (!text.trim() && !files.length)} onClick={() => void send()} aria-label="Enviar"><Send size={16}/></button>
     </div>
     <small className="tiny muted">Enter envía · Shift+Enter nueva línea · puedes pegar fotos</small>
