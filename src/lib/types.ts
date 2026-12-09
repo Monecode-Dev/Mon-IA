@@ -23,6 +23,8 @@ export interface ChatMessage {
   image?: string;
   /** Imágenes asociadas a entradas de la enciclopedia, mostradas junto a la respuesta. */
   images?: string[];
+  /** Fotos de la enciclopedia que la IA no colocó en el texto: se muestran al final con el nombre de su ficha. */
+  kbImages?: { url: string; name: string; caption?: string }[];
   /** Imagen generada por Mon Pics, referenciada desde users/{uid}/pics. */
   generatedPicId?: string;
   /** Fotos, audio, video o archivos que envió una persona del equipo (modo operador). */

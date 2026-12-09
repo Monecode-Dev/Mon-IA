@@ -23,12 +23,12 @@ const Toggle = ({ on, set, label, help }: { on: boolean; set: (v: boolean) => vo
 /** «Configuración»: cambia Mon IA en vivo (sin subir zips ni desplegar). */
 export default function AppConfig() {
   const live = usePublicConfig(); const [c, setC] = useState<PublicConfig>(DEFAULT_PUBLIC); const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState(false); const [uploading, setUploading] = useState(""); const [encyclopediaImages, setEncyclopediaImages] = useState<{id:string;name:string;data:string}[]>([]); const [error, setError] = useState<unknown>(null); const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false); const [uploading, setUploading] = useState(""); const [encyclopediaImages, setEncyclopediaImages] = useState<{id:string;entryId:string;name:string;data:string}[]>([]); const [error, setError] = useState<unknown>(null); const [msg, setMsg] = useState("");
   useEffect(() => { if (!dirty) setC(live); }, [live, dirty]);
   const up = (f: (x: PublicConfig) => PublicConfig) => { setC(f); setDirty(true); };
-  useEffect(() => { if (!db) return; void getDocs(collection(db, "knowledgeImages")).then(s => setEncyclopediaImages(s.docs.map(d => ({ id:d.id, name:String(d.data().caption || `Imagen ${d.id.slice(0,6)}`), data:String(d.data().data || "") })).filter(x => x.data.startsWith("data:image/")))).catch(() => undefined); }, []);
+  useEffect(() => { if (!db) return; void getDocs(collection(db, "knowledgeImages")).then(s => setEncyclopediaImages(s.docs.map(d => ({ id:d.id, entryId:String(d.data().entryId || ""), name:String(d.data().caption || `Imagen ${d.id.slice(0,6)}`), data:String(d.data().data || "") })).filter(x => x.data.startsWith("data:image/")))).catch(() => undefined); }, []);
   const [libUrl, setLibUrl] = useState("");
-  const addToLibrary = (img: { id: string; name: string; url: string }) => up(x => ({ ...x, imageLibrary: [...x.imageLibrary.filter(y => y.id !== img.id), img].slice(-MAX_LIBRARY) }));
+  const addToLibrary = (img: { id: string; name: string; url: string; subject?: string; description?: string }) => up(x => ({ ...x, imageLibrary: [...x.imageLibrary.filter(y => y.id !== img.id), img].slice(-MAX_LIBRARY) }));
   async function addLibraryImages(files: File[]) {
     if (!auth?.currentUser) throw new Error("Inicia sesión como administrador.");
     const room = MAX_LIBRARY - c.imageLibrary.length;
@@ -48,7 +48,7 @@ export default function AppConfig() {
     const name = decodeURIComponent(url.split(/[?#]/)[0].split("/").pop() || "Imagen web").slice(0, 100);
     addToLibrary({ id: `url-${Date.now()}`, name, url }); setLibUrl("");
   }
-  async function importEncyclopediaImage(item: {id:string;name:string;data:string}) {
+  async function importEncyclopediaImage(item: {id:string;entryId:string;name:string;data:string}) {
     const id = `ency-${item.id}`; if (c.imageLibrary.some(x=>x.id===id)) return;
     if (c.imageLibrary.length >= MAX_LIBRARY) throw new Error(`La biblioteca ya tiene ${MAX_LIBRARY} imágenes.`);
     let data = item.data;
@@ -56,7 +56,8 @@ export default function AppConfig() {
       const blob = await (await fetch(data)).blob();
       data = await compressImage(new File([blob], `${item.id}.png`, { type: blob.type || "image/png" }), LIB_MAX_CHARS, LIB_SIZES);
     }
-    addToLibrary({ id, name: item.name, url: await storeLibraryImage(item.name, data) });
+    // «Quién aparece» = la ficha de la que viene (p. ej. «pingui» → Pingüi), para que Mon IA no la use con otro personaje.
+    addToLibrary({ id, name: item.name, subject: item.entryId.replace(/-/g, " "), url: await storeLibraryImage(item.name, data) });
   }
   async function save() {
     if (!db) return; setBusy(true); setError(null);
@@ -92,7 +93,8 @@ export default function AppConfig() {
       <div className="row wrap"><label className="secondary small file-upload">Subir imágenes a la biblioteca<input type="file" accept="image/*" multiple hidden disabled={uploading.startsWith("gallery") || c.imageLibrary.length>=MAX_LIBRARY} onChange={async e=>{const files=[...(e.target.files??[])];e.target.value="";if(!files.length)return;try{await addLibraryImages(files);}catch(err){setError(err);}finally{setUploading("");}}}/></label><small className="muted">{uploading.startsWith("gallery")?`Subiendo ${uploading.slice(8)}…`:`${c.imageLibrary.length}/${MAX_LIBRARY} imágenes`}</small></div>
       <div className="row"><input value={libUrl} onChange={e=>setLibUrl(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")addLibraryUrl();}} placeholder="O pega la URL https:// de una imagen de internet"/><button className="secondary small" onClick={addLibraryUrl} disabled={!libUrl.trim()}><Plus size={13}/> Añadir URL</button></div>
       {encyclopediaImages.length>0 && <label className="field">Importar imagen de la enciclopedia<select defaultValue="" onChange={async e=>{const item=encyclopediaImages.find(x=>x.id===e.target.value);e.target.value="";if(!item)return;setUploading(`ency:${item.id}`);try{await importEncyclopediaImage(item);setMsg("Imagen importada. Pulsa «Guardar cambios».");}catch(err){setError(err);}finally{setUploading("");}}}><option value="">Elegir imagen…</option>{encyclopediaImages.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
-      {c.imageLibrary.length>0 && <div className="grid2">{c.imageLibrary.map(img=><div className="row" key={img.id} style={{alignItems:"center"}}><img src={img.url} alt={img.name} style={{width:64,height:52,objectFit:"cover",borderRadius:8}}/><span className="tiny" style={{flex:1}}>{img.name}</span><button className="ghost small" title="Quitar de la biblioteca" onClick={()=>up(x=>({...x,imageLibrary:x.imageLibrary.filter(y=>y.id!==img.id)}))}><Trash2 size={13}/></button></div>)}</div>}
+      {c.imageLibrary.length>0 && <p className="tiny muted">Rellena «Quién o qué aparece» en cada imagen: Mon IA solo usa una imagen para el personaje o tema que pongas ahí y solo recibe las que tienen que ver con la pregunta.</p>}
+      {c.imageLibrary.length>0 && <div className="grid2">{c.imageLibrary.map(img=>{ const edit=(patch: Partial<typeof img>)=>up(x=>({...x,imageLibrary:x.imageLibrary.map(y=>y.id===img.id?{...y,...patch}:y)})); return <div className="row" key={img.id} style={{alignItems:"flex-start"}}><img src={img.url} alt={img.name} style={{width:64,height:52,objectFit:"cover",borderRadius:8}}/><div style={{flex:1,display:"grid",gap:4}}><input className="small" value={img.name} maxLength={100} onChange={e=>edit({name:e.target.value})} aria-label="Nombre de la imagen" placeholder="Nombre"/><input className="small" value={img.subject ?? ""} maxLength={100} onChange={e=>edit({subject:e.target.value})} placeholder="Quién o qué aparece (p. ej. Pingüi)" aria-label="Quién o qué aparece"/><input className="small" value={img.description ?? ""} maxLength={300} onChange={e=>edit({description:e.target.value})} placeholder="Descripción breve (lo que se ve)" aria-label="Descripción de la imagen"/>{!img.subject?.trim() && <small className="warn tiny">Sin «quién aparece», Mon IA solo la usará si el nombre coincide con la pregunta.</small>}</div><button className="ghost small" title="Quitar de la biblioteca" onClick={()=>up(x=>({...x,imageLibrary:x.imageLibrary.filter(y=>y.id!==img.id)}))}><Trash2 size={13}/></button></div>; })}</div>}
     </div>
     <div className="panel interaction-admin"><h3>Interacciones especiales del chat</h3>
       <p className="tiny muted">Crea reglas: cuando alguien escriba una frase o haga una pregunta que coincida, Mon IA mostrará una tarjeta con notas, imágenes, audio, video y botones. Máximo 20 reglas y 4 botones por regla.</p>

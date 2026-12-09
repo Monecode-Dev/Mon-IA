@@ -31,7 +31,7 @@ export default function Markdown({ text, onAction, onGenerateImage }: { text: st
   return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}
     components={{
       a: ({ href, children }) => /^https?:\/\//i.test(href ?? "") ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <>{children}</>,
-      img: ({ src, alt }) => /^(https:\/\/|data:image\/(?:png|jpe?g|webp|gif);base64,)/i.test(src ?? "") ? <img className="md-image" src={src} alt={alt ?? "Imagen"} loading="lazy"/> : null,
+      img: ({ src, alt }) => /^(https:\/\/|data:image\/(?:png|jpe?g|webp|gif);base64,|\/api\/(?:knowledgeImage|libraryImage)\?id=[A-Za-z0-9_-]+$)/i.test(src ?? "") ? (alt && alt !== "Imagen" ? <span className="kb-figure"><img className="md-image" src={src} alt={alt} loading="lazy"/><span className="kb-caption">{alt}</span></span> : <img className="md-image" src={src} alt={alt ?? "Imagen"} loading="lazy"/>) : null,
       pre: ({ children }) => <>{children}</>,
       code: ({ className, children }) => {
         const code = String(children).replace(/\n$/, "");

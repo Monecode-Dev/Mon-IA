@@ -11,7 +11,7 @@ export interface PublicConfig {
   maintenance: { active: boolean; message: string };
   suggestions: { label: string; prompt: string }[];
   interactions: SpecialInteraction[];
-  imageLibrary: { id: string; name: string; url: string }[];
+  imageLibrary: { id: string; name: string; url: string; description?: string; subject?: string }[];
   images: { enabled: boolean; stickys: boolean; perDayGlobal: number; defaultModel: "Mon-2.4-Picture" | "Mon-2.4-Picture-Edit"; promptGuidance: string };
   guests: { enabled: boolean; messages: number; ipPerDay: number };
   code: { agent: boolean; instructions: string };
@@ -42,7 +42,7 @@ export function normalizeConfig(raw: unknown, env: Partial<Record<string, string
     announcement: { active: bool(a.active, false), text: text(a.text, "", 300), level: (["info", "warn", "ok"] as const).includes(a.level as "info") ? (a.level as "info") : "info" },
     maintenance: { active: bool(m.active, false), message: text(m.message, D.maintenance.message, 300) || D.maintenance.message },
     suggestions: (Array.isArray(r.suggestions) ? r.suggestions : []).map(s => ({ label: text((s as Record<string, unknown>)?.label, "", 60), prompt: text((s as Record<string, unknown>)?.prompt, "", 400) })).filter(s => s.label && s.prompt).slice(0, 6),
-    imageLibrary: (Array.isArray(r.imageLibrary) ? r.imageLibrary : []).slice(0, 100).map(v => { const x = (v && typeof v === "object" ? v : {}) as Record<string, unknown>; const url = text(x.url, "", 1000); return { id: text(x.id, "", 80), name: text(x.name, "Imagen", 100), url: /^https:\/\//i.test(url) ? url : "" }; }).filter(x => x.id && x.url),
+    imageLibrary: (Array.isArray(r.imageLibrary) ? r.imageLibrary : []).slice(0, 100).map(v => { const x = (v && typeof v === "object" ? v : {}) as Record<string, unknown>; const url = text(x.url, "", 1000); return { id: text(x.id, "", 80), name: text(x.name, "Imagen", 100), url: /^https:\/\//i.test(url) ? url : "", ...(text(x.description, "", 300) ? { description: text(x.description, "", 300) } : {}), ...(text(x.subject, "", 100) ? { subject: text(x.subject, "", 100) } : {}) }; }).filter(x => x.id && x.url),
     interactions: (Array.isArray(r.interactions) ? r.interactions : []).slice(0, 20).map((v, n) => {
       const x = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
       const buttons = Array.isArray(x.buttons) ? x.buttons.slice(0, 4).map(b => { const z = (b && typeof b === "object" ? b : {}) as Record<string, unknown>; return { label: text(z.label, "", 40), prompt: text(z.prompt, "", 300) }; }).filter(b => b.label && b.prompt) : [];

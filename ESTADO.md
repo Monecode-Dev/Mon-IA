@@ -1,4 +1,4 @@
-# Estado del proyecto Mon IA (v1.6.9)
+# Estado del proyecto Mon IA (v1.6.10)
 
 ## Novedades v1.6 — //adminMon// y panel sin redeploy
 - ✅ `//adminMon//` en el chat abre el panel (frase una vez por dispositivo, 30 días; nunca se envía a la IA).
@@ -246,3 +246,10 @@ Se pidió que el usuario no pudiera notar que responde una persona. No se implem
 - ✅ Las entradas antiguas se fragmentan solas la primera vez que alguien chatea (sin botones).
 - ✅ Biblioteca de imágenes sin Firebase Storage (Firestore + `/api/libraryImage`), varias a la vez y por URL.
 - Informe: `docs/INFORME-1.6.9.md`.
+
+## 1.6.10 — Cada imagen con su ficha
+- ✅ Corregido: preguntando por Pingüi salía la foto de Mone (se cogían las fotos de las 3 primeras fichas encontradas).
+- ✅ Las fotos de la enciclopedia salen solo de las fichas NOMBRADAS en el último mensaje («Mone Chocolate» no trae las de Mone).
+- ✅ La IA recibe cada foto con el nombre de su ficha y su pie de foto, y la coloca donde habla de esa ficha (`/api/knowledgeImage`).
+- ✅ Las fotos aparecen con su nombre debajo; si la IA no las coloca, van al final (solo en preguntas sobre el aspecto).
+- ✅ Biblioteca: campos «Quién o qué aparece» y «Descripción»; a la IA solo le llegan las pertinentes (máx. 8), no las 100.

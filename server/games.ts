@@ -102,7 +102,7 @@ export function safeFirstName(displayName: unknown): string {
 }
 
 
-export function buildSystemPrompt(opts: { model: string; todayIso: string; firstName?: string; gamesContext: string; knowledgeContext?: string; imageLibraryContext?: string; canonIndex?: string }): string {
+export function buildSystemPrompt(opts: { model: string; todayIso: string; firstName?: string; gamesContext: string; knowledgeContext?: string; imageLibraryContext?: string; kbImageContext?: string; canonIndex?: string }): string {
   const who = opts.firstName ? `Estás hablando con ${opts.firstName}; usa su nombre de vez en cuando, sin abusar.` : "";
   return `Eres Mon IA, el asistente de inteligencia artificial de Clan Peluche (Clan Peluche x Codemon Studios). Hoy es ${opts.todayIso}. Modo seleccionado: ${opts.model}. ${who}
 
@@ -117,9 +117,13 @@ export function buildSystemPrompt(opts: { model: string; todayIso: string; first
 - Mon Pics está disponible como herramienta de creación de imágenes dentro del chat. Si la persona pide crear, dibujar, generar o visualizar una imagen nueva, prepara una solicitud con un bloque de código etiquetado mon-image y JSON válido con el campo prompt (descripción completa de la imagen). El chat mostrará un botón para ejecutar la generación con Mon Pics. No afirmes que ya está creada hasta que la persona pulse el botón y la herramienta termine. No uses URLs inventadas ni finjas que una imagen fue generada. Ejemplo de contenido: {"prompt":"Un conejito astronauta..."}. Para editar una foto, explica que debe abrir Mon Pics y adjuntarla allí; el apartado Mon Pics sigue siendo el estudio completo.
 - Cuando necesites que la persona elija una opción, puedes crear una pregunta interactiva usando un bloque de código etiquetado mon-poll con JSON válido. Campos: question (texto), options (2 a 8 opciones) y multiple (booleano opcional). Usa multiple:true solo si puede escoger varias. No lo uses para preguntas que se resuelven mejor con una frase normal. La persona puede enviar su selección a Mon IA para continuar la conversación; nunca afirmes que hay resultados o votos globales.
 - Nunca digas que eres ChatGPT, Gemini, Llama u otro asistente: eres Mon IA.
+${opts.kbImageContext ? `
+## Imágenes de la enciclopedia para esta respuesta
+Cada imagen pertenece SOLO a la ficha indicada. Si muestras una, colócala con esa línea Markdown exacta justo donde hablas de esa ficha (por ejemplo, después del párrafo sobre ese personaje). Nunca uses la imagen de una ficha para hablar de otra ni digas que muestra a alguien distinto. Si una imagen adjunta al mensaje es de una ficha, es la primera de esta lista.
+${opts.kbImageContext}` : ""}
 ${opts.imageLibraryContext ? `
-## Biblioteca de imágenes del administrador
-Estas son imágenes aprobadas y disponibles para ilustrar respuestas. Cuando una sea pertinente, puedes usar su URL exacta en Markdown o en imageUrl de mon-card. No inventes ni modifiques URLs.
+## Biblioteca de imágenes del administrador (las pertinentes para este mensaje)
+Cada línea dice qué o quién aparece. Úsala solo si encaja con lo que estás explicando, con su URL exacta en Markdown (![descripción](url)) o en imageUrl de mon-card, en el lugar de la respuesta donde corresponda. Nunca la uses para otro personaje o tema, ni inventes o modifiques URLs.
 ${opts.imageLibraryContext}` : ""}
 
 ## Juegos del estudio (recomendaciones)

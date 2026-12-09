@@ -18,7 +18,7 @@ import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstNam
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { cleanPrompt, generateImage as cfGenerateImage, imageConfig, transformImage, type ImageConfig } from "./images.js";
-import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
+import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
 
@@ -316,7 +316,8 @@ async function generateReply(opts: {
   await opts.onStatus?.("Consultando enciclopedia");
   const textOf = (m: ChatMsg) => (typeof m.content === "string" ? m.content : m.content.map(p => (p.type === "text" ? p.text : "")).join(" "));
   const recent = history.filter(m => m.role === "user").slice(-2).map(textOf).join("\n");
-  const know = await retrieveKnowledge(recent).catch(e => { console.error("Enciclopedia no disponible", e); return { context: "", hits: [] } as Retrieved; });
+  const latestUser = history.filter(m => m.role === "user").slice(-1).map(textOf).join("\n");
+  const know = await retrieveKnowledge(recent, latestUser).catch(e => { console.error("Enciclopedia no disponible", e); return { context: "", hits: [] } as Retrieved; });
   // Imagen de la ficha, solo si preguntan por el aspecto. Es opcional: los modelos sin visión responden sin ella
   // (antes, con un alias sin rutas de visión, la respuesta fallaba entera).
   let textOnlyHistory: ChatMsg[] | undefined;
@@ -330,17 +331,23 @@ async function generateReply(opts: {
     }
   }
   const cfg = await appConfig();
-  const imageLibraryContext = cfg.imageLibrary.map(img => `${img.name.replace(/[\r\n<>]/g, " ").slice(0, 100)}: ${img.url}`).join("\n");
+  // Solo las imágenes de la biblioteca pertinentes para esta pregunta (máx. 8), con quién/qué aparece en cada una.
+  const clean = (v: unknown, n: number) => String(v ?? "").replace(/[\r\n<>\[\]]/g, " ").trim().slice(0, n);
+  const imageLibraryContext = pickLibraryImages(latestUser, cfg.imageLibrary, know.namedNames ?? []).map(img =>
+    `- ${clean(img.name, 100)}${img.subject ? ` · aparece: ${clean(img.subject, 100)}` : ""}${img.description ? ` · ${clean(img.description, 300)}` : ""}: ${img.url}`).join("\n");
+  const kbImageContext = (know.kbImages ?? []).map(i => `- Ficha «${i.name}»${i.caption ? ` (${i.caption})` : ""}: ![${i.name}](${i.url})`).join("\n");
   const systemPrompt = [buildSystemPrompt({
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
-    firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext,
+    firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
     canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
   }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
-    const saved = await messages.add({ role: "assistant", content: r.answer, ...(know.images?.length ? { images: know.images } : {}), provider: r.provider, model: r.modelId, monModel: model, effort, createdAt: Timestamp.now() });
+    // Las fotos que la IA no colocó en el texto se muestran al final con su nombre, solo si preguntaban por el aspecto.
+    const unplaced = APPEARANCE.test(latestUser) ? (know.kbImages ?? []).filter(i => !r.answer.includes(i.url)).map(({ url, name, caption }) => ({ url, name, caption })) : [];
+    const saved = await messages.add({ role: "assistant", content: r.answer, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: model, effort, createdAt: Timestamp.now() });
     return { messageId: saved.id, provider: r.provider, model: r.modelId };
   } catch (e) {
     if (e instanceof PartialAnswer) {
@@ -1218,7 +1225,9 @@ async function kCached<T>(key: string, load: () => Promise<T>): Promise<T> {
   const value = await load(); kCache.set(key, { at: Date.now(), value }); if (kCache.size > 300) kCache.delete(kCache.keys().next().value!);
   return value;
 }
-interface Retrieved { context: string; hits: string[]; image?: string; images?: string[] }
+/** Imagen de una ficha ofrecida a la IA: sabe de quién es y la coloca con su URL relativa. */
+export interface KbImage { id: string; url: string; entryId: string; name: string; caption: string }
+interface Retrieved { context: string; hits: string[]; image?: string; images?: string[]; kbImages?: KbImage[]; namedNames?: string[] }
 const APPEARANCE = /(c[oó]mo (es|se ve|luce)|aspecto|apariencia|im[aá]gen|foto|dibujo|color(es)? de|qui[eé]n es|mu[eé]strame|ens[eé]ñame|h[aá]blame de|cu[eé]ntame sobre)/i;
 
 /** Firestore como almacén de la recuperación (con caché corta para cuidar la cuota gratuita de lecturas). */
@@ -1251,19 +1260,33 @@ const knowledgeStore: KnowledgeStore = {
 
 /** Busca lo relevante (nombre, alias, etiquetas, palabras), el tema completo en preguntas amplias y una capa de relaciones. Nunca carga toda la enciclopedia. */
 let chunksChecked = 0;
-async function retrieveKnowledge(text: string): Promise<Retrieved> {
+async function retrieveKnowledge(text: string, latest = text): Promise<Retrieved> {
   if (Date.now() - chunksChecked > KNOW_TTL) { chunksChecked = Date.now(); await ensureChunks().catch(e => { chunksChecked = 0; console.error("No se pudo fragmentar la enciclopedia", e); }); }
   const r = await retrieveFrom(knowledgeStore, text);
   if (!r.entries.length) return { context: "", hits: [] };
-  let image: string | undefined;
-  let images: string[] = [];
-  if (APPEARANCE.test(text)) {
-    const imageIds = [...new Set(r.ranked.slice(0, 3).flatMap(e => e.imageIds ?? []))].slice(0, 2);
-    images = (await Promise.all(imageIds.map(id => kCached(`i:${id}`, async () => (await db.doc(`knowledgeImages/${id}`).get()).data()?.data as string | undefined))))
-      .filter((v): v is string => typeof v === "string" && v.startsWith("data:image/"));
-    image = images[0];
-  }
-  return { context: r.context, hits: r.entries.map(e => e.id), image, images };
+  // Imágenes SOLO de las fichas nombradas en el último mensaje (si no se nombra ninguna, de la más relevante cuando se
+  // pregunta por el aspecto). Antes se tomaban de las 3 primeras fichas y podía salir la foto de otro personaje.
+  const named = namedIn(latest, r.entries);
+  const appearance = APPEARANCE.test(latest);
+  const owners = named.length ? named.slice(0, 3) : appearance ? r.ranked.slice(0, 1) : [];
+  const picks = owners.flatMap(e => (e.imageIds ?? []).slice(0, 2).map(id => ({ id, e }))).slice(0, 3);
+  const loaded = await Promise.all(picks.map(async ({ id, e }) => {
+    const d = await kCached(`i:${id}`, async () => { const x = (await db.doc(`knowledgeImages/${id}`).get()).data(); return x ? { data: String(x.data ?? ""), caption: String(x.caption ?? "") } : null; });
+    return d && d.data.startsWith("data:image/") ? { id, data: d.data, url: `/api/knowledgeImage?id=${id}`, entryId: e.id, name: e.name, caption: d.caption.replace(/[\r\n\[\]]/g, " ").slice(0, 200) } : null;
+  }));
+  const ok = loaded.filter((x): x is NonNullable<typeof x> => !!x);
+  const kbImages: KbImage[] = ok.map(({ id, url, entryId, name, caption }) => ({ id, url, entryId, name, caption }));
+  // La foto también se le enseña al modelo con visión, pero solo si preguntan por el aspecto.
+  const image = appearance ? ok[0]?.data : undefined;
+  return { context: r.context, hits: r.entries.map(e => e.id), image, images: image ? [image] : [], kbImages, namedNames: named.map(e => e.name) };
+}
+
+/** Sirve una imagen de la enciclopedia por GET /api/knowledgeImage?id=… (las fichas ya las muestran en el chat). */
+export async function knowledgeImage(id: string): Promise<{ type: string; body: Buffer } | null> {
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(id)) return null;
+  const data = (await db.doc(`knowledgeImages/${id}`).get()).get("data");
+  const m = typeof data === "string" ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(data) : null;
+  return m ? { type: m[1], body: Buffer.from(m[2], "base64") } : null;
 }
 
 /**

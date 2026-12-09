@@ -93,3 +93,29 @@ Las pruebas que ya existían (canon de Clan Peluche, rangos, dominios, modo oper
 Nada obligatorio. Al desplegar, la primera conversación fragmenta la enciclopedia.
 - Si el capítulo se guardó con una versión anterior y era **más largo de 8.000 caracteres**, esa versión ya llegó cortada a la base de datos. Pega otra vez el texto completo y guarda.
 - Comprobación rápida: pregunta a Mon IA por un detalle del medio del capítulo **sin decir el título**.
+
+---
+
+# Anexo 1.6.10 — «Pregunté por Pingüi y salió una foto de Mone»
+
+**Causa**
+- `retrieveKnowledge` cogía las fotos de las **3 primeras fichas** recuperadas, fuera cual fuera la pregunta. Mone tiene 4 fotos y Pingüi ninguna, y Mone suele salir en los resultados por las relaciones, así que salía su foto.
+- La foto se pegaba arriba del mensaje sin nombre.
+- La IA no sabía de quién era la foto.
+- La biblioteca le enviaba a la IA **todas** las imágenes, solo con el nombre del archivo.
+
+**Arreglo**
+- `namedIn` detecta qué fichas se **nombran** en el último mensaje, por nombre o alias completo. Si un nombre está dentro de otro más largo, gana el largo («Mone Chocolate» no cuenta como «Mone»).
+  - Solo esas fichas aportan fotos (2 por ficha, 3 en total).
+  - Si no se nombra ninguna y se pregunta por el aspecto, se usa la ficha más relevante.
+- La IA recibe cada foto como `Ficha «X» (pie de foto): ![X](/api/knowledgeImage?id=…)`, con la regla de colocarla junto al párrafo de esa ficha y no usarla nunca para otra.
+- En el chat, la foto lleva el nombre de la ficha debajo. Las que la IA no coloca se muestran al final, solo si la pregunta era sobre el aspecto.
+- Biblioteca:
+  - Campos nuevos «Quién o qué aparece» y «Descripción».
+  - `pickLibraryImages` envía solo las pertinentes, 8 como máximo.
+  - Al importar de la enciclopedia, «quién aparece» se rellena con la ficha de origen.
+
+**Pruebas**
+- `server/kbimages.test.ts`, con la enciclopedia real: Pingüi → Pingüi; Mone Chocolate, Ice Mone y Clan Pingüi no cuentan como Mone ni como Pingüi; varias fichas salen en orden; la biblioteca se filtra.
+- `tests/kbimages.e2e.test.ts`, con Firestore: con «¿Cómo es Pinguizz?» se recupera la ficha de Monezz por el texto, pero **no su foto**; la foto de Monezz llega con su nombre y su pie de foto; un nombre largo no trae fotos del corto; la URL sirve la imagen.
+- Resultados: servidor 125/125, extremo a extremo 8/8, reglas 25/25 y 3/3, build correcto.

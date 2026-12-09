@@ -8,7 +8,7 @@ export interface SpecialInteraction {
   title: string; note: string; appearance: "card" | "sticky" | "paper"; imagePosition: "top" | "side"; imageUrl: string; audioUrl: string; videoUrl: string; audioFadeInMs: number; audioFadeOutMs: number; videoFadeInMs: number; videoFadeOutMs: number;
   buttons: { label: string; prompt: string }[];
 }
-export interface LibraryImage { id: string; name: string; url: string }
+export interface LibraryImage { id: string; name: string; url: string; /** Qué se ve en la imagen (lo lee Mon IA). */ description?: string; /** Quién o qué aparece: nombre de la ficha o personaje. */ subject?: string }
 export interface PublicConfig {
   announcement: { active: boolean; text: string; level: "info" | "warn" | "ok" };
   maintenance: { active: boolean; message: string };

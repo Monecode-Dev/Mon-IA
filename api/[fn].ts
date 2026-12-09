@@ -45,18 +45,18 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return res.end(png);
     } catch (e) { console.error("appIcon", e); return send(res, 500, { error: "internal" }); }
   }
-  if (req.method === "GET" && name === "libraryImage") {
+  if (req.method === "GET" && (name === "libraryImage" || name === "knowledgeImage")) {
     const id = new URL(req.url ?? "/", "http://localhost").searchParams.get("id") ?? "";
     try {
-      const img = await handlers.libraryImage(id);
+      const img = name === "libraryImage" ? await handlers.libraryImage(id) : await handlers.knowledgeImage(id);
       if (!img) return send(res, 404, { error: "not-found" });
       res.statusCode = 200; res.setHeader("Content-Type", img.type); res.setHeader("Cache-Control", "public, max-age=31536000, immutable"); res.setHeader("X-Content-Type-Options", "nosniff");
       return res.end(img.body);
-    } catch (e) { console.error("libraryImage", e); return send(res, 500, { error: "internal" }); }
+    } catch (e) { console.error(name, e); return send(res, 500, { error: "internal" }); }
   }
   if (req.method !== "POST") return send(res, 405, errorBody(new HttpsError("invalid-argument", "Usa POST.")));
   const fn = Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
+  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
 
   let request: CallableRequest;
   try {

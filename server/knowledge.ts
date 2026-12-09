@@ -399,3 +399,39 @@ export function changedFields(before: Partial<KnowledgeEntry> | null, after: Kno
   const keys: (keyof KnowledgeEntry)[] = ["name", "description", "category", "status", "aliases", "tags", "relations", "sources"];
   return keys.filter(k => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)) as string[];
 }
+
+// ───────── Imágenes: cuáles corresponden a la pregunta ─────────
+/** Fichas nombradas en el texto (por nombre o alias completos). Así «Pingüi» trae las fotos de Pingüi y no las de otra ficha. */
+export function namedIn<T extends Pick<KnowledgeEntry, "id" | "name" | "aliases">>(text: string, entries: T[]): T[] {
+  const q = ` ${normalize(text)} `;
+  // Todas las apariciones (inicio, fin) de cada nombre/alias completo en el texto.
+  const spansOf = (e: T) => [e.name, ...e.aliases].map(normalize).filter(f => f.length >= 3).flatMap(f => {
+    const out: [number, number][] = []; let i = q.indexOf(` ${f} `);
+    while (i >= 0) { out.push([i, i + f.length + 1]); i = q.indexOf(` ${f} `, i + 1); }
+    return out;
+  });
+  const found = entries.map(e => ({ e, spans: spansOf(e) })).filter(x => x.spans.length);
+  // «Mone Chocolate» contiene «Mone»: si todas las apariciones de una ficha están dentro de un nombre más largo, no cuenta.
+  const inside = (s: [number, number], other: [number, number]) => other[0] <= s[0] && other[1] >= s[1] && other[1] - other[0] > s[1] - s[0];
+  return found.filter(x => !x.spans.every(sp => found.some(y => y !== x && y.spans.some(o => inside(sp, o)))))
+    .sort((a, b) => Math.min(...a.spans.map(s => s[0])) - Math.min(...b.spans.map(s => s[0]))).map(x => x.e);
+}
+
+export interface LibraryImageInfo { id: string; name: string; url: string; description?: string; subject?: string }
+/**
+ * Imágenes de la biblioteca pertinentes para la pregunta (máx. `max`): primero las cuyo «quién/qué aparece» es una
+ * ficha nombrada o aparece en el texto; después las que comparten palabras con su nombre/descripción. Nunca todas.
+ */
+export function pickLibraryImages<T extends LibraryImageInfo>(text: string, library: T[], namedNames: string[] = [], max = 8): T[] {
+  const q = ` ${normalize(text)} `;
+  const qWords = new Set(words(text).flatMap(w => [w, stem(w)]));
+  const named = new Set(namedNames.map(normalize));
+  const scored = library.map(img => {
+    let s = 0;
+    const subject = normalize(img.subject ?? "");
+    if (subject && (named.has(subject) || q.includes(` ${subject} `))) s += 10;
+    for (const w of words(`${img.subject ?? ""} ${img.name} ${img.description ?? ""}`)) if (qWords.has(w) || qWords.has(stem(w))) s += 1;
+    return { img, s };
+  });
+  return scored.filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, max).map(x => x.img);
+}
