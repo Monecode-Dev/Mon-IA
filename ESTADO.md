@@ -260,3 +260,13 @@ Se pidió que el usuario no pudiera notar que responde una persona. No se implem
 - ✅ `vercel.json`: `microphone=(self)` (antes el micrófono estaba bloqueado).
 - ✅ Mon Code: el panel de Archivos/Agente se arrastra para cambiar el ancho, se agranda con un botón y se puede poner a la izquierda o a la derecha.
 - ✅ El agente entrega los programas como artefactos: la app funcionando y las tarjetas de archivo, antes de aplicar.
+
+## 1.6.12 — Mon Pics: modelos normales y de respaldo configurables
+- ✅ Nueva pestaña del panel **Mon Pics**: cada tarea (crear + Mon Stickys, transformar foto, cambiar zona pintada) muestra su modelo normal y la lista de respaldos en orden.
+- ✅ Vienen con los modelos normales de siempre (FLUX.1 schnell, SD 1.5 img2img, SD 1.5 inpainting); «Restaurar modelos normales» vuelve a ellos.
+- ✅ Añadir respaldos del catálogo (SDXL Lightning, DreamShaper 8 LCM, SDXL base 1.0) o escribir cualquier `@cf/autor/modelo`; subir, bajar, quitar (máx. 6 por tarea).
+- ✅ Botón **Probar** por modelo: genera una imagen de prueba (o transforma una foto/máscara dibujada en el navegador) y muestra el resultado, el tiempo y el tamaño.
+- ✅ Estado por modelo: veces que funcionó/falló, último error y tiempo. Consumo global de hoy.
+- ✅ Calidad: pasos de FLUX (1–8) y pasos al transformar fotos (5–20).
+- ✅ `generatePicture` prueba la cadena en orden (ocupado, caído, lento, respuesta vacía o imagen demasiado grande → siguiente; 401/403 se detiene). Cabe en los 60 s de Vercel. Devuelve el cupo si todos fallan. Cada imagen guarda `engine` (modelo real) y `fallback`.
+- ⚠️ Los respaldos del catálogo no se probaron contra Cloudflare real desde aquí: usa «Probar» en el panel antes de dejarlos.

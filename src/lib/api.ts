@@ -72,6 +72,11 @@ export const call = {
   takeover: async (d: { uid: string; chatId: string; action: "start" | "heartbeat" | "end"; answerPending?: boolean }) =>
     (await fn<typeof d, { active: boolean; answered?: boolean; error?: string }>("adminTakeover")(d)).data,
   adminAddLibraryImage: (d: { name: string; data: string }) => fn<typeof d, { id: string }>("adminAddLibraryImage")(d),
+  adminImageModels: async () => (await fn<Record<string, never>, ImageModelsInfo>("adminImageModels")({})).data,
+  adminSetImageModels: async (d: { chains?: Record<ImageTask, string[]>; fluxSteps?: number; editSteps?: number; reset?: boolean }) =>
+    (await fn<typeof d, { settings: ImageModelSettings }>("adminSetImageModels")(d)).data,
+  adminTestImageModel: async (d: { model: string; task: ImageTask; prompt?: string; image?: string; mask?: string }) =>
+    (await fn<typeof d, ImageTestResult>("adminTestImageModel")(d)).data,
   adminReply: (d: { uid: string; chatId: string; text: string; attachments?: Attachment[] }) => fn<typeof d, { messageId: string }>("adminReply")(d),
   reviewPayment: (d: { requestId: string; decision: "confirmed" | "rejected"; approvedPlan?: string; amountReceivedQ?: number; note?: string }) =>
     fn<typeof d, { ok: true }>("reviewManualPayment")(d)
@@ -221,3 +226,14 @@ export function explainError(e: unknown): string {
   if (err.code === "functions/not-found" || err.code === "functions/internal") return err.code === "functions/not-found" ? (err.message ?? "No encontrado.") : "Ocurrió un error interno. Inténtalo de nuevo.";
   return err.message ?? "Ocurrió un error inesperado.";
 }
+
+// ── Mon Pics: modelos (normal + respaldos) ──
+export type ImageTask = "create" | "edit" | "inpaint";
+export interface ImageModelSettings { chains: Record<ImageTask, string[]>; fluxSteps: number; editSteps: number }
+export interface ImageCatalogModel { id: string; name: string; tasks: ImageTask[]; format: string; note: string }
+export interface ImageModelStatus { model: string; ok: number; fail: number; lastStatus: number; lastMs: number; lastError: string; lastOkAtMs: number | null; lastFailAtMs: number | null }
+export interface ImageModelsInfo {
+  settings: ImageModelSettings; customized: boolean; defaults: ImageModelSettings; catalog: ImageCatalogModel[]; status: ImageModelStatus[];
+  usedToday: number; perDayGlobal: number; enabled: boolean; configured: boolean;
+}
+export type ImageTestResult = { ok: true; ms: number; image: string; chars: number; fits: boolean } | { ok: false; ms: number; status: number; error: string };

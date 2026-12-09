@@ -17,7 +17,7 @@ import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig 
 import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstName, sanitizeGame } from "./games.js";
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
-import { cleanPrompt, generateImage as cfGenerateImage, imageConfig, transformImage, type ImageConfig } from "./images.js";
+import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
@@ -888,6 +888,24 @@ export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, asy
 });
 
 // ───────────────────────── Mon Pics ─────────────────────────
+const MAX_PIC_CHARS = 950_000;
+/** Cadenas de modelos de Mon Pics (config/imageModels). Sin documento → modelos normales. */
+async function imageSettings(): Promise<ImageModelSettings> {
+  return cached("imageModels", CACHE_MS, async () => normalizeImageSettings((await db.doc("config/imageModels").get()).data()));
+}
+const statusKey = (model: string) => model.replace(/[^A-Za-z0-9]/g, "_").slice(0, 140);
+/** Estado de cada modelo (éxitos, fallos, último error y tiempo) para verlo en el panel. Nunca rompe la petición. */
+async function recordImageAttempts(attempts: Attempt[]): Promise<void> {
+  if (!attempts.length) return;
+  const patch: Record<string, unknown> = {};
+  for (const a of attempts) {
+    patch[statusKey(a.model)] = {
+      model: a.model, [a.ok ? "ok" : "fail"]: FieldValue.increment(1), lastStatus: a.status, lastMs: a.ms,
+      ...(a.ok ? { lastOkAt: Timestamp.now() } : { lastFailAt: Timestamp.now(), lastError: a.error ?? `HTTP ${a.status}` })
+    };
+  }
+  await db.doc("config/imageModelStatus").set(patch, { merge: true }).catch(() => undefined);
+}
 
 export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => {
   const uid = requireAuth(request);
@@ -935,20 +953,26 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
   if (slot === "user") throw new HttpsError("resource-exhausted", `Ya creaste tus ${perDay} imágenes de hoy.`, { kind: "image_limit", retryAtMs: tomorrow });
   if (slot === "global") throw new HttpsError("resource-exhausted", "Mon Pics alcanzó su límite de hoy.", { kind: "providers", retryAtMs: tomorrow, skipped: ["cloudflare: tope diario global"] });
   const refund = () => Promise.all([uRef.set({ images: FieldValue.increment(-1) }, { merge: true }), gRef.set({ images: FieldValue.increment(-1) }, { merge: true })]).catch(() => undefined);
-  let image: string;
+  let image: string; let engine: string; let fallback = false;
+  const task: ImageTask = source ? (mask ? "inpaint" : "edit") : "create";
+  const settings = await imageSettings();
   try {
     const b64 = (d: string) => Buffer.from(d.slice(d.indexOf(",") + 1), "base64");
-    image = source ? await transformImage(finalPrompt, b64(source), strength, undefined, mask ? b64(mask) : undefined, cf) : await cfGenerateImage(finalPrompt, undefined, cf);
+    const r = await runImageChain(settings.chains[task], task, { prompt: finalPrompt, image: source ? b64(source) : undefined, mask: mask ? b64(mask) : undefined, strength }, cf,
+      { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 52_000, perAttemptMs: 35_000 });
+    image = r.image; engine = r.model; fallback = r.attempts.length > 1;
+    await recordImageAttempts(r.attempts);
   }
   catch (e) {
     await refund();
-    const status = e instanceof ProviderError ? e.status : 0;
-    console.error("Mon Pics falló", status);
-    if (status === 400) throw new HttpsError("invalid-argument", "No se pudo crear esa imagen. Prueba describiéndola de otra forma.", { kind: "image_rejected", status });
-    throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: [`cloudflare: HTTP ${status || "red"}`] });
+    const attempts = e instanceof ChainError ? e.attempts : [];
+    await recordImageAttempts(attempts);
+    console.error("Mon Pics falló", attempts.map(a => `${a.model}:${a.status}`).join(" "));
+    if (e instanceof ChainError && e.rejected) throw new HttpsError("invalid-argument", "No se pudo crear esa imagen. Prueba describiéndola de otra forma.", { kind: "image_rejected", status: 400 });
+    if (attempts.length && attempts.every(a => a.status === 413)) throw new HttpsError("internal", "La imagen salió demasiado grande para guardarla.", { kind: "image_too_big" });
+    throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: attempts.length ? attempts.map(a => `cloudflare ${a.model.split("/").pop()}: ${a.status ? `HTTP ${a.status}` : a.error ?? "red"}`) : ["cloudflare: sin respuesta"] });
   }
-  if (image.length > 950_000) { await refund(); throw new HttpsError("internal", "La imagen salió demasiado grande para guardarla.", { kind: "image_too_big" }); }
-  const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, image, model: requestedImageModel, ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), createdAt: Timestamp.now() });
+  const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, image, model: requestedImageModel, engine, ...(fallback ? { fallback: true } : {}), ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), createdAt: Timestamp.now() });
   let chatId: string | undefined;
   if (!sticker && request.data?.attachToChat === true) {
     const requestedChatId = str(request.data?.chatId, 100);
@@ -975,6 +999,67 @@ export const getPicsUsage = onCall(async request => {
   const used = Number((await db.doc(`userUsage/${uid}_img${dayKey(nowMs)}`).get()).data()?.images ?? 0);
   const c = await appConfig();
   return { perDay: access.limits.imagesPerDay, used, enabled: c.images.enabled && !!(await cfConfig()) && !isGuest(request), stickys: c.images.stickys };
+});
+
+// ── Panel: modelos de Mon Pics (normal + respaldos) ──
+/** Lo que el panel muestra: cadenas actuales, las predeterminadas, el catálogo, el estado de cada modelo y el consumo de hoy. */
+export const adminImageModels = onCall(async request => {
+  requireAdminClaim(request);
+  const [cfgSnap, statusSnap, usageSnap, c, cf] = await Promise.all([
+    db.doc("config/imageModels").get(), db.doc("config/imageModelStatus").get(), db.doc(`imageUsage/d${dayKey(Date.now())}`).get(), appConfig(), cfConfig()
+  ]);
+  const status = Object.values(statusSnap.data() ?? {}).filter((v): v is Record<string, unknown> => !!v && typeof v === "object" && typeof (v as { model?: unknown }).model === "string")
+    .map(v => ({ model: String(v.model), ok: Number(v.ok ?? 0), fail: Number(v.fail ?? 0), lastStatus: Number(v.lastStatus ?? 0), lastMs: Number(v.lastMs ?? 0),
+      lastError: typeof v.lastError === "string" ? v.lastError : "", lastOkAtMs: tsMs(v.lastOkAt), lastFailAtMs: tsMs(v.lastFailAt) }));
+  return {
+    settings: normalizeImageSettings(cfgSnap.data()), customized: cfgSnap.exists, defaults: DEFAULT_IMAGE_SETTINGS, catalog: IMAGE_CATALOG, status,
+    usedToday: Number(usageSnap.data()?.images ?? 0), perDayGlobal: c.images.perDayGlobal, enabled: c.images.enabled, configured: !!cf
+  };
+});
+/** Guarda las cadenas. Una cadena vacía vuelve al modelo normal. */
+export const adminSetImageModels = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const raw = request.data ?? {};
+  const chains = (raw as { chains?: Record<string, unknown> }).chains ?? {};
+  for (const t of IMAGE_TASKS) {
+    const list = chains[t];
+    if (list !== undefined && (!Array.isArray(list) || list.some(v => !validModelId(v)))) throw new HttpsError("invalid-argument", "Hay un identificador de modelo inválido (deben ser como @cf/autor/modelo).");
+  }
+  if ((raw as { reset?: unknown }).reset === true) { await db.doc("config/imageModels").delete(); configCache.delete("imageModels"); return { settings: DEFAULT_IMAGE_SETTINGS }; }
+  const settings = normalizeImageSettings(raw);
+  await db.doc("config/imageModels").set({ ...settings, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid });
+  configCache.delete("imageModels");
+  return { settings };
+});
+/** Prueba un modelo con una imagen pequeña (no gasta cupo de usuarios; sí neuronas de Cloudflare). */
+export const adminTestImageModel = onCall({ timeoutSeconds: 90 }, async request => {
+  requireAdminClaim(request);
+  const model = str(request.data?.model, 160);
+  const task = (IMAGE_TASKS as string[]).includes(request.data?.task) ? request.data.task as ImageTask : "create";
+  if (!validModelId(model)) throw new HttpsError("invalid-argument", "Identificador de modelo inválido.");
+  const cf = await cfConfig();
+  if (!cf) throw new HttpsError("failed-precondition", "Faltan las claves de Cloudflare (CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_AI_TOKEN).", { kind: "images_unconfigured" });
+  const prompt = cleanPrompt(request.data?.prompt) || "a cute plush penguin toy on a wooden table, soft light";
+  const source = task === "create" ? "" : readImage(request.data?.image);
+  const mask = task === "inpaint" ? readImage(request.data?.mask) : "";
+  if (task !== "create" && !source) throw new HttpsError("invalid-argument", "Falta la foto de prueba.");
+  if (task === "inpaint" && !mask) throw new HttpsError("invalid-argument", "Falta la máscara de prueba.");
+  const b64 = (d: string) => Buffer.from(d.slice(d.indexOf(",") + 1), "base64");
+  const settings = await imageSettings();
+  const t0 = Date.now();
+  try {
+    const image = await runImageModel(model, task, { prompt, image: source ? b64(source) : undefined, mask: mask ? b64(mask) : undefined, strength: 0.6 }, cf,
+      { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, signal: AbortSignal.timeout(50_000) });
+    const ms = Date.now() - t0;
+    const fits = image.length <= MAX_PIC_CHARS;
+    await recordImageAttempts([{ model, ok: fits, status: fits ? 200 : 413, ms, ...(fits ? {} : { error: "La imagen salió demasiado grande." }) }]);
+    return { ok: true, ms, image, chars: image.length, fits };
+  } catch (e) {
+    const status = e instanceof ProviderError ? e.status : 0;
+    const error = e instanceof Error && e.name === "TimeoutError" ? "tiempo agotado" : (e instanceof Error ? e.message : "error").slice(0, 160);
+    await recordImageAttempts([{ model, ok: false, status, ms: Date.now() - t0, error }]);
+    return { ok: false, ms: Date.now() - t0, status, error };
+  }
 });
 
 // ───────────────────────── Enciclopedia de Clan Peluche ─────────────────────────

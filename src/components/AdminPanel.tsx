@@ -8,6 +8,7 @@ import Manual from "./admin/Manual";
 import AppConfig from "./admin/AppConfig";
 import MonLocalAdmin from "./admin/MonLocalAdmin";
 import AppsAdmin from "./admin/AppsAdmin";
+import MonPicsAdmin from "./admin/MonPicsAdmin";
 import { forgetAdmin } from "../lib/publicConfig";
 import { auth } from "../lib/firebase";
 import AdminSearch from "./admin/AdminSearch";
@@ -18,8 +19,8 @@ import { ALL_MODELS, PLANS } from "../lib/plans";
 import { STATUS_LABEL, safeUrl, splitList, toGame, useGames } from "../lib/games";
 import type { Game, GameStatus, ManualPaymentRequest, ProviderDoc, Route, UserProfile } from "../lib/types";
 
-export type AdminTab = "manual" | "config" | "apps" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "monlocal" | "games" | "payments" | "users" | "codes";
-const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"]];
+export type AdminTab = "manual" | "config" | "apps" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "monlocal" | "games" | "payments" | "users" | "codes";
+const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"]];
 
 export default function AdminPanel({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<AdminTab>("manual");
@@ -37,7 +38,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
         {tab === "knowledge" && <Encyclopedia/>}
         {tab === "chats" && <Operator target={target} setTarget={setTarget} chatsOf={chatsOf} setChatsOf={setChatsOf}/>}
         {tab === "usage" && <UsageAdmin onOpenUserChats={openUserChats}/>}
-        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
+        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
       </div></div></div>;
 }
 
