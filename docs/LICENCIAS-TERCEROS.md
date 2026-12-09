@@ -9,6 +9,8 @@
 | Arduino IDE | Entorno opcional de usuario | Software oficial Arduino; no se redistribuye desde MonLocal. |
 | CodeMirror 6 | Editor de sketches | Proyecto CodeMirror; licencia MIT. |
 | Firebase | Auth, Firestore, Storage/backend existente | Servicio y SDK de Google/Firebase; sujetos a sus términos. |
+| wllama (llama.cpp en WebAssembly) | Motor del modo Local Teléfono, dentro del navegador | Xuan Son Nguyen; licencia MIT. Incluye llama.cpp (MIT). |
+| Qwen2.5 0.5B / 1.5B Instruct (GGUF) | Modelos del modo Local Teléfono (se descargan desde Hugging Face, no van en la app) | Alibaba Qwen; Apache-2.0. |
 | LiteRT-LM (Android futuro) | Motor local Android propuesto | Proyecto Google AI Edge, Apache-2.0 según repositorio oficial. Aún no se integra en el APK. |
 
 El nombre MonLocal, la integración y la interfaz son parte de Mon IA. Los motores, IDE, herramientas y modelos de terceros conservan sus autores y licencias originales.

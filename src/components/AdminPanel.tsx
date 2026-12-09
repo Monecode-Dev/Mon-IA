@@ -96,6 +96,7 @@ function ProviderCard({ p }: { p: ProviderDoc }) {
   return <div className="panel provider">
     <div className="row between"><h3>{p.name} <span className={`badge ${p.status === "ok" ? "" : "bad"}`}>{p.status === "ok" ? (p.enabled ? "activo" : "inactivo") : "bloqueado por cobro"}</span></h3>
       <small className="muted">Modelos verificados: {p.models.length}{p.lastModelCheckAt ? ` · ${p.lastModelCheckAt.toDate().toLocaleDateString("es-GT")}` : ""}</small></div>
+    {p.lastError && <div className="notice"><div className="tiny">Último error ({new Date(p.lastError.atMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}): {p.lastError.status ? `HTTP ${p.lastError.status}` : "sin conexión"} con <code>{p.lastError.modelId}</code> — {p.lastError.status === 401 || p.lastError.status === 403 ? "la clave no es válida o no tiene permiso." : p.lastError.status === 404 ? "ese modelo ya no existe en el proveedor: vuelve a «Verificar» y cambia la asignación." : p.lastError.status === 429 ? "límite gratuito alcanzado; se reintenta solo." : p.lastError.status >= 500 ? "el proveedor tuvo una falla temporal." : p.lastError.message}</div></div>}
     <label className="field">URL base (https)<input value={f.baseUrl} onChange={e => setF({ ...f, baseUrl: e.target.value })}/></label>
     <div className="grid3">
       {(["rpm", "rpd", "tpd"] as const).map(k => <label className="field" key={k}>{k === "rpm" ? "Solicitudes/min" : k === "rpd" ? "Solicitudes/día" : "Tokens/día"}

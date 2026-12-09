@@ -4,6 +4,7 @@ import { db } from "../lib/firebase";
 import { call, streamChat } from "../lib/api";
 import type { ChatMessage, ChatMeta, UsageSummary } from "../lib/types";
 import { readLocalAlias, type AiMode } from "../lib/monLocal";
+import { phoneModelById, readPhoneModel } from "../lib/phoneLocal";
 
 type LocalChat = { id: string; title: string; model: string; updatedAtMs: number; messages: ChatMessage[] };
 const LOCAL_CHATS_KEY = "mon-ai-local-chats-v1";
@@ -23,7 +24,14 @@ function newId() {
 }
 function toMeta(c: LocalChat): ChatMeta { return { id: c.id, title: c.title, model: c.model }; }
 
+/** Nombre que se muestra en el chat para el modelo local (computadora o teléfono). */
+function localAlias(mode: AiMode): string {
+  return mode === "phone" ? (phoneModelById(readPhoneModel())?.name ?? "Modelo del teléfono") : (readLocalAlias() || "Modelo local");
+}
+
 export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud") {
+  /** Computadora (Ollama) y teléfono (en el navegador) guardan las conversaciones solo en este dispositivo. */
+  const isLocal = aiMode === "computer" || aiMode === "phone";
   const [chats, setChats] = useState<ChatMeta[]>([]);
   const [localChats, setLocalChats] = useState<LocalChat[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -38,7 +46,7 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
 
   useEffect(() => {
     setActiveId(null);
-    if (aiMode === "computer") {
+    if (isLocal) {
       setUsage(null); setGuestLeft(null);
       const stored = readLocalChats(); setLocalChats(stored); setChats(stored.sort((a, b) => b.updatedAtMs - a.updatedAtMs).map(toMeta));
       return;
@@ -49,7 +57,7 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   }, [uid, aiMode]);
 
   useEffect(() => {
-    if (aiMode === "computer") {
+    if (isLocal) {
       setMessages(activeId ? localChats.find(c => c.id === activeId)?.messages ?? [] : []);
       return;
     }
@@ -80,7 +88,7 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   /** Devuelve true si el mensaje se envió y respondió; false si falló (para no perder el texto escrito). */
   const send = useCallback(async (text: string, forceNew = false, image?: string): Promise<boolean> => {
     if (sending) return false;
-    if (aiMode === "computer") {
+    if (isLocal) {
       if (image) { setError(new Error("Los adjuntos de imagen no están habilitados para este modelo local.")); return false; }
       const id = activeId && !forceNew ? activeId : newId();
       const existing = localChats.find(c => c.id === id);
@@ -88,14 +96,14 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
       const history = [...(existing?.messages ?? []), userMessage];
       const result = await run({ action: "send", chatId: id, text, model, effort, messages: history.map(m => ({ role: m.role, content: m.content })) });
       if (!result) return false;
-      const localAlias = readLocalAlias() || "Modelo local";
-      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: localAlias };
+      const alias = localAlias(aiMode);
+      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: alias };
       const title = existing?.title || text.replace(/\s+/g, " ").trim().slice(0, 64) || "Chat local";
-      const nextChat: LocalChat = { id, title, model: localAlias, updatedAtMs: Date.now(), messages: [...history, assistant] };
+      const nextChat: LocalChat = { id, title, model: alias, updatedAtMs: Date.now(), messages: [...history, assistant] };
       saveLocal([nextChat, ...localChats.filter(c => c.id !== id)]); setActiveId(id); setMessages(nextChat.messages);
       return true;
     }
-    if (aiMode !== "cloud") { setError(new Error(aiMode === "phone" ? "La inferencia local Android aún no está disponible." : "Arduino Local no es un modo de conversación.")); return false; }
+    if (aiMode !== "cloud") { setError(new Error("Arduino Local no es un modo de conversación.")); return false; }
     if (!uid) {
       try { await ensureUser?.(); } catch (e) { setError(e); return false; }
       if (!ensureUser) return false;
@@ -111,28 +119,28 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
 
   const regenerate = useCallback(async () => {
     if (!activeId || sending) return;
-    if (aiMode === "computer") {
+    if (isLocal) {
       const chat = localChats.find(c => c.id === activeId); if (!chat) return;
       const lastUser = [...chat.messages].reverse().findIndex(m => m.role === "user"); if (lastUser < 0) return;
       const end = chat.messages.length - 1 - lastUser; const history = chat.messages.slice(0, end + 1);
       const result = await run({ action: "regenerate", chatId: activeId, model, effort, messages: history.map(m => ({ role: m.role, content: m.content })) });
       if (!result) return;
-      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: readLocalAlias() || "Modelo local" };
-      const next = { ...chat, model: readLocalAlias() || "Modelo local", updatedAtMs: Date.now(), messages: [...history, assistant] }; saveLocal([next, ...localChats.filter(c => c.id !== activeId)]); setMessages(next.messages); return;
+      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: localAlias(aiMode) };
+      const next = { ...chat, model: localAlias(aiMode), updatedAtMs: Date.now(), messages: [...history, assistant] }; saveLocal([next, ...localChats.filter(c => c.id !== activeId)]); setMessages(next.messages); return;
     }
     if (aiMode === "cloud") await run({ action: "regenerate", chatId: activeId, model, effort });
   }, [activeId, sending, aiMode, localChats, model, effort, run, saveLocal]);
 
   const edit = useCallback(async (messageId: string, text: string) => {
     if (!activeId || sending) return;
-    if (aiMode === "computer") {
+    if (isLocal) {
       const chat = localChats.find(c => c.id === activeId); if (!chat) return;
       const idx = chat.messages.findIndex(m => m.id === messageId && m.role === "user"); if (idx < 0) return;
       const history = [...chat.messages.slice(0, idx), { ...chat.messages[idx], content: text }];
       const result = await run({ action: "edit", chatId: activeId, messageId, text, model, effort, messages: history.map(m => ({ role: m.role, content: m.content })) });
       if (!result) return;
-      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: readLocalAlias() || "Modelo local" };
-      const next = { ...chat, model: readLocalAlias() || "Modelo local", updatedAtMs: Date.now(), messages: [...history, assistant] }; saveLocal([next, ...localChats.filter(c => c.id !== activeId)]); setMessages(next.messages); return;
+      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: localAlias(aiMode) };
+      const next = { ...chat, model: localAlias(aiMode), updatedAtMs: Date.now(), messages: [...history, assistant] }; saveLocal([next, ...localChats.filter(c => c.id !== activeId)]); setMessages(next.messages); return;
     }
     if (aiMode === "cloud") await run({ action: "edit", chatId: activeId, messageId, text, model, effort });
   }, [activeId, sending, aiMode, localChats, model, effort, run, saveLocal]);
@@ -140,12 +148,12 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   const stop = useCallback(() => abort.current?.abort(), []);
   const rename = useCallback(async (id: string, title: string) => {
     const t = title.trim().slice(0, 80); if (!t) return;
-    if (aiMode === "computer") { saveLocal(localChats.map(c => c.id === id ? { ...c, title: t, updatedAtMs: Date.now() } : c)); return; }
+    if (isLocal) { saveLocal(localChats.map(c => c.id === id ? { ...c, title: t, updatedAtMs: Date.now() } : c)); return; }
     if (!uid || !db) return;
     await updateDoc(doc(db, "users", uid, "chats", id), { title: t }).catch(() => setError("No se pudo renombrar la conversación."));
   }, [uid, aiMode, localChats, saveLocal]);
   const remove = useCallback(async (id: string) => {
-    if (aiMode === "computer") { saveLocal(localChats.filter(c => c.id !== id)); if (activeId === id) { setActiveId(null); setMessages([]); } return; }
+    if (isLocal) { saveLocal(localChats.filter(c => c.id !== id)); if (activeId === id) { setActiveId(null); setMessages([]); } return; }
     try { await call.deleteChat(id); if (activeId === id) setActiveId(null); } catch (e) { setError(e); }
   }, [activeId, aiMode, localChats, saveLocal]);
 

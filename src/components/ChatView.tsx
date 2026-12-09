@@ -38,7 +38,7 @@ async function compressImage(file: File): Promise<string> {
 
 interface Props {
   uid: string | null; onGenerateImage: (prompt: string) => Promise<boolean>;
-  signedIn: boolean; guest: boolean; guestLeft: number | null; canChat: boolean; localMode: boolean; plan: string; model: string; setModel: (m: string) => void;
+  signedIn: boolean; guest: boolean; guestLeft: number | null; canChat: boolean; localMode: boolean; localLabel?: string; plan: string; model: string; setModel: (m: string) => void;
   messages: ChatMessage[]; streaming: string; sending: boolean; error: unknown; clearError: () => void;
   effort: EffortId; setEffort: (e: EffortId) => void;
   /** Estado real del trabajo de la IA (Consultando enciclopedia, Escribiendo respuesta…). */
@@ -166,7 +166,7 @@ export default function ChatView(p: Props) {
       <div className="composer-bar">
         {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
         {!p.localMode && <button className="tool" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
-        {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">Modelo local</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
+        {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         {!p.localMode && <EffortMenu effort={p.effort} allowed={allowedEfforts} onPick={e => { if (allowedEfforts.includes(e)) p.setEffort(e); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         <span className="spacer"/>
         {!p.localMode && <UsagePill usage={p.usage}/> }
@@ -234,7 +234,7 @@ export default function ChatView(p: Props) {
             {(m.id === lastAssistant && !m.human || m.id === unanswered) && !p.sending && !p.humanActive && <button className="ghost small" title={m.id === unanswered ? "Obtener respuesta" : "Regenerar"} aria-label="Regenerar" onClick={p.onRegenerate}><RefreshCw size={14}/></button>}
             {m.human && <span className="via human-tag" title="Este mensaje lo escribió una persona del equipo de Mon IA, no la IA">👤 Equipo Mon</span>}
             {m.role === "assistant" && m.content.length > 40 && <ExportMenu content={m.content} title={(p.messages.find(x => x.role === "user")?.content ?? "Respuesta de Mon IA").slice(0, 60)}/>}
-            {m.role === "assistant" && !m.human && m.monModel && <span className="via">{m.monModel}</span>}
+            {m.role === "assistant" && !m.human && m.monModel && <span className="via" title={m.fallbackFrom ? `${m.fallbackFrom} estaba saturado; respondió ${m.monModel} automáticamente.` : undefined}>{m.monModel}{m.fallbackFrom ? ` · respaldo de ${m.fallbackFrom}` : ""}</span>}
           </div>}
         </div>
       </div>)}

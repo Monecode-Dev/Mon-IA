@@ -18,7 +18,7 @@ export interface ChatMessage {
   id: string; role: "user" | "assistant"; content: string;
   provider?: string; model?: string; partial?: boolean;
   /** Escrito por una persona del equipo (modo operador), no por la IA. */
-  human?: boolean; monModel?: string; createdAt?: Timestamp;
+  human?: boolean; monModel?: string; fallbackFrom?: string; createdAt?: Timestamp;
   /** Imagen adjunta por el usuario (data URL comprimida). */
   image?: string;
   /** Imágenes asociadas a entradas de la enciclopedia, mostradas junto a la respuesta. */
@@ -40,6 +40,7 @@ export interface ProviderDoc {
   id: string; name: string; baseUrl: string; capability: string; enabled: boolean; freeTierConfirmed: boolean;
   requiresBilling: boolean; limits: { rpm?: number; rpd?: number; tpd?: number }; status: string; models: string[];
   restrictions: string; freeLimitNote: string; lastFreeTermsCheckAt?: Timestamp | null; lastModelCheckAt?: Timestamp | null; cooldownUntilMs?: number | null;
+  lastError?: { status: number; modelId: string; atMs: number; message: string } | null;
 }
 export interface Route { providerId: string; modelId: string; supportsVision?: boolean }
 export type GameStatus = "released" | "beta" | "in_dev";

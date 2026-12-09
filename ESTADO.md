@@ -270,3 +270,12 @@ Se pidió que el usuario no pudiera notar que responde una persona. No se implem
 - ✅ Calidad: pasos de FLUX (1–8) y pasos al transformar fotos (5–20).
 - ✅ `generatePicture` prueba la cadena en orden (ocupado, caído, lento, respuesta vacía o imagen demasiado grande → siguiente; 401/403 se detiene). Cabe en los 60 s de Vercel. Devuelve el cupo si todos fallan. Cada imagen guarda `engine` (modelo real) y `fallback`.
 - ⚠️ Los respaldos del catálogo no se probaron contra Cloudflare real desde aquí: usa «Probar» en el panel antes de dejarlos.
+
+## 1.6.13 — Errores honestos, respaldo automático del chat y Local Teléfono funcionando
+- ✅ El chat ya no dice «muy ocupada» por cualquier fallo: claves malas, modelos inexistentes o proveedores desactivados → «Este modelo no está disponible ahora» (`providers_unconfigured`); solo los límites y caídas temporales dicen que es temporal.
+- ✅ Respaldo automático: si el modelo elegido no responde, contesta otro modelo Mon del plan de la persona (el mensaje muestra «respaldo de …»). Sigue sin usar nunca proveedores de pago.
+- ✅ Cada proveedor guarda su último error (panel → Proveedores IA explica qué significa).
+- ✅ Mon Pics: el 403 de Cloudflare visto en producción ahora dice que la clave no tiene permiso, no «ocupado».
+- ✅ **Local Teléfono funciona**: llama.cpp en WebAssembly (wllama 4.0.0) dentro del navegador; modelos Qwen2.5 0.5B/1.5B (Apache-2.0) descargados de Hugging Face y guardados en el navegador; funciona sin Internet; chats solo en el aparato. Probado con descarga y respuestas reales en Chromium (perfil Pixel 7). ⚠️ No probado en un teléfono físico.
+- ✅ MonLocal: cabecera `Access-Control-Allow-Private-Network` para que Chrome deje a la web hablar con 127.0.0.1.
+- Guía: `docs/MODO-LOCAL.md`.

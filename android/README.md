@@ -1,4 +1,6 @@
-# MonLocal Android — arquitectura preparada, implementación pendiente
+# MonLocal Android — app nativa pendiente
+
+> **Desde la 1.6.13 el modo «Local Teléfono» YA funciona sin app nativa**: corre dentro del navegador del teléfono (llama.cpp en WebAssembly, `src/lib/phoneLocal.ts`). Ver `docs/MODO-LOCAL.md`. Este documento queda como plan para una app Android nativa más rápida en el futuro.
 
 ## Decisión tecnológica
 

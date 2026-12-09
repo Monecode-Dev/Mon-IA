@@ -231,12 +231,6 @@ function modelInstruction(model: string): string {
     : "";
 }
 
-async function routesFor(model: string): Promise<Route[]> {
-  const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
-  const routes = (allRoutes[model] ?? []) as Route[];
-  if (!routes.length) throw new HttpsError("failed-precondition", `El modelo ${model} no está disponible en este momento. Prueba con otro modelo.`, { kind: "model_unconfigured", model });
-  return routes;
-}
 
 class PartialAnswer extends Error { constructor(public answer: string, public providerId: string, public modelId: string) { super("partial"); } }
 
@@ -244,26 +238,40 @@ class PartialAnswer extends Error { constructor(public answer: string, public pr
  * Recorre SOLO proveedores gratuitos confirmados para un modelo Mon y transmite la respuesta.
  * Si un proveedor falla antes de escribir, prueba el siguiente; si falla a la mitad, lanza PartialAnswer.
  */
-async function runRoutes(opts: { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[] }): Promise<{ answer: string; provider: string; modelId: string }> {
-  const routes = await routesFor(opts.model);
+async function runRoutes(opts: { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[] }): Promise<{ answer: string; provider: string; modelId: string; monModel: string }> {
+  const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
+  // Respaldo automático: si el modelo elegido no puede responder, se prueban los demás modelos Mon que la persona tiene en su plan.
+  const plan: { mon: string; route: Route }[] = [];
+  const seen = new Set<string>();
+  for (const mon of [opts.model, ...(opts.fallbackModels ?? []).filter(m => m !== opts.model)]) {
+    for (const route of (allRoutes[mon] ?? []) as Route[]) {
+      const key = `${route.providerId}/${route.modelId}`;
+      if (!route.providerId || !route.modelId || seen.has(key)) continue;
+      seen.add(key); plan.push({ mon, route });
+    }
+  }
+  if (!plan.length) throw new HttpsError("failed-precondition", `El modelo ${opts.model} no está disponible en este momento. Prueba con otro modelo.`, { kind: "model_unconfigured", model: opts.model });
   const requiresVision = opts.messages.some(m => Array.isArray(m.content) && m.content.some(part => part.type === "image_url"));
   // textOnlyMessages: la imagen era opcional (p. ej. la de una ficha de la enciclopedia); los modelos sin visión responden sin ella.
   const imageOptional = requiresVision && !!opts.textOnlyMessages;
-  if (requiresVision && !imageOptional && !routes.some(route => routeSupportsVision(route, true))) throw new HttpsError("failed-precondition", "Este alias no tiene una ruta con visión multimodal verificada. El administrador debe probar el modelo y habilitar esa capacidad.", { kind: "vision_unconfigured", model: opts.model });
+  if (requiresVision && !imageOptional && !plan.some(({ route }) => routeSupportsVision(route, true))) throw new HttpsError("failed-precondition", "Este alias no tiene una ruta con visión multimodal verificada. El administrador debe probar el modelo y habilitar esa capacidad.", { kind: "vision_unconfigured", model: opts.model });
   const skipped: string[] = [];
   let retryAtMs: number | null = null;
-  for (const route of routes) {
+  let busy = 0; let broken = 0; // busy = saturado/temporal · broken = mal configurado (clave, modelo, permisos)
+  for (const { mon, route } of plan) {
+    const tag = `${route.providerId}${mon !== opts.model ? ` (${mon})` : ""}`;
     const canSee = routeSupportsVision(route, requiresVision);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
     const routeMessages = canSee ? opts.messages : opts.textOnlyMessages!;
     const pSnap = await db.doc(`aiProviders/${route.providerId}`).get();
-    if (!pSnap.exists) { skipped.push(`${route.providerId}: no existe`); continue; }
+    if (!pSnap.exists) { skipped.push(`${tag}: no existe`); broken++; continue; }
     const cfg = toProviderConfig(route.providerId, pSnap.data()!);
     const apiKey = await apiKeyFor(route.providerId);
-    if (!apiKey) { skipped.push(`${route.providerId}: sin clave`); continue; }
+    if (!apiKey) { skipped.push(`${tag}: sin clave`); broken++; continue; }
     const slot = await reserveProvider(cfg, route, Date.now());
     if (!slot.ok) {
-      skipped.push(`${route.providerId}: ${slot.reason}`);
+      skipped.push(`${tag}: ${slot.reason}`);
+      if (String(slot.reason ?? "").startsWith("limite") || slot.reason === "cooldown") busy++; else broken++; // desactivado, sin confirmar, de pago o sin límites = configuración
       if (slot.retryAtMs) retryAtMs = retryAtMs === null ? slot.retryAtMs : Math.min(retryAtMs, slot.retryAtMs);
       continue;
     }
@@ -286,17 +294,23 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
           retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);
         }
       }
-      console.error("Fallo de proveedor", route.providerId, e instanceof ProviderError ? e.status : "red");
+      const status = e instanceof ProviderError ? e.status : 0;
+      console.error("Fallo de proveedor", route.providerId, route.modelId, status || "red");
+      // Se guarda el último error para verlo en el panel (Proveedores IA).
+      await db.doc(`aiProviders/${route.providerId}`).set({ lastError: { status, modelId: route.modelId, atMs: Date.now(), message: (e instanceof Error ? e.message : "error").slice(0, 200) } }, { merge: true }).catch(() => undefined);
       if (started) throw new PartialAnswer(answer, route.providerId, route.modelId); // no se puede cambiar de proveedor sin duplicar
-      skipped.push(`${route.providerId}: ${e instanceof ProviderError ? `HTTP ${e.status}` : "error de red"}`);
+      if (e instanceof ProviderError && (e.cls === "fatal" || e.cls === "billing") && status !== 408) broken++; else busy++;
+      skipped.push(`${tag}: ${e instanceof ProviderError ? `HTTP ${status}` : "error de red"}`);
       continue;
     }
     const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
     await db.doc(`providerUsage/${modelKey(route.providerId, route.modelId)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true });
-    return { answer, provider: route.providerId, modelId: route.modelId };
+    if (mon !== opts.model) console.warn("Respaldo automático", opts.model, "→", mon, route.providerId);
+    return { answer, provider: route.providerId, modelId: route.modelId, monModel: mon };
   }
   // Ningún proveedor pudo responder: se devuelve el mensaje y NUNCA se usa uno de pago.
-  throw new HttpsError("resource-exhausted", "Todos los proveedores gratuitos están temporalmente limitados o sin configurar.", { kind: "providers", retryAtMs, skipped });
+  if (busy === 0 && broken > 0) throw new HttpsError("failed-precondition", "Los proveedores de este modelo no están bien configurados (clave, modelo o permisos).", { kind: "providers_unconfigured", model: opts.model, skipped });
+  throw new HttpsError("resource-exhausted", "Todos los proveedores gratuitos están temporalmente limitados.", { kind: "providers", retryAtMs, skipped });
 }
 
 /**
@@ -306,6 +320,8 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
 async function generateReply(opts: {
   chatRef: FirebaseFirestore.DocumentReference; model: string; limits: PlanLimits; displayName: unknown; nowMs: number;
   effort?: Effort; agent?: Pick<Agent, "name" | "instructions"> | null; onDelta?: (delta: string) => unknown; onStatus?: (status: string) => unknown;
+  /** Otros modelos Mon del plan que pueden responder si el elegido está saturado. */
+  fallbackModels?: string[];
 }): Promise<ReplyResult> {
   const { chatRef, model, limits, nowMs } = opts;
   const effort = opts.effort ?? DEFAULT_EFFORT;
@@ -343,11 +359,11 @@ async function generateReply(opts: {
   }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
-    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta,
+    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
     // Las fotos que la IA no colocó en el texto se muestran al final con su nombre, solo si preguntaban por el aspecto.
     const unplaced = APPEARANCE.test(latestUser) ? (know.kbImages ?? []).filter(i => !r.answer.includes(i.url)).map(({ url, name, caption }) => ({ url, name, caption })) : [];
-    const saved = await messages.add({ role: "assistant", content: r.answer, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: model, effort, createdAt: Timestamp.now() });
+    const saved = await messages.add({ role: "assistant", content: r.answer, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
     return { messageId: saved.id, provider: r.provider, model: r.modelId };
   } catch (e) {
     if (e instanceof PartialAnswer) {
@@ -491,7 +507,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       return { chatId: chatRef.id, messageId: saved.id, provider: "", model: "", proposalId: pRef.id, ...(usage ? { usage } : {}) };
     }
     const reply = await generateReply({
-      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent,
+      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, fallbackModels: modelsForPlan(guest ? "free" : access.plan),
       onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
     });
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
@@ -789,7 +805,7 @@ export const adminTakeover = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300,
   const model = modelsForPlan(access.plan).includes(wanted) ? wanted : DEFAULT_MODEL;
   try {
     const ag = snap.data()?.agentId ? await loadAgent(uid, String(snap.data()!.agentId)) : null;
-    await generateReply({ chatRef, model, limits: access.limits, displayName: u.displayName, nowMs, agent: ag });
+    await generateReply({ chatRef, model, limits: access.limits, displayName: u.displayName, nowMs, agent: ag, fallbackModels: modelsForPlan(access.plan) });
     await chatRef.update({ updatedAt: FieldValue.serverTimestamp() });
     return { active: false, answered: true };
   } catch (e) {
@@ -969,6 +985,7 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
     await recordImageAttempts(attempts);
     console.error("Mon Pics falló", attempts.map(a => `${a.model}:${a.status}`).join(" "));
     if (e instanceof ChainError && e.rejected) throw new HttpsError("invalid-argument", "No se pudo crear esa imagen. Prueba describiéndola de otra forma.", { kind: "image_rejected", status: 400 });
+    if (attempts.some(a => a.status === 401 || a.status === 403)) throw new HttpsError("failed-precondition", "Cloudflare rechazó la clave de Mon Pics (sin permiso de Workers AI o ID de cuenta incorrecto).", { kind: "images_forbidden", status: attempts.find(a => a.status === 401 || a.status === 403)!.status });
     if (attempts.length && attempts.every(a => a.status === 413)) throw new HttpsError("internal", "La imagen salió demasiado grande para guardarla.", { kind: "image_too_big" });
     throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: attempts.length ? attempts.map(a => `cloudflare ${a.model.split("/").pop()}: ${a.status ? `HTTP ${a.status}` : a.error ?? "red"}`) : ["cloudflare: sin respuesta"] });
   }

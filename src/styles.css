@@ -649,3 +649,13 @@ button.ghost{border-radius:9px}
 .pics-test{display:flex;gap:10px;align-items:center}
 .pics-test img{width:120px;height:120px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
 .notice.bad{border-color:var(--err,#ef4444);color:var(--err,#ef4444)}
+
+/* Local Teléfono */
+.phone-local{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.phone-model{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.phone-model.on{border-color:var(--accent,#7c5cff)}
+.phone-model .row.wrap{flex-wrap:wrap;gap:8px}
+.phone-model .warn{color:#f59e0b}
+.phone-progress{position:relative;height:22px;border-radius:11px;background:color-mix(in srgb,var(--muted) 18%,transparent);overflow:hidden}
+.phone-progress>div{position:absolute;inset:0 auto 0 0;background:var(--accent,#7c5cff);opacity:.55;transition:width .3s}
+.phone-progress>span{position:relative;font-size:12px;line-height:22px;padding-left:10px}

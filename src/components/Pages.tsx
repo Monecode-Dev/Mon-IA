@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from "firebase/firestore";
 import { doc, updateDoc } from "firebase/firestore";
 import { Check, Clock, X, Cloud, Monitor, Smartphone, RefreshCw, ShieldCheck, Cpu } from "lucide-react";
+import PhoneLocalManager from "./PhoneLocalManager";
 import Mascot from "./Mascot";
 import type { User } from "firebase/auth";
 import { db } from "../lib/firebase";
@@ -114,7 +115,7 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
         <div className="notice"><b>Separación local / nube</b><p className="tiny">El chat de texto utiliza el modelo que selecciones y mantiene las conversaciones en el almacenamiento local de este navegador. Las imágenes y funciones de IA en la nube no se ejecutan en este modo.</p><p className="tiny">Estado del puente: {localStatus.ok ? `MonLocal detectado (${localStatus.engine || "activo"})` : "No comprobado en este momento"}</p><button className="secondary small" onClick={() => void refreshLocal()} disabled={checkingLocal}><RefreshCw size={14}/> {checkingLocal ? "Comprobando…" : "Comprobar MonLocal"}</button></div>
       </>}
       {aiMode === "arduino" && <div className="notice"><b>Arduino Local</b><p className="tiny">Abre el laboratorio Arduino para instalar las herramientas, detectar tu placa, copiar un programa o cargarlo por USB. La placa exacta y el puerto se seleccionan antes de cargar.</p></div>}
-      {aiMode === "phone" && <div className="notice"><b>MonLocal Mobile · Android</b><p className="tiny">Modo reservado para la futura aplicación Android nativa. No ejecuta modelos en este navegador y no usa la nube como sustituto. La arquitectura Android está documentada, pero aún falta el cliente nativo y las pruebas en dispositivos.</p></div>}
+      {aiMode === "phone" && <PhoneLocalManager/>}
       <p className="tiny muted"><ShieldCheck size={13}/> La selección no elimina ni modifica tus proveedores ni tus claves.</p>
     </div>
     <div className="panel"><h3>Personalización</h3>

@@ -40,7 +40,7 @@ async function allowedOrigin(origin) {
   } catch { return false; }
 }
 function send(res, status, data, origin) {
-  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Vary': 'Origin' };
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Vary': 'Origin', 'Access-Control-Allow-Private-Network': 'true' };
   if (origin) headers['Access-Control-Allow-Origin'] = origin;
   res.writeHead(status, headers);
   if (status === 204) return res.end();

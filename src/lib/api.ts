@@ -114,7 +114,25 @@ export async function streamChat(req: ChatRequest, onDelta: (d: string) => void,
     if (!answer) throw new ApiError("local/empty-response", "El modelo local terminó sin devolver texto.");
     return { chatId: req.chatId, messageId: `local-${Date.now()}`, provider: "Ollama local", model, localAnswer: answer };
   }
-  if (mode !== "cloud") throw new ApiError("local/mode-unavailable", mode === "phone" ? "La inferencia local Android aún no está implementada en esta versión." : "Arduino Local es un laboratorio de desarrollo, no un proveedor de chat. Cambia de modo manualmente para conversar.");
+  if (mode === "phone") {
+    if (req.image) throw new ApiError("local/vision-unavailable", "El modelo del teléfono no puede ver imágenes. Quita la imagen o cambia a modo Nube.");
+    const { readPhoneModel, phoneModelById, phoneChat, canonFor } = await import("./phoneLocal");
+    const pm = phoneModelById(readPhoneModel());
+    if (!pm) throw new ApiError("local/model-not-selected", "Descarga y elige un modelo en Configuración → Modos de IA → Local Teléfono.");
+    const history = req.messages?.length ? req.messages : (req.text ? [{ role: "user" as const, content: req.text }] : []);
+    if (!history.length) throw new ApiError("local/empty-message", "No hay mensajes para enviar al modelo del teléfono.");
+    const question = [...history].reverse().find(m => m.role === "user")?.content ?? "";
+    const system = `Eres Mon IA, asistente de Clan Peluche, funcionando sin Internet dentro de este teléfono. Responde en español, claro y breve. No digas que consultaste Internet ni la enciclopedia completa.\n\n${canonFor(LOCAL_CANON_CONTEXT, question)}\n\nEste es un extracto offline; si preguntan algo de Clan Peluche que no aparece aquí, di que no lo tienes en el modo local. No inventes.`;
+    let answer: string;
+    try { answer = await phoneChat(system, history.filter(m => m.role !== "system") as { role: "user" | "assistant"; content: string }[], onDelta, signal, onStatus); }
+    catch (e) {
+      if ((e as Error).name === "AbortError" || signal?.aborted) throw e;
+      throw new ApiError("local/inference-failed", (e as Error).message?.startsWith("Primero") || (e as Error).message?.startsWith("Elige") ? (e as Error).message : "El modelo del teléfono no pudo responder (puede faltar memoria). Prueba un modelo más pequeño o cierra otras apps.");
+    }
+    if (!answer.trim()) throw new ApiError("local/empty-response", "El modelo del teléfono terminó sin devolver texto.");
+    return { chatId: req.chatId, messageId: `phone-${Date.now()}`, provider: "Teléfono (sin Internet)", model: pm.name, localAnswer: answer };
+  }
+  if (mode !== "cloud") throw new ApiError("local/mode-unavailable", "Arduino Local es un laboratorio de desarrollo, no un proveedor de chat. Cambia de modo manualmente para conversar.");
   return streamCall<{ chatId: string; messageId: string; provider: string; model: string; pending?: boolean; guestLeft?: number; proposalId?: string; usage?: UsageSummary }>("chat", req, onDelta, signal, onStatus);
 }
 
@@ -178,7 +196,12 @@ export function describeError(e: unknown): ErrorInfo {
     case "user_limit": return r("Llegaste a tu límite de mensajes", `${at ? `Podrás seguir a partir de ${at}. ` : ""}Con un plan mayor tienes muchos más mensajes.`, "warn", "plans");
     case "guest_limit": return r("Se acabaron tus mensajes gratis", "Inicia sesión con Google (es gratis) para seguir chateando y guardar tus conversaciones.", "info", "login");
     case "image_limit": return r("Ya creaste tus imágenes de hoy", `${at ? `Se renuevan ${at}. ` : ""}Con un plan mayor puedes crear más imágenes al día.`, "warn", "plans");
-    case "providers": return r("Mon IA está muy ocupada", `Mucha gente la está usando ahora mismo. Inténtalo de nuevo ${at ? `después de ${at}` : "en unos minutos"}.`, "warn", "retry");
+    case "providers": return d.skipped?.some(x => x.startsWith("cloudflare"))
+      ? r("Mon Pics no pudo crear la imagen", `Los modelos de imagen no respondieron ahora. Inténtalo de nuevo ${at ? `después de ${at}` : "en un momento"}.`, "warn", "retry")
+      : r("Los modelos gratuitos están al límite", `Ya se probaron todos los modelos de tu plan y ninguno respondió. Inténtalo de nuevo ${at ? `después de ${at}` : "en un minuto"}, o usa el modo Local (Configuración → Modos de IA), que no depende de Internet.`, "warn", "retry");
+    case "providers_unconfigured": return r("Este modelo no está disponible ahora", "Sus proveedores no están bien configurados. Elige otro modelo en el selector. (Administrador: revisa la pestaña «Proveedores IA» y «Modelos Mon»; abajo verás el motivo.)", "warn");
+    case "images_forbidden": return r("Mon Pics no está disponible ahora", "La clave de imágenes no tiene permiso. (Administrador: en Cloudflare la clave debe tener el permiso «Workers AI» y el ID de cuenta debe ser el correcto.)", "warn");
+    case "image_too_big": return r("La imagen salió demasiado grande", err.message ?? "Prueba otra vez o con otro modelo.", "warn", "retry");
     case "model_unconfigured": return r("Este modelo no está disponible ahora", "Elige otro modelo en el selector y vuelve a intentarlo.", "warn");
     case "images_unconfigured": return r("Mon Pics no está disponible ahora", "Estamos preparando la creación de imágenes. Vuelve a intentarlo más tarde.", "info");
     case "plan_required": return r("Esto es de un plan superior", err.message ?? "Mejora tu plan para usarlo.", "info", "plans");
@@ -202,7 +225,7 @@ export function describeError(e: unknown): ErrorInfo {
     case "invalid-argument": case "failed-precondition": case "already-exists": case "not-found":
       return r("No se pudo completar", err.message ?? "Revisa lo que escribiste e inténtalo de nuevo.", "warn");
     case "unavailable": return r("Sin conexión con Mon IA", "Revisa tu internet e inténtalo otra vez.", "warn", "retry");
-    case "resource-exhausted": return r("Mon IA está muy ocupada", "Inténtalo de nuevo en unos minutos.", "warn", "retry");
+    case "resource-exhausted": return r("Se alcanzó un límite", err.message ?? "Inténtalo de nuevo en unos minutos.", "warn", "retry");
     case "internal": return r("Algo falló de nuestro lado", "No es tu culpa. Inténtalo otra vez en un momento.", "error", "retry");
   }
   return r("Algo no salió bien", "Inténtalo otra vez en un momento.", "error", "retry");
@@ -219,7 +242,7 @@ export function explainError(e: unknown): string {
   if (err.code === "functions/resource-exhausted") {
     if (d.kind === "user_limit") return `Alcanzaste el límite de mensajes de tu plan.${when}`;
     if (d.kind === "guest_limit") return err.message ?? "Usaste tus mensajes sin cuenta. Inicia sesión con Google para seguir.";
-    return `Todos los proveedores gratuitos están temporalmente limitados o sin configurar.${when}`;
+    return `${err.message ?? "Se alcanzó un límite temporal."}${when}`;
   }
   if (err.code === "functions/unauthenticated") return "Inicia sesión para continuar.";
   if (err.code === "functions/permission-denied" || err.code === "functions/failed-precondition" || err.code === "functions/invalid-argument" || err.code === "functions/unavailable") return err.message ?? "No se pudo completar la acción.";

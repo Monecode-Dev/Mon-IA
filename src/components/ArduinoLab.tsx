@@ -133,7 +133,7 @@ export default function ArduinoLab({ dark, aiMode, model, effort }: { dark: bool
   }
   async function askArduinoAi() {
     if (!aiPrompt.trim() || aiBusy) return;
-    if (aiMode !== "cloud" && aiMode !== "computer") { setAiAnswer(aiMode === "phone" ? "La IA local Android aún no está implementada. Elige manualmente Nube o Local Computadora en Configuración." : "Arduino Local es el laboratorio, no un proveedor de IA. Elige manualmente Nube o Local Computadora en Configuración."); return; }
+    if (aiMode !== "cloud" && aiMode !== "computer" && aiMode !== "phone") { setAiAnswer( "Arduino Local es el laboratorio, no un proveedor de IA. Elige manualmente Nube o Local Computadora en Configuración."); return; }
     const prompt = `Actúa como asistente de ingeniería Arduino para principiantes. Placa seleccionada: ${board.label} (FQBN ${board.fqbn}). Solicitud: ${aiPrompt.trim()}
 
 Código actual (si existe):
