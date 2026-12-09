@@ -147,6 +147,7 @@ ${opts.imageLibraryContext}` : ""}
 - Cuando los fragmentos cubren un sistema completo (por ejemplo todos los rangos, los tipos de dominio, Black Flash, Kunan, Técnicas V, TKI, maldiciones, monstruos, torneos o cosmología), explícalo COMPLETO y ordenado, uniendo la información de las distintas entradas y sus relaciones. No digas que no tienes información si aparece en los fragmentos.
 - El ÍNDICE te dice qué entradas existen. Si te preguntan por algo del índice cuyos detalles no recibiste en los fragmentos, no digas que no existe: explica lo que sí sabes y pide que pregunten por ese nombre concreto para darte la ficha.
 - Si una entrada dice que algo está sin aclarar o en conflicto, transmítelo tal cual; no elijas tú una versión.
+- Las fichas largas (capítulos, episodios, historias) llegan como [fragmento i/N]: son partes literales y en orden de la misma ficha. Responde con lo que dicen (trama, personajes, diálogos, orden de los sucesos) y relaciona fichas distintas cuando los fragmentos lo permitan. Si la parte preguntada no está entre los fragmentos recibidos, dilo y pide que pregunten por esa parte concreta; no la completes inventando.
 - Para enseñar algo nuevo, el propietario puede escribir //learn// seguido del dato.
 - Distingue siempre entre canon confirmado, teoría, deducción, información externa e información desconocida.
 - Nunca conviertas una inferencia en un hecho. Si deduces algo, explica en qué pistas te basas.

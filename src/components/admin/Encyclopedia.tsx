@@ -44,7 +44,7 @@ export default function Encyclopedia() {
     try { setMsg(ok(await fn())); } catch (e) { setError(e); } finally { setBusy(false); }
   }
   function exportJson() {
-    const data = { format: "mon-ia-enciclopedia", exportedAt: new Date().toISOString(), categories: extra, entries: entries.map(({ updatedAt: _u, updatedBy: _b, version: _v, ...e }) => e) };
+    const data = { format: "mon-ia-enciclopedia", exportedAt: new Date().toISOString(), categories: extra, entries: entries.map(({ updatedAt: _u, updatedBy: _b, version: _v, ...e }) => { const { searchTokens: _s, chunkCount: _c, chunkVersion: _cv, ...clean } = e as typeof e & { searchTokens?: unknown; chunkCount?: unknown; chunkVersion?: unknown }; return clean; }) };
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     a.download = `enciclopedia-clan-peluche-${new Date().toISOString().slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -171,7 +171,7 @@ function EntryEditor({ initial, isNew, cats, entries, onClose }: { initial: Entr
       <label className="field">Categoría<select value={e.category} onChange={x => set({ category: x.target.value })}>{cats.map(c => <option key={c}>{c}</option>)}</select></label>
       <label className="field">Estado del canon<select value={e.status} onChange={x => set({ status: x.target.value as KStatus })}>{STATUSES.map(s => <option key={s.id} value={s.id}>{s.name}: {s.desc}</option>)}</select></label>
     </div>
-    <label className="field">Descripción<textarea rows={7} value={e.description} maxLength={8000} onChange={x => set({ description: x.target.value })} placeholder={e.status === "pendiente" ? "Pendiente de información del propietario." : ""}/></label>
+    <label className="field">Descripción <small className="muted">({e.description.length.toLocaleString("es")}/100.000 caracteres · los textos largos se dividen en fragmentos para que Mon IA los encuentre)</small><textarea rows={7} value={e.description} maxLength={100000} onChange={x => set({ description: x.target.value })} placeholder={e.status === "pendiente" ? "Pendiente de información del propietario." : ""}/></label>
     <div className="grid2">
       <label className="field">Alias o variantes (comas)<input value={e.aliases.join(", ")} onChange={x => set({ aliases: csv(x.target.value) })}/></label>
       <label className="field">Etiquetas (comas)<input value={e.tags.join(", ")} onChange={x => set({ tags: csv(x.target.value) })}/></label>

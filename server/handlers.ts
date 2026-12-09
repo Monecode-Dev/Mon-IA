@@ -18,7 +18,7 @@ import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstNam
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { cleanPrompt, generateImage as cfGenerateImage, imageConfig, transformImage, type ImageConfig } from "./images.js";
-import { DEFAULT_CATEGORIES, buildCanonIndex, changedFields, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
+import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
 
@@ -997,7 +997,12 @@ async function saveEntry(e: KnowledgeEntry, by: string, action: string, opts: { 
       throw new HttpsError("failed-precondition", "Alguien cambió esta entrada mientras la editabas. Recarga para ver la versión actual.", { kind: "conflict" });
     const version = curVersion + 1;
     const now = Timestamp.now();
-    tx.set(ref, { ...entryDoc(e), version, updatedAt: now, updatedBy: by, ...(cur.exists ? {} : { createdAt: now, createdBy: by }) }, { merge: false });
+    const chunks = buildChunks(e);
+    const oldCount = Number(cur.data()?.chunkCount ?? 0);
+    tx.set(ref, { ...entryDoc(e), chunkCount: chunks.length, chunkVersion: CHUNK_VERSION, version, updatedAt: now, updatedBy: by, ...(cur.exists ? {} : { createdAt: now, createdBy: by }) }, { merge: false });
+    // Fragmentos de la descripción (búsqueda dentro del contenido): se reescriben con la entrada, en la misma transacción.
+    chunks.forEach(c => tx.set(db.doc(`knowledgeChunks/${c.id}`), { ...c, updatedAt: now }));
+    for (let i = chunks.length; i < oldCount; i++) tx.delete(db.doc(`knowledgeChunks/${chunkId(e.id, i)}`));
     tx.set(ref.collection("versions").doc(versionId(version)), { entry: e, version, action, by, at: now });
     if (typeof opts.adminNotes === "string") tx.set(db.doc(`knowledgePrivate/${e.id}`), { adminNotes: opts.adminNotes.slice(0, 5000), updatedAt: now }, { merge: true });
     return { version, created: !cur.exists };
@@ -1026,6 +1031,7 @@ export const adminKnowledgeDelete = onCall(async request => {
   // No se pierde nada: la entrada va a la papelera (y su historial de versiones se conserva).
   await db.collection("knowledgeTrash").add({ entryId: id, data: snap.data(), deletedBy: uid, deletedAt: Timestamp.now() });
   await ref.delete();
+  await deleteChunks(id);
   await refreshKnowledgeIndex().catch(err => console.error("Índice", err)); await audit("knowledge_delete", uid, { id });
   return { ok: true };
 });
@@ -1116,19 +1122,47 @@ export const adminKnowledgeSeed = onCall({ timeoutSeconds: 300 }, async request 
   return { created, updated, unchanged, review, reindexed, total: CANON_SEED.length };
 });
 
-/** Recalcula searchTokens de todas las entradas (las guardadas con versiones anteriores no tenían singulares ni todas las etiquetas). */
+async function deleteChunks(entryId: string): Promise<void> {
+  const snap = await db.collection("knowledgeChunks").where("entryId", "==", entryId).get();
+  for (let i = 0; i < snap.docs.length; i += 400) { const b = db.batch(); snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
+}
+
+/**
+ * Recalcula searchTokens de todas las entradas y vuelve a fragmentar las descripciones que no tienen fragmentos de la
+ * versión actual (las guardadas antes de existir la búsqueda en el contenido). Devuelve cuántas entradas cambió.
+ */
 async function reindexKnowledge(): Promise<number> {
   const snap = await db.collection("knowledge").get();
   let n = 0; let batch = db.batch(); let inBatch = 0;
+  const flush = async () => { if (inBatch) { await batch.commit(); batch = db.batch(); inBatch = 0; } };
   for (const d of snap.docs) {
     const x = d.data() as KnowledgeEntry;
-    const tokens = searchTokensFor({ name: String(x.name ?? ""), aliases: Array.isArray(x.aliases) ? x.aliases : [], tags: Array.isArray(x.tags) ? x.tags : [] });
-    if (JSON.stringify(tokens) === JSON.stringify(d.get("searchTokens"))) continue;
-    batch.update(d.ref, { searchTokens: tokens }); n++;
-    if (++inBatch === 400) { await batch.commit(); batch = db.batch(); inBatch = 0; }
+    const entry: KnowledgeEntry = { ...x, id: d.id, name: String(x.name ?? ""), aliases: Array.isArray(x.aliases) ? x.aliases : [], tags: Array.isArray(x.tags) ? x.tags : [], description: String(x.description ?? ""), category: String(x.category ?? ""), status: x.status ?? "pendiente" };
+    const tokens = searchTokensFor(entry);
+    const tokensOk = JSON.stringify(tokens) === JSON.stringify(d.get("searchTokens"));
+    const chunksOk = d.get("chunkVersion") === CHUNK_VERSION;
+    if (tokensOk && chunksOk) continue;
+    const chunks = buildChunks(entry);
+    const oldCount = Number(d.get("chunkCount") ?? 0);
+    if (inBatch + chunks.length + oldCount + 1 > 450) await flush();
+    batch.update(d.ref, { searchTokens: tokens, chunkCount: chunks.length, chunkVersion: CHUNK_VERSION }); inBatch++;
+    if (!chunksOk) {
+      chunks.forEach(c => { batch.set(db.doc(`knowledgeChunks/${c.id}`), { ...c, updatedAt: Timestamp.now() }); inBatch++; });
+      for (let i = chunks.length; i < oldCount; i++) { batch.delete(db.doc(`knowledgeChunks/${chunkId(d.id, i)}`)); inBatch++; }
+    }
+    n++;
   }
-  if (inBatch) await batch.commit();
+  await flush();
   return n;
+}
+/** Una sola vez por versión de fragmentado: fragmenta la enciclopedia existente sin que el propietario tenga que hacer nada. */
+async function ensureChunks(): Promise<void> {
+  const idx = db.doc("config/knowledgeIndex");
+  if ((await idx.get()).get("chunksReady") === CHUNK_VERSION) return;
+  const n = await reindexKnowledge();
+  await idx.set({ chunksReady: CHUNK_VERSION, chunksAt: FieldValue.serverTimestamp() }, { merge: true });
+  kCache.clear(); kEntries.clear();
+  console.log(`Enciclopedia fragmentada (versión ${CHUNK_VERSION}): ${n} entradas actualizadas.`);
 }
 
 export const adminKnowledgeCategories = onCall(async request => {
@@ -1188,17 +1222,37 @@ interface Retrieved { context: string; hits: string[]; image?: string; images?: 
 const APPEARANCE = /(c[oó]mo (es|se ve|luce)|aspecto|apariencia|im[aá]gen|foto|dibujo|color(es)? de|qui[eé]n es|mu[eé]strame|ens[eé]ñame|h[aá]blame de|cu[eé]ntame sobre)/i;
 
 /** Firestore como almacén de la recuperación (con caché corta para cuidar la cuota gratuita de lecturas). */
+// Las búsquedas guardan en caché solo los ids; cada ficha se guarda UNA vez (las descripciones pueden ser largas).
+const kEntries = new Map<string, { at: number; e: KnowledgeEntry }>();
+function keepEntries(list: KnowledgeEntry[]): string[] {
+  const at = Date.now();
+  for (const e of list) { kEntries.delete(e.id); kEntries.set(e.id, { at, e }); }
+  while (kEntries.size > 400) kEntries.delete(kEntries.keys().next().value!);
+  return list.map(e => e.id);
+}
+async function entriesFor(ids: string[]): Promise<KnowledgeEntry[]> {
+  const fresh = (id: string) => { const h = kEntries.get(id); return h && Date.now() - h.at < KNOW_TTL ? h.e : undefined; };
+  const miss = ids.filter(id => !fresh(id));
+  if (miss.length) keepEntries((await db.getAll(...miss.map(id => db.doc(`knowledge/${id}`)))).filter(s => s.exists).map(s => s.data() as KnowledgeEntry));
+  return ids.map(id => fresh(id)).filter((e): e is KnowledgeEntry => !!e);
+}
 const knowledgeStore: KnowledgeStore = {
-  byTokens: (tokens, limit) => kCached(`q:${limit}:${tokens.join("|")}`, async () =>
-    (await db.collection("knowledge").where("searchTokens", "array-contains-any", tokens.slice(0, 30)).limit(limit).get()).docs.map(d => d.data() as KnowledgeEntry)),
-  byCategory: (category, limit) => kCached(`c:${limit}:${category}`, async () =>
-    (await db.collection("knowledge").where("category", "==", category).limit(limit).get()).docs.map(d => d.data() as KnowledgeEntry)),
-  byIds: ids => kCached(`r:${ids.join("|")}`, async () =>
-    (await db.getAll(...ids.map(id => db.doc(`knowledge/${id}`)))).filter(s => s.exists).map(s => s.data() as KnowledgeEntry))
+  byTokens: async (tokens, limit) => entriesFor(await kCached(`q:${limit}:${tokens.join("|")}`, async () =>
+    keepEntries((await db.collection("knowledge").where("searchTokens", "array-contains-any", tokens.slice(0, 30)).limit(limit).get()).docs.map(d => d.data() as KnowledgeEntry)))),
+  byCategory: async (category, limit) => entriesFor(await kCached(`c:${limit}:${category}`, async () =>
+    keepEntries((await db.collection("knowledge").where("category", "==", category).limit(limit).get()).docs.map(d => d.data() as KnowledgeEntry)))),
+  byIds: ids => entriesFor(ids),
+  // Solo los campos para puntuar (sin el texto): la descripción completa se lee de la ficha.
+  chunksByTokens: (tokens, limit) => kCached(`k:${limit}:${tokens.join("|")}`, async () =>
+    (await db.collection("knowledgeChunks").where("tokens", "array-contains-any", tokens.slice(0, 30)).select("entryId", "seq", "total", "tokens", "head", "status").limit(limit).get())
+      .docs.map(d => d.data() as { entryId: string; seq: number; total: number; tokens: string[]; head: string[]; status: KnowledgeEntry["status"] })),
+  categories: () => knowledgeCategories()
 };
 
 /** Busca lo relevante (nombre, alias, etiquetas, palabras), el tema completo en preguntas amplias y una capa de relaciones. Nunca carga toda la enciclopedia. */
+let chunksChecked = 0;
 async function retrieveKnowledge(text: string): Promise<Retrieved> {
+  if (Date.now() - chunksChecked > KNOW_TTL) { chunksChecked = Date.now(); await ensureChunks().catch(e => { chunksChecked = 0; console.error("No se pudo fragmentar la enciclopedia", e); }); }
   const r = await retrieveFrom(knowledgeStore, text);
   if (!r.entries.length) return { context: "", hits: [] };
   let image: string | undefined;
@@ -1219,8 +1273,8 @@ async function retrieveKnowledge(text: string): Promise<Retrieved> {
 async function refreshKnowledgeIndex(): Promise<void> {
   const snap = await db.collection("knowledge").select("name", "category", "status").get();
   const text = buildCanonIndex(snap.docs.map(d => d.data() as Pick<KnowledgeEntry, "name" | "category" | "status">));
-  await db.doc("config/knowledgeIndex").set({ text, count: snap.size, updatedAt: FieldValue.serverTimestamp() });
-  configCache.delete("knowledgeIndex"); kCache.clear();
+  await db.doc("config/knowledgeIndex").set({ text, count: snap.size, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  configCache.delete("knowledgeIndex"); kCache.clear(); kEntries.clear();
 }
 async function loadKnowledgeIndex(): Promise<string> {
   return cached("knowledgeIndex", 5 * 60_000, async () => {
@@ -1509,4 +1563,4 @@ export const adminSetSecret = onCall(async request => {
 });
 
 /** Solo para pruebas de extremo a extremo (no es una acción: la API solo expone funciones). */
-export const knowledgeInternals = { retrieveKnowledge, loadKnowledgeIndex };
+export const knowledgeInternals = { retrieveKnowledge, loadKnowledgeIndex, ensureChunks };

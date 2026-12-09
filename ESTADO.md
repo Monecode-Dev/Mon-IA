@@ -1,4 +1,4 @@
-# Estado del proyecto Mon IA (v1.6.8)
+# Estado del proyecto Mon IA (v1.6.9)
 
 ## Novedades v1.6 — //adminMon// y panel sin redeploy
 - ✅ `//adminMon//` en el chat abre el panel (frase una vez por dispositivo, 30 días; nunca se envía a la IA).
@@ -236,3 +236,13 @@ Se pidió que el usuario no pudiera notar que responde una persona. No se implem
 - ✅ Pruebas: build, 97/97 servidor, 25/25 reglas Firestore, 3/3 Storage, 2/2 extremo a extremo con emulador (incluida la migración desde el export real de 68 entradas).
 - ⚠️ Pendiente de tu confirmación: orden de los maestros (tus fichas dicen Mone Chocolate 5.º y Don Ardilla 6.º; «Ice Bone» no aparece en ningún archivo) y si A1 y 1A son el mismo universo.
 - ⚠️ Desplegar NO cambia la base de datos: pulsa «Cargar / actualizar canon oficial» en el panel. Detalles en docs/INFORME-1.6.8.md.
+
+## 1.6.9 — Capítulos y fichas largas: búsqueda dentro de la descripción
+- ✅ Corregido: Mon IA solo conocía el TÍTULO de los capítulos de «Series y capítulos». La descripción no se indexaba, no puntuaba y, si era larga, se cortaba.
+- ✅ Las descripciones se dividen en fragmentos (`knowledgeChunks`) con el nombre y la categoría de su ficha; la búsqueda mira dentro del contenido.
+- ✅ Descripción de hasta 100.000 caracteres (antes 8.000); el panel muestra el contador.
+- ✅ Las categorías personalizadas entran en la búsqueda cuando se nombran («capítulos», «serie»…).
+- ✅ Las fichas largas llegan a la IA como `[fragmento i/N]`: los relevantes, en orden; principio/final según la pregunta.
+- ✅ Las entradas antiguas se fragmentan solas la primera vez que alguien chatea (sin botones).
+- ✅ Biblioteca de imágenes sin Firebase Storage (Firestore + `/api/libraryImage`), varias a la vez y por URL.
+- Informe: `docs/INFORME-1.6.9.md`.
