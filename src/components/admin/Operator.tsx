@@ -42,7 +42,7 @@ export default function Operator({ target, setTarget, chatsOf, setChatsOf }: {
             const live = isTakeoverActive(c.takeover, now);
             return <button key={`${c.uid}/${c.id}`} className={`op-item ${target?.chatId === c.id && target.uid === c.uid ? "on" : ""}`} onClick={() => setTarget({ uid: c.uid, chatId: c.id })}>
               <b>{c.title || "Sin título"}</b>{live && <span className="badge">atendido por persona</span>}
-              <small>{profiles[c.uid]?.email || c.uid} · {c.model ?? "—"} · {ago(c.updatedAt?.toMillis())}</small>
+              <small><b>{profiles[c.uid]?.displayName || "Sin nombre"}</b> · {profiles[c.uid]?.email || (profiles[c.uid] ? "sin correo (invitado)" : c.uid)} · {c.model ?? "—"} · {ago(c.updatedAt?.toMillis())}</small>
             </button>;
           })}
         </div>
@@ -109,7 +109,7 @@ function ChatOps({ target, onClose }: { target: Target; onClose: () => void }) {
   return <div className={`panel ${mine ? "op-live" : ""}`} style={{ marginTop: 0 }}>
     <div className="row between" style={{ marginTop: 0 }}><h3 style={{ margin: 0 }}>{chat.title}</h3><button className="ghost small" onClick={onClose} aria-label="Cerrar"><X size={14}/></button></div>
     <div className="muted tiny">
-      {profile?.displayName || "—"} · {profile?.email || uid} · plan {profile?.plan ?? "free"}{profile?.unlimited ? " · sin límite" : ""}{today !== null ? ` · ${today} mensaje(s) hoy` : ""}<br/>
+      <b>{profile?.displayName || "Sin nombre"}</b> · {profile?.email || "sin correo (invitado)"} · <code>{uid}</code> · plan {profile?.plan ?? "free"}{profile?.unlimited ? " · sin límite" : ""}{today !== null ? ` · ${today} mensaje(s) hoy` : ""}<br/>
       Modelo elegido: <b>{chat.model ?? "—"}</b>{lastAi ? <> · última respuesta de IA vía <b>{lastAi.provider}</b> · <code>{lastAi.model}</code></> : " · todavía sin respuestas de IA"}
     </div>
     <div className="op-msgs" style={{ marginTop: 10 }}>
