@@ -72,10 +72,25 @@ export function toModelInputs(base: HTMLCanvasElement | HTMLImageElement, mask: 
   }
   return { image: a.toDataURL("image/jpeg", 0.9), mask: m };
 }
-/** El modelo devuelve 512×512: se vuelve al tamaño original. */
-export async function fromModel(dataUrl: string, w: number, h: number): Promise<string> {
-  const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error("La IA no devolvió una imagen válida.")); i.src = dataUrl; });
-  const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d")!.drawImage(img, 0, 0, w, h);
+const loadImage = (src: string, error: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error(error)); i.src = src; });
+/**
+ * El modelo devuelve 512×512: se vuelve al tamaño original.
+ * Con «keep» (la foto original) y «mask» (la máscara blanca de toModelInputs), solo se cambia la zona pintada:
+ * el resto de la foto queda exactamente igual, aunque el modelo haya retocado toda la imagen.
+ */
+export async function fromModel(dataUrl: string, w: number, h: number, keep?: { original: HTMLCanvasElement | HTMLImageElement; mask: string }): Promise<string> {
+  const img = await loadImage(dataUrl, "La IA no devolvió una imagen válida.");
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const ctx = c.getContext("2d")!;
+  if (!keep) { ctx.drawImage(img, 0, 0, w, h); return c.toDataURL("image/jpeg", 0.9); }
+  // Máscara en blanco y negro → transparencia (blanco = zona que cambia), con el borde un poco suavizado.
+  const m = await loadImage(keep.mask, "La selección no es válida.");
+  const alpha = document.createElement("canvas"); alpha.width = w; alpha.height = h; const ax = alpha.getContext("2d")!;
+  ax.filter = `blur(${Math.max(1, Math.round(Math.min(w, h) / 256))}px)`; ax.drawImage(m, 0, 0, w, h); ax.filter = "none";
+  const d = ax.getImageData(0, 0, w, h); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; }
+  ax.putImageData(d, 0, 0);
+  const edited = document.createElement("canvas"); edited.width = w; edited.height = h; const ex = edited.getContext("2d")!;
+  ex.drawImage(img, 0, 0, w, h); ex.globalCompositeOperation = "destination-in"; ex.drawImage(alpha, 0, 0);
+  ctx.drawImage(keep.original, 0, 0, w, h); ctx.drawImage(edited, 0, 0);
   return c.toDataURL("image/jpeg", 0.9);
 }
 /** Lienzo final a data URL que cabe en la galería (~650 KB). */

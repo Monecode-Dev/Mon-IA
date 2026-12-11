@@ -47,7 +47,7 @@ export default function PicEditor({ src, prompt, aiLeft, onClose, onSaved, onPla
       // La imagen nueva ya está en la galería; se trae para seguir editándola aquí.
       const { doc, getDoc } = await import("firebase/firestore"); const { db, auth } = await import("../lib/firebase");
       const snap = await getDoc(doc(db!, "users", auth!.currentUser!.uid, "pics", r.id));
-      const out = await fromModel(String(snap.data()?.image), flat.width, flat.height);
+      const out = await fromModel(String(snap.data()?.image), flat.width, flat.height, inputs.mask ? { original: flat, mask: inputs.mask } : undefined);
       setUndo(u => [...u.slice(-14), { base, st }]); setRedo([]); setBase(out); setSt(NEW_STATE); clearMask(); setMsg("¡Listo! La versión con IA también quedó en tu galería.");
     } catch (e) { setError(e); } finally { setBusy(""); }
   }

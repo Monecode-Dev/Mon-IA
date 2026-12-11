@@ -4,9 +4,10 @@ import { getFirestore } from "firebase-admin/firestore";
 
 process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "tok";
 const h = await import("../server/handlers.js");
-const { IMAGE_MODEL, IMG2IMG_MODEL } = await import("../server/images.js");
+const { IMAGE_MODEL, EDIT_MODEL, EDIT_BACKUP_MODEL } = await import("../server/images.js");
 const db = getFirestore();
-const SDXL = "@cf/bytedance/stable-diffusion-xl-lightning";
+// Respaldo de prueba para crear imágenes (en el catálogo, no retirado).
+const SDXL = EDIT_BACKUP_MODEL;
 const user = (data: unknown, uid = "pics1") => ({ auth: { uid, token: { firebase: { sign_in_provider: "google.com" } } }, data } as never);
 const admin = (data: unknown = {}) => ({ auth: { uid: "admin1", token: { admin: true } }, data } as never);
 const JPEG_B64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(300, 7)]).toString("base64");
@@ -29,7 +30,7 @@ describe("Mon Pics con respaldos", () => {
   it("el panel muestra los modelos normales cuando no hay configuración", async () => {
     const r = await h.adminImageModels(admin()) as { settings: { chains: Record<string, string[]> }; customized: boolean; catalog: { id: string }[]; configured: boolean };
     expect(r.customized).toBe(false); expect(r.configured).toBe(true);
-    expect(r.settings.chains.create).toEqual([IMAGE_MODEL]); expect(r.settings.chains.edit).toEqual([IMG2IMG_MODEL]);
+    expect(r.settings.chains.create).toEqual([IMAGE_MODEL]); expect(r.settings.chains.edit).toEqual([EDIT_MODEL, EDIT_BACKUP_MODEL]);
     expect(r.catalog.map(m => m.id)).toContain(SDXL);
     await expect(h.adminImageModels(user({}))).rejects.toThrow();
   });

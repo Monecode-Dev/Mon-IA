@@ -17,7 +17,7 @@ import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig 
 import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstName, sanitizeGame } from "./games.js";
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
-import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
+import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
@@ -983,11 +983,17 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
     await refund();
     const attempts = e instanceof ChainError ? e.attempts : [];
     await recordImageAttempts(attempts);
-    console.error("Mon Pics falló", attempts.map(a => `${a.model}:${a.status}`).join(" "));
+    console.error("Mon Pics falló", attempts.map(a => `${a.model}:${a.status}${a.code ? `/${a.code}` : ""}${a.error ? ` (${a.error})` : ""}`).join(" "));
     if (e instanceof ChainError && e.rejected) throw new HttpsError("invalid-argument", "No se pudo crear esa imagen. Prueba describiéndola de otra forma.", { kind: "image_rejected", status: 400 });
-    if (attempts.some(a => a.status === 401 || a.status === 403)) throw new HttpsError("failed-precondition", "Cloudflare rechazó la clave de Mon Pics (sin permiso de Workers AI o ID de cuenta incorrecto).", { kind: "images_forbidden", status: attempts.find(a => a.status === 401 || a.status === 403)!.status });
+    // Todos los modelos de la cadena fueron retirados por Cloudflare: no es la clave, hay que elegir otros en el panel.
+    if (attempts.length && attempts.every(a => a.status === 410 || (a.code !== undefined && RETIRED_ERROR_CODES.has(a.code)))) throw new HttpsError("failed-precondition", "Cloudflare retiró los modelos de imagen configurados para esta tarea.", { kind: "images_retired", models: attempts.map(a => a.model) });
+    // Cloudflare pide el plan de pago (Workers Paid) para estos modelos.
+    if (attempts.length && attempts.every(a => a.code === 5035)) throw new HttpsError("failed-precondition", "Los modelos de imagen configurados necesitan el plan de pago de Cloudflare.", { kind: "images_paid_plan", models: attempts.map(a => a.model) });
+    // Solo es un problema de la clave si Cloudflare lo rechazó sin un código propio del modelo (retirado, de pago, sin acuerdo…).
+    const forbidden = attempts.find(a => a.status === 401 || (a.status === 403 && a.code === undefined) || (a.status === 403 && [10000, 9109, 3023].includes(a.code!)));
+    if (forbidden) throw new HttpsError("failed-precondition", "Cloudflare rechazó la clave de Mon Pics (sin permiso de Workers AI o ID de cuenta incorrecto).", { kind: "images_forbidden", status: forbidden.status });
     if (attempts.length && attempts.every(a => a.status === 413)) throw new HttpsError("internal", "La imagen salió demasiado grande para guardarla.", { kind: "image_too_big" });
-    throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: attempts.length ? attempts.map(a => `cloudflare ${a.model.split("/").pop()}: ${a.status ? `HTTP ${a.status}` : a.error ?? "red"}`) : ["cloudflare: sin respuesta"] });
+    throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: attempts.length ? attempts.map(a => `cloudflare ${a.model.split("/").pop()}: ${a.status ? `HTTP ${a.status}${a.code ? ` código ${a.code}` : ""}` : a.error ?? "red"}`) : ["cloudflare: sin respuesta"] });
   }
   const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, image, model: requestedImageModel, engine, ...(fallback ? { fallback: true } : {}), ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), createdAt: Timestamp.now() });
   let chatId: string | undefined;
