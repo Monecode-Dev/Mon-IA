@@ -151,7 +151,7 @@ export async function streamChat(req: ChatRequest, onDelta: (d: string) => void,
 export async function streamCall<Final>(name: string, req: unknown, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<Final> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   let res: Response;
-  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { ...req, tz: localTz() } }), signal }); }
+  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { ...(req as object), tz: localTz() } }), signal }); }
   catch (e) { if ((e as Error).name === "AbortError") throw e; throw new ApiError("functions/unavailable", "No se pudo conectar con el servidor. Revisa tu conexión."); }
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string; details?: unknown } } | null;
