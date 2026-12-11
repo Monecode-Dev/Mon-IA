@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { deleteField, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
-import { Download, ExternalLink, Eye, ImagePlus, RotateCcw, Save, Trash2 } from "lucide-react";
+import { Crop, Download, ExternalLink, Eye, ImagePlus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { db } from "../../lib/firebase";
-import { compressImage } from "../../lib/image";
 import { call } from "../../lib/api";
-import { LIB_MAX_CHARS, LIB_SIZES } from "../../lib/libraryImage";
+import { LIB_MAX_CHARS } from "../../lib/libraryImage";
 import { DEFAULT_PRESENTATION, mergePresentation, qrTarget, safeImage, safeLink, usePresentation, type Presentation } from "../../lib/presentation";
 import { PresentationScreen, QrImage, qrPng } from "../Presentation";
 import ErrorCard from "../ErrorCard";
+import LogoEditor from "./LogoEditor";
 
 const Toggle = ({ on, set, label, help }: { on: boolean; set: (v: boolean) => void; label: string; help?: string }) =>
   <label className="toggle-row"><input type="checkbox" role="switch" checked={on} onChange={e => set(e.target.checked)}/><span className="toggle-ui" aria-hidden/><span><b>{label}</b>{help && <small className="muted">{help}</small>}</span></label>;
@@ -17,6 +17,7 @@ export default function PresentationAdmin() {
   const live = usePresentation();
   const [p, setP] = useState<Presentation>(DEFAULT_PRESENTATION); const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(""); const [error, setError] = useState<unknown>(null); const [msg, setMsg] = useState(""); const [preview, setPreview] = useState(false);
+  const [editing, setEditing] = useState<{ which: "logo1" | "logo2"; src: string; blob?: boolean } | null>(null);
   useEffect(() => { if (!dirty) { const { saved: _s, ...rest } = live; void _s; setP(rest); } }, [live, dirty]);
   const up = (patch: Partial<Presentation>) => { setP(o => ({ ...o, ...patch })); setDirty(true); };
   const setLogo = (k: "logo1" | "logo2", v: string) => up(k === "logo1" ? { logo1: v } : { logo2: v });
@@ -37,14 +38,18 @@ export default function PresentationAdmin() {
     try { await updateDoc(doc(db, "config", "public"), { presentation: deleteField() }); setDirty(false); setP(DEFAULT_PRESENTATION); setMsg("Listo: Mon IA quedó como antes de la presentación."); }
     catch (e) { setError(e); } finally { setBusy(""); }
   }
-  async function uploadLogo(which: "logo1" | "logo2", file: File) {
+  function editFile(which: "logo1" | "logo2", file: File) {
+    if (!file.type.startsWith("image/")) { setError(new Error("Elige un archivo de imagen (PNG, JPG, WEBP…).")); return; }
+    setEditing({ which, src: URL.createObjectURL(file), blob: true });
+  }
+  function closeEditor() { if (editing?.blob) URL.revokeObjectURL(editing.src); setEditing(null); }
+  async function uploadLogo(which: "logo1" | "logo2", data: string) {
     setBusy(which); setError(null);
     try {
-      const data = await compressImage(file, LIB_MAX_CHARS, LIB_SIZES);
       const { data: { id } } = await call.adminAddLibraryImage({ name: `Logo presentación ${which === "logo1" ? 1 : 2}`, data });
       // Ruta relativa: funciona igual en la vista previa y en el dominio principal.
-      setLogo(which, `/api/libraryImage?id=${id}`); setMsg("Logo subido. Pulsa «Guardar» para que se vea.");
-    } catch (e) { setError(e); } finally { setBusy(""); }
+      setLogo(which, `/api/libraryImage?id=${id}`); closeEditor(); setMsg("Logo listo. Pulsa «Guardar» para que se vea.");
+    } finally { setBusy(""); } // si falla, el editor muestra el error y sigue abierto
   }
   function download() {
     const a = document.createElement("a"); a.href = qrPng(qrTarget(p)); a.download = "qr-mon-ia.png"; a.click();
@@ -63,13 +68,14 @@ export default function PresentationAdmin() {
     </div>
 
     <div className="panel"><h3>Logos</h3>
-      <p className="tiny muted">Hasta 2 logos (por ejemplo, el de Mon IA y el de la municipalidad). Sube una imagen o pega una URL https://.</p>
+      <p className="tiny muted">Hasta 2 logos (por ejemplo, el de Mon IA y el de la municipalidad). Al subir una imagen puedes recortarla, acercarla y quitarle el fondo blanco antes de ponerla. «Editar» sirve para retocar un logo que ya está puesto.</p>
       <div className="grid2">{(["logo1", "logo2"] as const).map((k, i) => <div key={k} className="pres-logo-edit">
         <b>Logo {i + 1}</b>
         <div className="pres-logo-slot">{p[k] ? <img src={p[k]} alt={`Logo ${i + 1}`}/> : <span className="muted tiny">Sin logo</span>}</div>
         <input value={p[k]} placeholder="https://… o súbelo" onChange={e => setLogo(k, e.target.value)} aria-label={`URL del logo ${i + 1}`}/>
         {p[k].trim() && !safeImage(p[k]) && <small className="warn tiny">Usa una URL que empiece con https://</small>}
-        <div className="row"><label className="secondary small file-upload"><ImagePlus size={13}/> {busy === k ? "Subiendo…" : "Subir imagen"}<input type="file" accept="image/*" hidden disabled={!!busy} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void uploadLogo(k, f); }}/></label>
+        <div className="row"><label className="secondary small file-upload"><ImagePlus size={13}/> {busy === k ? "Subiendo…" : "Subir imagen"}<input type="file" accept="image/*" hidden disabled={!!busy} onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) editFile(k, f); }}/></label>
+          {p[k] && safeImage(p[k]) && <button className="secondary small" disabled={!!busy} onClick={() => setEditing({ which: k, src: p[k] })}><Crop size={13}/> Editar</button>}
           {p[k] && <button className="ghost small" onClick={() => setLogo(k, "")}><Trash2 size={13}/> Quitar</button>}
           {k === "logo1" && p.logo1 !== "/brand/mon-ia-logo.webp" && <button className="ghost small" onClick={() => up({ logo1: "/brand/mon-ia-logo.webp" })}>Usar logo de Mon IA</button>}</div>
       </div>)}</div>
@@ -100,5 +106,6 @@ export default function PresentationAdmin() {
       {dirty && <button className="ghost" onClick={() => setDirty(false)}>Descartar</button>}
       {live.saved && <button className="ghost" disabled={!!busy} onClick={() => void removeAll()}><RotateCcw size={14}/> Quitar todo</button>}</div>
     {preview && <PresentationScreen p={p} onClose={() => setPreview(false)}/>}
+    {editing && <LogoEditor src={editing.src} title={`Logo ${editing.which === "logo1" ? 1 : 2}`} maxChars={LIB_MAX_CHARS} onCancel={closeEditor} onDone={d => uploadLogo(editing.which, d)}/>}
   </div>;
 }
