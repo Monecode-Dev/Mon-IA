@@ -11,7 +11,7 @@ interface Props {
   chats: ChatMeta[]; activeId: string | null; onSelect: (id: string) => void; onNew: () => void;
   onRename: (id: string, title: string) => void; onDelete: (id: string) => void; onLogin: () => void; onLogout: () => void;
   /** Abre una conversación nueva con Mon Duet (asistente personal). */
-  onDuet?: () => void; duetActive?: boolean;
+  onDuet?: () => void; duetActive?: boolean; onLeaveDuet?: () => void;
 }
 
 export default function Sidebar(p: Props) {
@@ -31,7 +31,9 @@ export default function Sidebar(p: Props) {
       </div>
       <button className="primary full" onClick={() => { p.onNew(); p.setTab("chat"); p.close(); }}><Plus size={16}/> Nueva conversación</button>
       <nav>
-        {nav("chat", <MessageSquare size={17}/>, "Chat")}
+        {p.duetActive && p.tab === "chat" && p.onLeaveDuet
+          ? <button className="nav" onClick={() => { p.onLeaveDuet!(); p.close(); }}><MessageSquare size={17}/><span>Chat</span></button>
+          : nav("chat", <MessageSquare size={17}/>, "Chat")}
         {p.onDuet && !p.localMode && <button className={p.duetActive && p.tab === "chat" ? "nav duet active" : "nav duet"} onClick={() => { p.onDuet!(); p.close(); }} title="Tu asistente personal"><Target size={17}/><span>Mon Duet</span></button>}
         {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}

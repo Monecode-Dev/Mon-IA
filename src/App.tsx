@@ -180,7 +180,7 @@ export default function App() {
     <Sidebar user={user} localMode={(aiMode === "computer" || aiMode === "phone")} tab={tab} setTab={setTab} open={drawer} close={() => setDrawer(false)}
       chats={chats.chats} activeId={chats.activeId} onSelect={chats.setActiveId} onNew={() => chats.setActiveId(null)}
       onRename={(id, t) => void chats.rename(id, t)} onDelete={id => void chats.remove(id)} onLogin={() => void doLogin()} onLogout={() => void logout()}
-      onDuet={openDuet} duetActive={chatAgent?.id === MON_DUET_ID}/>
+      onDuet={openDuet} duetActive={chatAgent?.id === MON_DUET_ID} onLeaveDuet={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }}/>
     <main className="main">
       <header className="topbar">
         <button className="ghost menu-btn" onClick={() => setDrawer(true)} aria-label="Abrir menú"><Menu size={20}/></button>
