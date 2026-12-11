@@ -9,7 +9,13 @@ export class ProviderError extends Error {
   }
 }
 
-export interface StreamEvent { delta?: string; usage?: { input: number; output: number } }
+export interface StreamEvent { delta?: string; usage?: { input: number; output: number }; error?: { status: number; message: string } }
+
+/** Palabras con las que los proveedores avisan que el modelo está saturado o limitado (aunque usen otro código HTTP). */
+const BUSY_TEXT = /overload|unavailable|resource[_ ]exhausted|rate.?limit|too many requests|capacity|try again later|quota/i;
+
+/** Tiempo máximo de espera hasta la PRIMERA palabra. Si no llega, el modelo se considera saturado y se pasa al respaldo. */
+export const FIRST_TOKEN_TIMEOUT_MS = Number(process.env.MON_FIRST_TOKEN_MS) > 0 ? Number(process.env.MON_FIRST_TOKEN_MS) : 20_000;
 
 function assertHttps(url: string) {
   if (!/^https:\/\//i.test(url)) throw new ProviderError(0, "fatal", "La URL base del proveedor debe usar https.");
@@ -18,38 +24,75 @@ function assertHttps(url: string) {
 /** Adaptador para APIs compatibles con OpenAI (/chat/completions con streaming SSE). */
 export async function* streamChat(opts: {
   baseUrl: string; apiKey: string; model: string; messages: ChatMsg[]; maxTokens: number; signal?: AbortSignal;
+  /** Milisegundos de espera hasta la primera palabra (por defecto FIRST_TOKEN_TIMEOUT_MS). */
+  firstTokenMs?: number;
 }): AsyncGenerator<StreamEvent> {
   assertHttps(opts.baseUrl);
-  const res = await fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
-    body: JSON.stringify({ model: opts.model, messages: opts.messages, max_tokens: opts.maxTokens, stream: true }),
-    signal: opts.signal
-  });
-  if (!res.ok || !res.body) {
-    const retryAfter = Number(res.headers.get("retry-after"));
-    // No se reenvía el cuerpo completo del error al usuario: puede contener datos de la cuenta.
-    throw new ProviderError(res.status, classifyHttpError(res.status), `El proveedor respondió con HTTP ${res.status}.`,
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, idx).trim();
-      buffer = buffer.slice(idx + 1);
-      const ev = parseSseLine(line);
-      if (ev === "done") return;
-      if (ev) yield ev;
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  opts.signal?.addEventListener("abort", onAbort);
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => { timedOut = true; ctrl.abort(); }, opts.firstTokenMs ?? FIRST_TOKEN_TIMEOUT_MS);
+  const stopTimer = () => { if (timer) { clearTimeout(timer); timer = undefined; } };
+  const tooSlow = () => new ProviderError(408, "retryable", "El modelo tardó demasiado en empezar a responder.");
+  // Carrera contra el límite de espera: no depende de que fetch respete la señal de cancelación.
+  const expired = new Promise<never>((_, reject) => ctrl.signal.addEventListener("abort", () => reject(timedOut ? tooSlow() : new ProviderError(0, "retryable", "Solicitud cancelada."))));
+  expired.catch(() => undefined);
+  const race = <T,>(p: Promise<T>) => Promise.race([p, expired]);
+  try {
+    let res: Response;
+    try {
+      res = await race(fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
+        body: JSON.stringify({ model: opts.model, messages: opts.messages, max_tokens: opts.maxTokens, stream: true }),
+        signal: ctrl.signal
+      }));
+    } catch (e) { if (timedOut) throw tooSlow(); throw e; }
+    if (!res.ok || !res.body) {
+      stopTimer();
+      const retryAfter = Number(res.headers.get("retry-after"));
+      // El cuerpo solo se lee para saber si es saturación; no se reenvía al usuario (puede contener datos de la cuenta).
+      const body = await res.text().catch(() => "");
+      let cls = classifyHttpError(res.status);
+      if (cls === "fatal" && res.status !== 401 && res.status !== 403 && res.status !== 404 && BUSY_TEXT.test(body.slice(0, 2000))) cls = "retryable";
+      throw new ProviderError(res.status, cls, `El proveedor respondió con HTTP ${res.status}.`,
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
     }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const handle = (ev: StreamEvent | "done" | null): StreamEvent | "done" | null => {
+      if (!ev || ev === "done") return ev;
+      if (ev.error) {
+        // Algunos proveedores (p. ej. Gemini) avisan la saturación DENTRO del stream con estado 200.
+        const st = ev.error.status;
+        const cls = st ? classifyHttpError(st) : "retryable";
+        throw new ProviderError(st || 503, cls === "fatal" && BUSY_TEXT.test(ev.error.message) ? "retryable" : cls, `El proveedor avisó un error${st ? ` ${st}` : ""}.`);
+      }
+      if (ev.delta) stopTimer();
+      return ev;
+    };
+    for (;;) {
+      let chunk: Awaited<ReturnType<typeof reader.read>>;
+      try { chunk = await race(reader.read()); } catch (e) { if (timedOut) { reader.cancel().catch(() => undefined); throw tooSlow(); } throw e; }
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        const ev = handle(parseSseLine(line));
+        if (ev === "done") return;
+        if (ev) yield ev;
+      }
+    }
+    const tail = handle(parseSseLine(buffer.trim()));
+    if (tail && tail !== "done") yield tail;
+  } finally {
+    stopTimer();
+    opts.signal?.removeEventListener("abort", onAbort);
   }
-  const tail = parseSseLine(buffer.trim());
-  if (tail && tail !== "done") yield tail;
 }
 
 export function parseSseLine(line: string): StreamEvent | "done" | null {
@@ -59,6 +102,11 @@ export function parseSseLine(line: string): StreamEvent | "done" | null {
   if (payload === "[DONE]") return "done";
   try {
     const json = JSON.parse(payload);
+    const err = json?.error ?? (Array.isArray(json) ? json[0]?.error : undefined);
+    if (err && typeof err === "object") {
+      const code = Number(err.code ?? err.status);
+      return { error: { status: Number.isFinite(code) && code >= 100 && code < 600 ? code : 0, message: String(err.message ?? err.status ?? "").slice(0, 300) } };
+    }
     const delta: unknown = json?.choices?.[0]?.delta?.content;
     const u = json?.usage;
     const ev: StreamEvent = {};

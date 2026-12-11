@@ -1,5 +1,12 @@
 # Estado del proyecto Mon IA (v1.6.11)
 
+## Novedades v1.6.14 — Respaldo de modelos cuando uno se satura
+- ✅ Si el modelo principal de un Mon-* (primera fila en «Modelos») está saturado, llega a su límite o no empieza a responder en 20 s, responde su respaldo (las filas siguientes) sin mostrar error. Antes, un 429 de un modelo pausaba TODO el proveedor, así que un respaldo del mismo proveedor (p. ej. Gemini con otro Gemini) nunca respondía.
+- ✅ La pausa ahora es por modelo: 429 respeta el Retry-After (1 min si no lo da); 503/500/sin respuesta, 30 s. Mientras tanto las siguientes personas van directo al respaldo. Se ve en «Consumo» como «en pausa hasta…».
+- ✅ Detecta la saturación avisada dentro del stream con HTTP 200 (Gemini) y los 400 con texto de saturación. Claves malas (401/403) o modelos inexistentes (404) no se toman como saturación.
+- ✅ Orden: principal → sus respaldos → los demás modelos Mon del plan. Cada modelo se prueba una sola vez por mensaje (sin vueltas).
+- ✅ Pruebas: 5 unitarias nuevas y 7 de extremo a extremo nuevas en `tests/fallback.e2e.test.ts` (emulador de Firestore).
+
 ## Novedades v1.6 — //adminMon// y panel sin redeploy
 - ✅ `//adminMon//` en el chat abre el panel (frase una vez por dispositivo, 30 días; nunca se envía a la IA).
 - ✅ Claves de API guardadas en el panel (`secrets/providers`, ilegible para cualquier navegador; Vercel tiene prioridad). Frase del panel guardada solo como huella SHA-256.

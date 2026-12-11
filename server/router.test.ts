@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  classifyHttpError, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
+  classifyHttpError, cooldownKey, cooldownMsFor, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
   type ProviderConfig, type Usage
 } from "./router.js";
 import { effectivePlan, hasMonCode, modelsForPlan } from "./plans.js";
@@ -94,5 +94,33 @@ describe("visión multimodal", () => {
     expect(routeSupportsVision({ providerId: "p", modelId: "m", supportsVision: false }, true)).toBe(false);
     expect(routeSupportsVision({ providerId: "p", modelId: "m", supportsVision: true }, true)).toBe(true);
     expect(routeSupportsVision({ providerId: "p", modelId: "m" }, false)).toBe(true);
+  });
+});
+
+describe("respaldo: pausa por modelo", () => {
+  it("un modelo en pausa no frena a otro del mismo proveedor", () => {
+    const p = { ...ok, id: "gemini", modelCooldowns: { [cooldownKey("gemini-3.5-flash-lite")]: NOW + 60_000 } };
+    expect(evaluateRoute(p, { providerId: "gemini", modelId: "gemini-3.5-flash-lite" }, zero, NOW)).toMatchObject({ ok: false, reason: "cooldown", retryAtMs: NOW + 60_000 });
+    expect(evaluateRoute(p, { providerId: "gemini", modelId: "gemini-2.5-flash" }, zero, NOW).ok).toBe(true);
+  });
+  it("la pausa vencida ya no bloquea", () => {
+    const p = { ...ok, modelCooldowns: { [cooldownKey("m")]: NOW - 1 } };
+    expect(evaluateRoute(p, route, zero, NOW).ok).toBe(true);
+  });
+  it("cuánto se pausa según el fallo", () => {
+    expect(cooldownMsFor("quota", 429)).toBe(60_000);
+    expect(cooldownMsFor("quota", 429, 7)).toBe(7_000);
+    expect(cooldownMsFor("retryable", 503)).toBe(30_000);
+    expect(cooldownMsFor("fatal", 400)).toBe(0);
+    expect(cooldownMsFor("fatal", 401)).toBe(0);
+  });
+  it("la clave no rompe con puntos ni barras", () => {
+    expect(cooldownKey("gemini-3.5-flash-lite")).toBe("gemini-3_5-flash-lite");
+    expect(cooldownKey("meta/llama:free")).toBe("meta_llama_free");
+  });
+  it("detecta errores dentro del stream (Gemini con estado 200)", () => {
+    expect(parseSseLine('data: {"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}'))
+      .toEqual({ error: { status: 503, message: "The model is overloaded. Please try again later." } });
+    expect(parseSseLine('data: [{"error":{"code":429,"message":"Resource exhausted"}}]')).toEqual({ error: { status: 429, message: "Resource exhausted" } });
   });
 });

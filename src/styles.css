@@ -680,3 +680,4 @@ button.ghost{border-radius:9px}
 .pres-editor-stage canvas{display:block;max-width:100%;height:auto;cursor:grab;touch-action:none;outline:1px dashed #0006}.pres-editor-stage canvas:active{cursor:grabbing}
 .pres-editor input[type=range]{display:block;width:100%;margin-top:6px}
 .pres-editor-sample{display:flex;align-items:center;gap:12px;margin-top:6px;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.badge.soft{background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted)}

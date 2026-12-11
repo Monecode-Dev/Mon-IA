@@ -17,7 +17,25 @@ export interface ProviderConfig {
   limits: QuotaLimits;
   status?: "ok" | "disabled_billing" | "error";
   cooldownUntilMs?: number | null;
+  /** Pausa por MODELO (clave: cooldownKey(modelId)). Un modelo saturado no frena a los demás del mismo proveedor. */
+  modelCooldowns?: Record<string, number> | null;
   baseUrl?: string;
+}
+
+/** Clave segura para guardar la pausa de un modelo dentro del documento del proveedor. */
+export function cooldownKey(modelId: string): string {
+  return modelId.replace(/[^a-zA-Z0-9-]/g, "_").slice(0, 120);
+}
+
+/**
+ * Cuánto se pausa un modelo después de un fallo por saturación (0 = no se pausa).
+ * 429 respeta el Retry-After del proveedor (1 min si no lo da); 503/500 o «tardó demasiado» pausan 30 s,
+ * así las siguientes personas van directo al respaldo en vez de esperar al modelo saturado.
+ */
+export function cooldownMsFor(cls: ErrorClass, status: number, retryAfterSec?: number): number {
+  if (cls === "quota") return Math.min(Math.max(retryAfterSec ?? 60, 5), 3600) * 1000;
+  if (cls === "retryable") return 30_000;
+  return status === 0 ? 15_000 : 0;
 }
 
 export interface Route {
@@ -71,6 +89,8 @@ export function evaluateRoute(p: ProviderConfig, route: Route, usage: Usage, now
   // Sin límites declarados no podemos garantizar que respetamos la cuota: no se usa.
   if (!hasAnyLimit(p.limits)) return { ok: false, reason: "sin_limites" };
   if (p.cooldownUntilMs && p.cooldownUntilMs > nowMs) return { ok: false, reason: "cooldown", retryAtMs: p.cooldownUntilMs };
+  const modelPause = p.modelCooldowns?.[cooldownKey(route.modelId)];
+  if (typeof modelPause === "number" && modelPause > nowMs) return { ok: false, reason: "cooldown", retryAtMs: modelPause };
   const { rpm, rpd, tpd } = p.limits;
   if (rpm && usage.minuteRequests >= rpm) return { ok: false, reason: "limite_rpm", retryAtMs: (Math.floor(nowMs / 60000) + 1) * 60000 };
   if (rpd && usage.requests >= rpd) return { ok: false, reason: "limite_rpd", retryAtMs: nextUtcMidnight(nowMs) };

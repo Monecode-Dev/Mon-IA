@@ -121,16 +121,17 @@ function ModelMap() {
     try { await setDoc(doc(db, "config", "modelMap"), { routes, updatedAt: serverTimestamp() }); setMsg("Asignación guardada."); } catch { setMsg("No se pudo guardar."); }
   }
   return <div>
-    <div className="notice">Cada nombre Mon-* es comercial: aquí lo conectas a modelos reales. Solo puedes elegir identificadores que el proveedor devolvió al «Verificar». Marca «Visión probada» únicamente después de comprobar que ese modelo realmente acepta imágenes; las solicitudes con imágenes solo se envían a rutas marcadas. El orden es el de prioridad.</div>
+    <div className="notice">Cada nombre Mon-* es comercial: aquí lo conectas a modelos reales. Solo puedes elegir identificadores que el proveedor devolvió al «Verificar». Marca «Visión probada» únicamente después de comprobar que ese modelo realmente acepta imágenes; las solicitudes con imágenes solo se envían a rutas marcadas. El orden es el de prioridad: la primera fila es el modelo <b>principal</b> y las siguientes son sus <b>respaldos</b>. Si el principal está saturado, llega a su límite o tarda más de 20 s en empezar, Mon IA pasa solo al respaldo sin mostrar error, y ese modelo queda en pausa unos segundos para que las siguientes personas vayan directo al respaldo.</div>
     {ALL_MODELS.map(m => <div className="panel" key={m}><h3>{m}</h3>
       {(routes[m] ?? []).map((r, i) => <div className="row" key={i}>
+        <span className={`badge ${i === 0 ? "" : "soft"}`}>{i === 0 ? "Principal" : `Respaldo ${i}`}</span>
         <select value={r.providerId} onChange={e => set(m, (routes[m] ?? []).map((x, j) => j === i ? { providerId: e.target.value, modelId: "" } : x))}>
           <option value="">Proveedor…</option>{providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <select value={r.modelId} onChange={e => set(m, (routes[m] ?? []).map((x, j) => j === i ? { ...x, modelId: e.target.value, supportsVision: false } : x))}>
           <option value="">Modelo verificado…</option>{(providers.find(p => p.id === r.providerId)?.models ?? []).map(id => <option key={id} value={id}>{id}</option>)}</select>
         <label className="check"><input type="checkbox" checked={r.supportsVision === true} onChange={e => set(m, (routes[m] ?? []).map((x, j) => j === i ? { ...x, supportsVision: e.target.checked } : x))}/> Visión probada</label>
         <button className="ghost small" onClick={() => set(m, (routes[m] ?? []).filter((_, j) => j !== i))} aria-label="Quitar"><X size={14}/></button></div>)}
-      <button className="secondary small" onClick={() => set(m, [...(routes[m] ?? []), { providerId: "", modelId: "" }])}>+ Añadir alternativa</button></div>)}
+      <button className="secondary small" onClick={() => set(m, [...(routes[m] ?? []), { providerId: "", modelId: "" }])}>{(routes[m] ?? []).length ? "+ Añadir respaldo" : "+ Añadir modelo principal"}</button></div>)}
     <div className="row"><button className="primary" onClick={() => void save()}>Guardar asignación</button></div>{msg && <div className="notice">{msg}</div>}
   </div>;
 }

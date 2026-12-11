@@ -58,12 +58,13 @@ export default function UsageAdmin({ onOpenUserChats }: { onOpenUserChats: (uid:
       {!pairs.size && <p className="muted tiny">Todavía no hay modelos asignados ni consumo registrado.</p>}
       {[...pairs.values()].map(({ providerId, modelId }) => {
         const p = providers.find(x => x.id === providerId); const u = usageOf(providerId, modelId);
-        const cooldown = p?.cooldownUntilMs;
+        const modelPause = p?.modelCooldowns?.[modelId.replace(/[^a-zA-Z0-9-]/g, "_").slice(0, 120)] ?? 0;
+        const cooldown = Math.max(p?.cooldownUntilMs ?? 0, modelPause) || null;
         const monNames = ALL_MODELS.filter(m => (routes[m] ?? []).some(r => r.providerId === providerId && r.modelId === modelId));
         return <div key={`${providerId}|${modelId}`} className="search-hit">
           <div><b>{p?.name ?? providerId}</b> · <code>{modelId}</code>
             {p && !p.enabled && <span className="badge bad">inactivo</span>}{p?.status === "disabled_billing" && <span className="badge bad">bloqueado por cobro</span>}
-            {cooldown && cooldown > now ? <span className="badge bad">en pausa hasta {new Date(cooldown).toLocaleTimeString("es-GT", { timeStyle: "short" })}</span> : null}</div>
+            {cooldown && cooldown > now ? <span className="badge bad" title="Estaba saturado: mientras tanto responde su respaldo.">en pausa hasta {new Date(cooldown).toLocaleTimeString("es-GT", { timeStyle: "medium" })}</span> : null}</div>
           <div className="muted tiny">{monNames.length ? `Usado por: ${monNames.join(", ")}` : "No asignado a ningún Mon-*"}</div>
           <div className="row">
             <Meter label="Solicitudes hoy" used={u?.requests ?? 0} max={p?.limits.rpd}/>

@@ -8,7 +8,7 @@ import {
   modelsForPlan, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  cooldownKey, cooldownMsFor, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
   type ProviderConfig, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
@@ -161,7 +161,8 @@ async function reserveProvider(p: ProviderConfig, route: Route, nowMs: number): 
 function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): ProviderConfig {
   return {
     id, enabled: d.enabled === true, freeTierConfirmed: d.freeTierConfirmed === true, requiresBilling: d.requiresBilling === true,
-    limits: d.limits ?? {}, status: d.status ?? "ok", cooldownUntilMs: typeof d.cooldownUntilMs === "number" ? d.cooldownUntilMs : null, baseUrl: d.baseUrl
+    limits: d.limits ?? {}, status: d.status ?? "ok", cooldownUntilMs: typeof d.cooldownUntilMs === "number" ? d.cooldownUntilMs : null,
+    modelCooldowns: d.modelCooldowns && typeof d.modelCooldowns === "object" ? d.modelCooldowns as Record<string, number> : null, baseUrl: d.baseUrl
   };
 }
 
@@ -288,10 +289,16 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
           // 402: el proveedor pide pago. Se bloquea para siempre hasta revisión manual.
           await db.doc(`aiProviders/${route.providerId}`).update({ status: "disabled_billing", enabled: false });
           await audit("provider_auto_disabled_billing", "system", { providerId: route.providerId });
-        } else if (e.cls === "quota") {
-          const until = Date.now() + (e.retryAfterSec ?? 60) * 1000;
-          await db.doc(`aiProviders/${route.providerId}`).update({ cooldownUntilMs: until });
-          retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);
+        }
+      }
+      // Saturado (429, 503, sin respuesta a tiempo…): se pausa SOLO este modelo, no todo el proveedor,
+      // para que su respaldo (aunque sea del mismo proveedor, p. ej. otro Gemini) responda de inmediato.
+      if (!started) {
+        const pauseMs = e instanceof ProviderError ? cooldownMsFor(e.cls, e.status, e.retryAfterSec) : cooldownMsFor("retryable", 0);
+        if (pauseMs > 0) {
+          const until = Date.now() + pauseMs;
+          await db.doc(`aiProviders/${route.providerId}`).set({ modelCooldowns: { [cooldownKey(route.modelId)]: until } }, { merge: true }).catch(() => undefined);
+          if (e instanceof ProviderError && e.cls === "quota") retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);
         }
       }
       const status = e instanceof ProviderError ? e.status : 0;
@@ -305,7 +312,7 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
     }
     const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
     await db.doc(`providerUsage/${modelKey(route.providerId, route.modelId)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true });
-    if (mon !== opts.model) console.warn("Respaldo automático", opts.model, "→", mon, route.providerId);
+    if (skipped.length) console.warn("Respaldo automático", opts.model, "→", mon, `${route.providerId}/${route.modelId}`, "| saltados:", skipped.join("; "));
     return { answer, provider: route.providerId, modelId: route.modelId, monModel: mon };
   }
   // Ningún proveedor pudo responder: se devuelve el mensaje y NUNCA se usa uno de pago.

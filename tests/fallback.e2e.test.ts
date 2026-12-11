@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getFirestore } from "firebase-admin/firestore";
 
-process.env.GROQ_API_KEY = "gsk_test"; process.env.CEREBRAS_API_KEY = "csk_test";
+process.env.GROQ_API_KEY = "gsk_test"; process.env.GEMINI_API_KEY = "gem_test"; process.env.MON_FIRST_TOKEN_MS = "300"; process.env.CEREBRAS_API_KEY = "csk_test";
 const h = await import("../server/handlers.js");
 const db = getFirestore();
 const user = (data: unknown, uid = "resp1") => ({ auth: { uid, token: { firebase: { sign_in_provider: "google.com" } } }, data } as never);
@@ -10,12 +10,21 @@ const sink = { sendChunk: () => true };
 const sse = (text: string) => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
 const provider = (baseUrl: string) => ({ name: baseUrl, baseUrl, capability: "texto", enabled: true, freeTierConfirmed: true, requiresBilling: false, status: "ok", limits: { rpd: 1000 }, models: [] });
 let n = 0; const newChatId = () => `chatResp${Date.now()}${n++}`.slice(0, 30);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  // Cada prueba empieza sin pausas de modelos que dejó la anterior.
+  await Promise.all(["groq", "cerebras", "gemini"].map(id => db.doc(`aiProviders/${id}`).update({ modelCooldowns: {} })));
+});
 
 beforeAll(async () => {
   await db.doc("aiProviders/groq").set(provider("https://groq.test/v1"));
   await db.doc("aiProviders/cerebras").set(provider("https://cerebras.test/v1"));
-  await db.doc("config/modelMap").set({ routes: { "Mon-5.5": [{ providerId: "groq", modelId: "llama-a" }], "Mon-5.3-flash": [{ providerId: "cerebras", modelId: "llama-b" }] } });
+  await db.doc("aiProviders/gemini").set(provider("https://gemini.test/v1beta/openai"));
+  // Mon-6.3-smart: principal y respaldo del MISMO proveedor (como Gemini-3.5-flash-lite con su respaldo en el panel).
+  await db.doc("config/modelMap").set({ routes: {
+    "Mon-5.5": [{ providerId: "groq", modelId: "llama-a" }], "Mon-5.3-flash": [{ providerId: "cerebras", modelId: "llama-b" }],
+    "Mon-6.3-smart": [{ providerId: "gemini", modelId: "gemini-3.5-flash-lite" }, { providerId: "gemini", modelId: "gemini-2.5-flash" }]
+  } });
 });
 function fake(groq: number | string, cerebras: number | string) {
   const hits: string[] = [];
@@ -59,5 +68,74 @@ describe("respaldo automático del chat", () => {
     await expect(h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "hola", model: "Mon-5.5" }, "resp2"), sink))
       .rejects.toMatchObject({ code: "resource-exhausted", details: { kind: "providers" } });
     await db.doc("aiProviders/groq").update({ cooldownUntilMs: 0 });
+  });
+});
+
+// Respaldo dentro del mismo modelo Mon (filas «Principal» y «Respaldo 1» del panel), aunque ambos sean de Gemini.
+describe("respaldo configurado del modelo (mismo proveedor)", () => {
+  const MAIN = "gemini-3.5-flash-lite"; const BACKUP = "gemini-2.5-flash";
+  function gem(main: () => Response | Promise<Response>) {
+    const hits: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (!url.includes("gemini.test")) { hits.push("otro"); return sse("otro modelo"); }
+      const model = JSON.parse(String(init.body)).model as string; hits.push(model);
+      if (model === MAIN) {
+        const r = main();
+        return r instanceof Promise ? r : r;
+      }
+      return sse("Hola desde el respaldo de Gemini");
+    }));
+    return hits;
+  }
+  const send = (uid: string) => h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "hola", model: "Mon-6.3-smart" }, uid), sink) as Promise<{ provider: string; model: string }>;
+
+  it("429 en el principal: responde el respaldo de Gemini y el principal queda en pausa solo él", async () => {
+    const hits = gem(() => new Response('{"error":{"code":429}}', { status: 429, headers: { "retry-after": "40" } }));
+    const r = await send("gem1");
+    expect(hits).toEqual([MAIN, BACKUP]);
+    expect(r.model).toBe(BACKUP);
+    const g = (await db.doc("aiProviders/gemini").get()).data()!;
+    expect(g.cooldownUntilMs ?? 0).toBeLessThan(Date.now()); // el proveedor entero NO se pausa
+    expect(g.modelCooldowns["gemini-3_5-flash-lite"]).toBeGreaterThan(Date.now() + 30_000);
+    // La siguiente persona va directo al respaldo, sin esperar al saturado.
+    const hits2 = gem(() => sse("no debería"));
+    const r2 = await send("gem2");
+    expect(hits2).toEqual([BACKUP]); expect(r2.model).toBe(BACKUP);
+  });
+  it("503 «overloaded» pasa al respaldo", async () => {
+    const hits = gem(() => new Response('{"error":{"code":503,"message":"The model is overloaded."}}', { status: 503 }));
+    expect((await send("gem3")).model).toBe(BACKUP);
+    expect(hits).toEqual([MAIN, BACKUP]);
+  });
+  it("saturación avisada dentro del stream (HTTP 200) pasa al respaldo", async () => {
+    const hits = gem(() => new Response('data: {"error":{"code":503,"message":"The model is overloaded. Please try again later."}}\n\n', { status: 200, headers: { "content-type": "text/event-stream" } }));
+    expect((await send("gem4")).model).toBe(BACKUP);
+    expect(hits).toEqual([MAIN, BACKUP]);
+  });
+  it("400 con texto de saturación pasa al respaldo; 400 normal no pausa", async () => {
+    const hits = gem(() => new Response('{"error":{"code":400,"message":"Resource exhausted, try again later"}}', { status: 400 }));
+    expect((await send("gem5")).model).toBe(BACKUP);
+    expect(hits).toEqual([MAIN, BACKUP]);
+  });
+  it("si el principal no empieza a responder a tiempo, responde el respaldo", async () => {
+    const hits = gem(() => new Promise<Response>(() => undefined)); // nunca contesta
+    const t = Date.now();
+    expect((await send("gem6")).model).toBe(BACKUP);
+    expect(hits).toEqual([MAIN, BACKUP]);
+    expect(Date.now() - t).toBeLessThan(5000);
+  });
+  it("una clave mala (401) no se toma como saturación ni pausa el modelo", async () => {
+    gem(() => new Response("bad key", { status: 401 }));
+    expect((await send("gem7")).model).toBe(BACKUP);
+    const g = (await db.doc("aiProviders/gemini").get()).data()!;
+    expect(g.modelCooldowns?.["gemini-3_5-flash-lite"] ?? 0).toBeLessThan(Date.now());
+  });
+  it("si el principal y su respaldo fallan, sigue con otro modelo del plan y nunca da vueltas", async () => {
+    const hits: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      hits.push(JSON.parse(String(init.body)).model); return new Response("x", { status: 503 });
+    }));
+    await expect(send("gem8")).rejects.toMatchObject({ code: "resource-exhausted" });
+    expect(hits).toEqual([MAIN, BACKUP, "llama-a", "llama-b"]); // primero su respaldo, luego los otros modelos del plan; cada uno una sola vez
   });
 });
