@@ -185,7 +185,7 @@ export default function App() {
         {tab === "settings" && <SettingsView user={user} profile={profile} theme={theme} setTheme={setTheme} prefs={prefs} setPrefs={setPrefs} usage={usage} reloadUsage={loadUsage} isAdmin={isAdmin} aiMode={aiMode} setAiMode={setAiMode}/>}
       </div>}
     </main>
-    {pres.active && pres.showQrButton && !presOpen && <button className="pres-fab" onClick={() => setPresOpen(true)} aria-label="Mostrar el código QR para probar Mon IA"><QrCode size={18}/> Pruébalo</button>}
+    {pres.active && pres.showQrButton && !pres.showBand && !presOpen && <button className="pres-fab" onClick={() => setPresOpen(true)} aria-label="Mostrar el código QR para probar Mon IA"><QrCode size={18}/> Pruébalo</button>}
     {pres.active && presOpen && <PresentationScreen p={pres} onClose={() => setPresOpen(false)}/>}
     <Suspense fallback={null}>
       {gate === "phrase" && <AdminGate onOpen={() => { rememberAdmin(user?.uid); setGate("panel"); }} onClose={() => setGate("closed")}/>}

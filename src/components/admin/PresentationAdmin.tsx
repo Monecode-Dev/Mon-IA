@@ -64,7 +64,7 @@ export default function PresentationAdmin() {
     <div className="panel"><h3>Modo presentación</h3>
       <Toggle on={p.active} set={v => up({ active: v })} label="Activar modo presentación" help={live.active ? "Ahora mismo está ACTIVO para todos." : "Ahora mismo está apagado: nadie lo ve."}/>
       <Toggle on={p.showBand} set={v => up({ showBand: v })} label="Franja con logos arriba de la app" help="Logos, título y créditos en todas las pantallas."/>
-      <Toggle on={p.showQrButton} set={v => up({ showQrButton: v })} label="Botón «Pruébalo» con el QR" help="Un botón flotante que abre el QR en grande."/>
+      <Toggle on={p.showQrButton} set={v => up({ showQrButton: v })} label="Botón «Pruébalo» con el QR" help="Abre el QR en grande. Va en la franja; si apagas la franja, queda flotando en la pantalla."/>
     </div>
 
     <div className="panel"><h3>Logos</h3>

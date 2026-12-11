@@ -29,7 +29,7 @@ export function PresentationBand({ p, onOpen }: { p: Presentation; onOpen: () =>
     <Logo src={p.logo1}/>
     <div className="pres-band-text"><b>{p.title}</b>{p.subtitle.trim() && <span>{p.subtitle}</span>}{lines.length > 0 && <small>{lines.join(" · ")}</small>}</div>
     <Logo src={p.logo2}/>
-    <button className="secondary small" onClick={onOpen} title="Mostrar el código QR en grande"><QrCode size={15}/> Pruébalo</button>
+    {p.showQrButton && <button className="secondary small" onClick={onOpen} title="Mostrar el código QR en grande"><QrCode size={15}/> Pruébalo</button>}
   </div>;
 }
 
