@@ -23,13 +23,14 @@ const Logo = ({ src, big }: { src: string; big?: boolean }) => src ? <span class
 const credits = (p: Presentation) => [p.madeBy.trim() && `Elaborado por ${p.madeBy.trim()}`, p.presentedTo.trim() && `Presentado a ${p.presentedTo.trim()}`].filter(Boolean) as string[];
 
 /** Franja arriba de la app con los dos logos y los créditos. */
-export function PresentationBand({ p, onOpen }: { p: Presentation; onOpen: () => void }) {
+export function PresentationBand({ p, onOpen, onTry }: { p: Presentation; onOpen: () => void; onTry?: () => void }) {
   const lines = credits(p);
   return <div className="pres-band" role="banner">
     <Logo src={p.logo1}/>
     <div className="pres-band-text"><b>{p.title}</b>{p.subtitle.trim() && <span>{p.subtitle}</span>}{lines.length > 0 && <small>{lines.join(" · ")}</small>}</div>
     <Logo src={p.logo2}/>
     {p.showQrButton && <button className="secondary small" onClick={onOpen} title="Mostrar el código QR en grande"><QrCode size={15}/> Pruébalo</button>}
+    {onTry && <button className="primary small" onClick={onTry} title="Probar todas las funciones sin crear una cuenta">Probar sin cuenta</button>}
   </div>;
 }
 

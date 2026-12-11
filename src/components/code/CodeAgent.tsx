@@ -9,6 +9,7 @@ import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } f
 import { runCheck } from "../../lib/codeCheck";
 import { wantsAppAi } from "../../lib/appAi";
 import { FileCards, bundleHtml } from "../FileCards";
+import { notify } from "../../lib/notify";
 import type { ProjectFile } from "../../lib/files";
 import Markdown from "../Markdown";
 import Mascot from "../Mascot";
@@ -158,6 +159,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     const ok = !lastCheck || !checkFailed(lastCheck);
     setStatus(ok ? `Trabajo terminado ✓ ${lastCheck ? "probado sin errores" : "(sin index.html para probar)"}` : `Terminé, pero la prueba aún muestra ${errs.length ? `${errs.length} error(es)` : "problemas"}. Puedes pedirme que lo revise otra vez.`);
     if (JSON.stringify(start) !== JSON.stringify(cur)) add({ role: "assistant", text: "", undo: start });
+    notify({ kind: "code", title: ok ? "Mon Code terminó tu código" : "Mon Code terminó, con algo por revisar", body: instruction.slice(0, 100), tab: "code" });
   }
 
   // ── Modo «revisar antes de aplicar» (el de siempre) ──
@@ -171,6 +173,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     const warn = failed.length ? `\n\n⚠️ No pude aplicar ${failed.length} cambio(s): ${failed.slice(0, 3).join("; ")}` : "";
     add({ role: "assistant", text: (notes || (changes.length ? "Listo. Revisa los cambios." : reply)) + warn, ...(proposed.length ? { files: proposed, project: Object.entries(merged).map(([path, content]) => ({ path, content, lang: path.split(".").pop() ?? "" })) } : {}) });
     if (changes.length) setReview({ notes, changes, accepted: changes.map(c => c.path), instruction, fix }); else setStatus("Trabajo terminado");
+    notify({ kind: "code", title: changes.length ? "Mon Code tiene tu código listo para revisar" : "Mon Code respondió", body: instruction.slice(0, 100), tab: "code" });
   }
   async function applyReview() {
     if (!review) return;

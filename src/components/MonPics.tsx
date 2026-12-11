@@ -10,6 +10,7 @@ import { db } from "../lib/firebase";
 import { call } from "../lib/api";
 import { usePublicConfig } from "../lib/publicConfig";
 import VoiceButton from "./VoiceButton";
+import { notify } from "../lib/notify";
 
 interface Pic { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [
@@ -53,7 +54,7 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
     const p = prompt.trim(); if (p.length < 3 || busy) return;
     const extra = STYLES.find(s => s[0] === style)?.[1];
     setBusy(true); setError(null);
-    try { await call.generatePicture(extra ? `${p}, ${extra}` : p, undefined, photo ? { image: photo, strength } : undefined, model); setPhoto(""); if (model === "Mon-2.4-Picture-Edit") setModel("Mon-2.4-Picture"); loadUsage(); }
+    try { await call.generatePicture(extra ? `${p}, ${extra}` : p, undefined, photo ? { image: photo, strength } : undefined, model); setPhoto(""); if (model === "Mon-2.4-Picture-Edit") setModel("Mon-2.4-Picture"); loadUsage(); notify({ kind: "pics", title: "Tu imagen de Mon Pics está lista", body: p.slice(0, 100), tab: "pics" }); }
     catch (e) { setError(e); loadUsage(); } finally { setBusy(false); }
   }
 

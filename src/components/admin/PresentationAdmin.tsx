@@ -67,6 +67,20 @@ export default function PresentationAdmin() {
       <Toggle on={p.showQrButton} set={v => up({ showQrButton: v })} label="Botón «Pruébalo» con el QR" help="Abre el QR en grande. Va en la franja; si apagas la franja, queda flotando en la pantalla."/>
     </div>
 
+    <div className="panel"><h3>Probar sin cuenta (demostración)</h3>
+      <Toggle on={p.guestFull} set={v => up({ guestFull: v })} label="Dejar que quien no tiene cuenta use todo"
+        help={live.active && live.guestFull ? "Ahora mismo está ENCENDIDO: los invitados pueden usar todo con su cupo." : "Apagado: sin cuenta solo se puede chatear con Mon-5.5, como siempre."}/>
+      <p className="tiny muted">Solo funciona mientras el modo presentación está activo. Aparece el botón «Probar sin cuenta» y los invitados pueden usar el chat con todos los modelos, Mon Duet, Mon Code, Mon Pics, Mon Stickys y el Sandbox. Al apagarlo vuelven al chat limitado al instante.</p>
+      <div className="grid2">
+        <label className="field">Plan que se presta<select value={p.guestPlan} onChange={e => up({ guestPlan: e.target.value as Presentation["guestPlan"] })}>
+          <option value="max">Max (todo)</option><option value="coding">Coding (incluye Mon Code)</option><option value="pro">Pro</option></select></label>
+        <label className="field">Mensajes por persona al día<input type="number" min={1} max={500} value={p.guestMessages} onChange={e => up({ guestMessages: Number(e.target.value) })}/></label>
+        <label className="field">Imágenes por persona al día<input type="number" min={0} max={50} value={p.guestImages} onChange={e => up({ guestImages: Number(e.target.value) })}/></label>
+        <label className="field">Tope de mensajes de todos los invitados al día<input type="number" min={10} max={20000} value={p.guestPerDay} onChange={e => up({ guestPerDay: Number(e.target.value) })}/></label>
+      </div>
+      <p className="tiny muted">El tope total cuida que la demostración no gaste toda la cuota gratuita de la IA. Las imágenes también respetan el tope diario de Mon Pics.</p>
+    </div>
+
     <div className="panel"><h3>Logos</h3>
       <p className="tiny muted">Hasta 2 logos (por ejemplo, el de Mon IA y el de la municipalidad). Al subir una imagen puedes recortarla, acercarla y quitarle el fondo blanco antes de ponerla. «Editar» sirve para retocar un logo que ya está puesto.</p>
       <div className="grid2">{(["logo1", "logo2"] as const).map((k, i) => <div key={k} className="pres-logo-edit">

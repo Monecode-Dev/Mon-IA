@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Trash2, X, Cpu } from "lucide-react";
+import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Target, Trash2, X, Cpu } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
@@ -10,6 +10,8 @@ interface Props {
   user: User | null; localMode: boolean; tab: Tab; setTab: (t: Tab) => void; open: boolean; close: () => void;
   chats: ChatMeta[]; activeId: string | null; onSelect: (id: string) => void; onNew: () => void;
   onRename: (id: string, title: string) => void; onDelete: (id: string) => void; onLogin: () => void; onLogout: () => void;
+  /** Abre una conversación nueva con Mon Duet (asistente personal). */
+  onDuet?: () => void; duetActive?: boolean;
 }
 
 export default function Sidebar(p: Props) {
@@ -30,6 +32,7 @@ export default function Sidebar(p: Props) {
       <button className="primary full" onClick={() => { p.onNew(); p.setTab("chat"); p.close(); }}><Plus size={16}/> Nueva conversación</button>
       <nav>
         {nav("chat", <MessageSquare size={17}/>, "Chat")}
+        {p.onDuet && !p.localMode && <button className={p.duetActive && p.tab === "chat" ? "nav duet active" : "nav duet"} onClick={() => { p.onDuet!(); p.close(); }} title="Tu asistente personal"><Target size={17}/><span>Mon Duet</span></button>}
         {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
         {nav("sandbox", <FlaskConical size={17}/>, "Sandbox de IA")}

@@ -20,7 +20,7 @@ import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffo
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
-import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
+import { AGENT_LIMITS, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 
@@ -217,6 +217,42 @@ async function refundGuestMessage(uid: string, ip: string, nowMs: number) {
     db.doc(`guestIp/${ipHash(ip || "?")}_d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true })
   ]);
 }
+
+// ── Modo demostración (presentación): el administrador lo enciende para que los invitados usen todo ──
+type Demo = PublicConfig["demo"];
+/** Configuración de demostración si la persona entró sin cuenta y el modo está encendido; si no, null. */
+async function demoFor(request: CallableRequest): Promise<Demo | null> {
+  if (!isGuest(request)) return null;
+  const { demo } = await appConfig();
+  return demo.enabled ? demo : null;
+}
+/** Acceso de un invitado en demostración: el plan elegido en el panel, con cupo propio de mensajes e imágenes. */
+async function demoAccess(demo: Demo): Promise<{ plan: PlanId; unlimited: boolean; limits: PlanLimits }> {
+  const base = (await loadPlanLimits())[demo.plan];
+  return { plan: demo.plan, unlimited: false, limits: { ...base, messagesPerDay: demo.messages, messagesPerMonth: demo.messages, unlimitedMessages: false, imagesPerDay: demo.images, maxOutputTokens: Math.min(base.maxOutputTokens, 6144) } };
+}
+/** Tope diario entre TODOS los invitados de la demostración (cuida la cuota gratuita de los proveedores). */
+async function reserveDemoGlobal(demo: Demo, nowMs: number): Promise<boolean> {
+  const ref = db.doc(`demoUsage/d${dayKey(nowMs)}`);
+  return db.runTransaction(async tx => {
+    const used = Number((await tx.get(ref)).data()?.messages ?? 0);
+    if (used >= demo.perDay) return false;
+    tx.set(ref, { day: dayKey(nowMs), messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return true;
+  });
+}
+const refundDemoGlobal = (nowMs: number) => db.doc(`demoUsage/d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true });
+/** Cuenta un mensaje de un invitado en demostración (cupo propio + tope global). */
+async function reserveDemoMessage(uid: string, demo: Demo, limits: PlanLimits, nowMs: number): Promise<ReserveResult & { global?: boolean }> {
+  const r = await reserveUserMessage(uid, limits, nowMs, false);
+  if (!r.ok) return r;
+  if (!(await reserveDemoGlobal(demo, nowMs))) { await refundUserMessage(uid, nowMs).catch(() => undefined); return { ok: false, day: r.day - 1, month: r.month - 1, global: true }; }
+  return r;
+}
+const demoLimitError = (global: boolean | undefined, usage?: UsageSummary) => global
+  ? new HttpsError("resource-exhausted", "La demostración llegó a su límite de hoy. Inicia sesión con Google (es gratis) para seguir usando Mon IA.", { kind: "guest_limit" })
+  : new HttpsError("resource-exhausted", "Usaste los mensajes de la demostración. Inicia sesión con Google (es gratis) para seguir usando Mon IA.", { kind: "guest_limit", ...(usage ? { usage } : {}) });
+
 function readImage(v: unknown): string {
   if (v === undefined || v === null || v === "") return "";
   if (typeof v !== "string" || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) throw new HttpsError("invalid-argument", "La imagen no es válida (usa JPG, PNG o WebP).");
@@ -328,7 +364,7 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
  */
 async function generateReply(opts: {
   chatRef: FirebaseFirestore.DocumentReference; model: string; limits: PlanLimits; displayName: unknown; nowMs: number;
-  effort?: Effort; agent?: Pick<Agent, "name" | "instructions"> | null; onDelta?: (delta: string) => unknown; onStatus?: (status: string) => unknown;
+  effort?: Effort; agent?: (Pick<Agent, "name" | "instructions"> & { builtIn?: boolean }) | null; onDelta?: (delta: string) => unknown; onStatus?: (status: string) => unknown;
   /** Otros modelos Mon del plan que pueden responder si el elegido está saturado. */
   fallbackModels?: string[];
 }): Promise<ReplyResult> {
@@ -388,8 +424,11 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const guest = isGuest(request);
   const nowMs = Date.now();
   const cfg = await appConfig();
+  // Modo demostración: el invitado usa Mon IA como si tuviera cuenta (con su propio cupo).
+  const demo = guest && cfg.demo.enabled ? cfg.demo : null;
+  const limitedGuest = guest && !demo;
   if (cfg.maintenance.active && request.auth?.token.admin !== true) throw new HttpsError("unavailable", cfg.maintenance.message, { kind: "maintenance" });
-  if (guest && !cfg.guests.enabled) throw new HttpsError("unauthenticated", "Inicia sesión con Google para chatear.", { kind: "login_required" });
+  if (limitedGuest && !cfg.guests.enabled) throw new HttpsError("unauthenticated", "Inicia sesión con Google para chatear.", { kind: "login_required" });
   const data = request.data ?? {};
   const action = ["send", "regenerate", "edit"].includes(data.action) ? (data.action as "send" | "regenerate" | "edit") : "send";
   const model = str(data.model, 60) || DEFAULT_MODEL;
@@ -399,15 +438,15 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const u = userSnap.data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
   const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
-  const access = resolveAccess({
+  const access = demo ? await demoAccess(demo) : resolveAccess({
     isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true,
     plan: userPlan, planLimits: (await loadPlanLimits())[userPlan]
   });
-  if (guest && model !== DEFAULT_MODEL) throw new HttpsError("permission-denied", `Sin cuenta solo puedes usar ${DEFAULT_MODEL}. Inicia sesión con Google para elegir otros modelos.`);
+  if (limitedGuest && model !== DEFAULT_MODEL) throw new HttpsError("permission-denied", `Sin cuenta solo puedes usar ${DEFAULT_MODEL}. Inicia sesión con Google para elegir otros modelos.`);
   if (!modelsForPlan(access.plan).includes(model)) throw new HttpsError("permission-denied", `El modelo ${model} no está incluido en tu plan.`, { kind: "plan_required" });
-  const limits = guest ? { ...access.limits, maxInputChars: Math.min(access.limits.maxInputChars, 4000) } : access.limits;
+  const limits = limitedGuest ? { ...access.limits, maxInputChars: Math.min(access.limits.maxInputChars, 4000) } : access.limits;
   const effort: Effort = isEffort(data.effort) ? data.effort : DEFAULT_EFFORT;
-  if (!effortsForPlan(guest ? "free" : access.plan).includes(effort)) throw new HttpsError("permission-denied", `El esfuerzo «${effort}» necesita el plan ${minPlanForEffort(effort) === "max" ? "Max" : "Pro"} o superior.`, { kind: "plan_required" });
+  if (!effortsForPlan(limitedGuest ? "free" : access.plan).includes(effort)) throw new HttpsError("permission-denied", `El esfuerzo «${effort}» necesita el plan ${minPlanForEffort(effort) === "max" ? "Max" : "Pro"} o superior.`, { kind: "plan_required" });
 
   // Preparar la conversación
   let chatRef: FirebaseFirestore.DocumentReference;
@@ -443,9 +482,10 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
 
   // Sandbox: IA personalizada. En una conversación existente manda la IA con la que se creó.
   const agentId = str(isNew ? data.agentId : chatData?.agentId, 40);
-  const agent = agentId ? await loadAgent(uid, agentId) : null;
+  const builtIn = agentId ? builtInAgent(agentId) : null;
+  const agent = builtIn ?? (agentId ? await loadAgent(uid, agentId) : null);
   if (agentId && !agent) throw new HttpsError("not-found", "Esa IA personalizada ya no existe. Abre una conversación nueva.", { kind: "agent_missing" });
-  if (agent && guest) throw new HttpsError("unauthenticated", "Inicia sesión para usar tus IA personalizadas.", { kind: "login_required" });
+  if (agent && !builtIn && limitedGuest) throw new HttpsError("unauthenticated", "Inicia sesión para usar tus IA personalizadas.", { kind: "login_required" });
 
   // //learn// (o ///Learn-New///): enseñar a Mon IA. Solo con cuenta; solo el propietario puede volverlo canon.
   const learn = action === "send" ? parseLearnCommand(text) : null;
@@ -466,7 +506,12 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   // Cuota del usuario (antes de tocar datos)
   let guestLeft: number | undefined;
   let usage: UsageSummary | undefined;
-  if (guest) {
+  if (demo) {
+    const reserved = await reserveDemoMessage(uid, demo, limits, nowMs);
+    usage = usageSummary(limits, reserved.day, reserved.month, false, nowMs);
+    if (!reserved.ok) throw demoLimitError(reserved.global, usage);
+    guestLeft = Math.max(0, demo.messages - reserved.day);
+  } else if (guest) {
     const g = await reserveGuestMessage(uid, request.ip ?? "", nowMs);
     if (!g.ok) throw new HttpsError("resource-exhausted", `Usaste tus ${(await appConfig()).guests.messages} mensajes sin cuenta. Inicia sesión con Google (es gratis) para seguir chateando.`, { kind: "guest_limit" });
     guestLeft = g.left;
@@ -516,7 +561,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       return { chatId: chatRef.id, messageId: saved.id, provider: "", model: "", proposalId: pRef.id, ...(usage ? { usage } : {}) };
     }
     const reply = await generateReply({
-      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, fallbackModels: modelsForPlan(guest ? "free" : access.plan),
+      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
       onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
     });
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
@@ -525,7 +570,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     await chatRef.update(patch);
     return { chatId: chatRef.id, ...reply, ...(guest ? { guestLeft } : {}), ...(usage ? { usage } : {}) };
   } catch (e) {
-    await (guest ? refundGuestMessage(uid, request.ip ?? "", nowMs) : refundUserMessage(uid, nowMs)).catch(() => undefined);
+    await (demo ? Promise.all([refundUserMessage(uid, nowMs), refundDemoGlobal(nowMs)]) : guest ? refundGuestMessage(uid, request.ip ?? "", nowMs) : refundUserMessage(uid, nowMs)).catch(() => undefined);
     if (isNew && !(e instanceof HttpsError && e.code === "unavailable")) await db.recursiveDelete(chatRef).catch(() => undefined);
     throw e;
   }
@@ -564,12 +609,14 @@ export const getMyUsage = onCall(async request => {
   const [d, m, limits] = await Promise.all([
     db.doc(`userUsage/${uid}_d${dayKey(nowMs)}`).get(), db.doc(`userUsage/${uid}_m${monthKey(nowMs)}`).get(), loadPlanLimits()
   ]);
-  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: limits[userPlan] });
+  const demo = await demoFor(request);
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: limits[userPlan] });
   return {
+    ...(demo ? { demo: true } : {}),
     plan: access.plan, planExpiresAtMs: tsMs(u.planExpiresAt), limits: access.limits, unlimited: access.unlimited,
     messagesToday: Number(d.data()?.messages ?? 0), messagesThisMonth: Number(m.data()?.messages ?? 0), models: modelsForPlan(access.plan),
     usage: usageSummary(access.limits, Number(d.data()?.messages ?? 0), Number(m.data()?.messages ?? 0), access.unlimited, nowMs),
-    ...(isGuest(request) ? { guestLeft: Math.max(0, (await appConfig()).guests.messages - Number((await db.doc(`userUsage/${uid}_guest`).get()).data()?.messages ?? 0)) } : {})
+    ...(demo ? { guestLeft: Math.max(0, demo.messages - Number(d.data()?.messages ?? 0)) } : isGuest(request) ? { guestLeft: Math.max(0, (await appConfig()).guests.messages - Number((await db.doc(`userUsage/${uid}_guest`).get()).data()?.messages ?? 0)) } : {})
   };
 });
 
@@ -813,7 +860,7 @@ export const adminTakeover = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300,
   const wanted = str(snap.data()?.model, 60);
   const model = modelsForPlan(access.plan).includes(wanted) ? wanted : DEFAULT_MODEL;
   try {
-    const ag = snap.data()?.agentId ? await loadAgent(uid, String(snap.data()!.agentId)) : null;
+    const ag = snap.data()?.agentId ? (builtInAgent(String(snap.data()!.agentId)) ?? await loadAgent(uid, String(snap.data()!.agentId))) : null;
     await generateReply({ chatRef, model, limits: access.limits, displayName: u.displayName, nowMs, agent: ag, fallbackModels: modelsForPlan(access.plan) });
     await chatRef.update({ updatedAt: FieldValue.serverTimestamp() });
     return { active: false, answered: true };
@@ -858,12 +905,13 @@ const MAX_CODE_CHARS = 60_000;
 
 export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async (request, response) => {
   const uid = requireAuth(request);
-  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para usar Mon Code.", { kind: "login_required" });
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para usar Mon Code.", { kind: "login_required" });
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
   const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
-  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   if (!hasMonCode(access.plan)) throw new HttpsError("permission-denied", "Mon Code está incluido en los planes Coding y Max.", { kind: "plan_required" });
   if (!(await appConfig()).code.agent && request.auth?.token.admin !== true) throw featureOff("El agente de Mon Code");
   const model = str(request.data?.model, 60) || "Mon-6.8-Code";
@@ -897,8 +945,9 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
     optimizar: "Prioriza rendimiento, accesibilidad, seguridad y mantenibilidad sin alterar el comportamiento esperado."
   };
 
-  const reserved = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited);
+  const reserved = demo ? await reserveDemoMessage(uid, demo, access.limits, nowMs) : await reserveUserMessage(uid, access.limits, nowMs, access.unlimited);
   const usage = usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs);
+  if (!reserved.ok && demo) throw demoLimitError((reserved as { global?: boolean }).global, usage);
   if (!reserved.ok) throw new HttpsError("resource-exhausted", "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null, usage });
   const projectText = files.length
     ? `Archivos actuales del proyecto (${files.length}):\n${files.map((f: { path: string; content: string }) => `\`\`\`${f.path.split(".").pop()}:${f.path}\n${f.content}\n\`\`\``).join("\n")}\n\n`
@@ -922,6 +971,7 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
     return { text: r.answer, provider: r.provider, model: r.modelId, usage };
   } catch (e) {
     await refundUserMessage(uid, nowMs).catch(() => undefined);
+    if (demo) await refundDemoGlobal(nowMs).catch(() => undefined);
     if (e instanceof PartialAnswer) throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Vuelve a intentarlo.", { kind: "partial" });
     throw e;
   }
@@ -949,7 +999,8 @@ async function recordImageAttempts(attempts: Attempt[]): Promise<void> {
 
 export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => {
   const uid = requireAuth(request);
-  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para crear imágenes con Mon Pics.", { kind: "login_required" });
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear imágenes con Mon Pics.", { kind: "login_required" });
   const icfg = await appConfig();
   if (!icfg.images.enabled) throw featureOff("Mon Pics");
   if (request.data?.kind === "sticker" && !icfg.images.stickys) throw featureOff("Mon Stickys");
@@ -976,7 +1027,7 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
   const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
-  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   const perDay = Math.max(0, Number(access.limits.imagesPerDay ?? 0));
   const day = dayKey(nowMs);
   const uRef = db.doc(`userUsage/${uid}_img${day}`); const gRef = db.doc(`imageUsage/d${day}`);
@@ -1042,10 +1093,11 @@ export const getPicsUsage = onCall(async request => {
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
-  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const demo = await demoFor(request);
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   const used = Number((await db.doc(`userUsage/${uid}_img${dayKey(nowMs)}`).get()).data()?.images ?? 0);
   const c = await appConfig();
-  return { perDay: access.limits.imagesPerDay, used, enabled: c.images.enabled && !!(await cfConfig()) && !isGuest(request), stickys: c.images.stickys };
+  return { perDay: access.limits.imagesPerDay, used, enabled: c.images.enabled && !!(await cfConfig()) && (!isGuest(request) || !!demo), stickys: c.images.stickys };
 });
 
 // ── Panel: modelos de Mon Pics (normal + respaldos) ──
@@ -1537,11 +1589,12 @@ async function loadAgent(uid: string, id: string): Promise<Agent | null> {
 }
 export const saveAgent = onCall(async request => {
   const uid = requireAuth(request);
-  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para crear tu propia IA.", { kind: "login_required" });
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear tu propia IA.", { kind: "login_required" });
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
-  const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   let a: Agent;
   try { a = sanitizeAgent(request.data?.agent, modelsForPlan(access.plan)); } catch (e) { throw new HttpsError("invalid-argument", (e as Error).message); }
   const col = db.collection(`users/${uid}/agents`);
@@ -1572,7 +1625,7 @@ const MAX_PICS = 300;
 /** Guarda una copia editada en la galería (sin gastar cupo de IA: la edición se hizo en el navegador). */
 export const savePicture = onCall(async request => {
   const uid = requireAuth(request);
-  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para guardar imágenes.", { kind: "login_required" });
+  if (isGuest(request) && !(await demoFor(request))) throw new HttpsError("unauthenticated", "Inicia sesión para guardar imágenes.", { kind: "login_required" });
   const image = readImage(request.data?.image);
   if (!image) throw new HttpsError("invalid-argument", "Falta la imagen.");
   const col = db.collection(`users/${uid}/pics`);
@@ -1686,7 +1739,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
     payerIsAdmin = await isAdminUid(payer);
   } else {
     payer = requireAuth(request);
-    if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para probar la IA de tu proyecto.", { kind: "login_required" });
+    if (isGuest(request) && !(await demoFor(request))) throw new HttpsError("unauthenticated", "Inicia sesión para probar la IA de tu proyecto.", { kind: "login_required" });
     model = str(data.model, 60); appName = str(data.appName, 60);
     payerIsAdmin = request.auth?.token.admin === true;
   }
@@ -1694,7 +1747,8 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   const u = (await db.doc(`users/${payer}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", appId ? "La IA de esta app no está disponible." : "Tu cuenta está suspendida.");
   const plan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
-  const access = resolveAccess({ isAdmin: payerIsAdmin, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  const previewDemo = appId ? null : await demoFor(request);
+  const access = previewDemo ? await demoAccess(previewDemo) : resolveAccess({ isAdmin: payerIsAdmin, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
   const planModels = modelsForPlan(access.plan);
   if (!isAppAiModel(model, planModels)) throw new HttpsError("permission-denied", appId
     ? `La IA de esta app usa ${model}, que ya no está en el plan de su creador.`
@@ -1733,7 +1787,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
 /** Modelo de la IA de cada proyecto de Mon Code (users/{uid} no se toca: se guarda aparte, solo lo escribe el servidor). */
 export const codeAiModel = onCall(async request => {
   const uid = requireAuth(request);
-  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión.", { kind: "login_required" });
+  if (isGuest(request) && !(await demoFor(request))) throw new HttpsError("unauthenticated", "Inicia sesión.", { kind: "login_required" });
   const projectId = str(request.data?.projectId, 40);
   if (!/^[A-Za-z0-9]{10,40}$/.test(projectId)) throw new HttpsError("invalid-argument", "Proyecto no válido.");
   const ref = db.doc(`codeAiModels/${uid}`);
@@ -1742,7 +1796,8 @@ export const codeAiModel = onCall(async request => {
   if (model) {
     const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
     const nowMs = Date.now(); const plan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
-    const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+    const demo = await demoFor(request);
+    const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
     if (!isAppAiModel(model, modelsForPlan(access.plan))) throw new HttpsError("permission-denied", `El modelo ${model} no está en tu plan.`, { kind: "plan_required" });
   }
   await ref.set({ projects: { [projectId]: model || FieldValue.delete() }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });

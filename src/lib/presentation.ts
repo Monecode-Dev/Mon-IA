@@ -15,11 +15,18 @@ export interface Presentation {
   logo1: string; logo2: string;
   /** A dónde lleva el QR. Vacío = la dirección donde está abierta la app. */
   qrUrl: string; qrLabel: string;
+  /** Modo demostración: quien entra sin cuenta puede usar todo (chat, Mon Code, Mon Pics, Sandbox…) con un cupo propio. */
+  guestFull: boolean;
+  /** Plan que se presta a los invitados durante la demostración. */
+  guestPlan: "pro" | "coding" | "max";
+  /** Mensajes por invitado al día, imágenes por invitado al día y tope total de mensajes de todos los invitados al día. */
+  guestMessages: number; guestImages: number; guestPerDay: number;
 }
 export const DEFAULT_PRESENTATION: Presentation = {
   active: false, showBand: true, showQrButton: true,
   title: "Mon IA", subtitle: "", madeBy: "Monecode", presentedTo: "Municipalidad de Villanueva",
-  logo1: "/brand/mon-ia-logo.webp", logo2: "", qrUrl: "", qrLabel: "Escanea el código y prueba Mon IA"
+  logo1: "/brand/mon-ia-logo.webp", logo2: "", qrUrl: "", qrLabel: "Escanea el código y prueba Mon IA",
+  guestFull: false, guestPlan: "max", guestMessages: 40, guestImages: 5, guestPerDay: 1500
 };
 
 /** Imagen aceptada: https://… o una ruta de la propia app (/brand/…, /api/libraryImage?id=…). */
@@ -33,6 +40,7 @@ export const safeLink = (v: unknown): string => {
 };
 const text = (v: unknown, def: string, max: number) => (typeof v === "string" ? v.slice(0, max) : def);
 const flag = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
+const count = (v: unknown, def: number, min: number, max: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def; };
 
 export function mergePresentation(raw: unknown): Presentation {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; const D = DEFAULT_PRESENTATION;
@@ -40,9 +48,13 @@ export function mergePresentation(raw: unknown): Presentation {
     active: flag(r.active, D.active), showBand: flag(r.showBand, D.showBand), showQrButton: flag(r.showQrButton, D.showQrButton),
     title: text(r.title, D.title, 80), subtitle: text(r.subtitle, D.subtitle, 160), madeBy: text(r.madeBy, D.madeBy, 120), presentedTo: text(r.presentedTo, D.presentedTo, 120),
     logo1: "logo1" in r ? safeImage(r.logo1) : D.logo1, logo2: "logo2" in r ? safeImage(r.logo2) : D.logo2,
-    qrUrl: safeLink(r.qrUrl), qrLabel: text(r.qrLabel, D.qrLabel, 120)
+    qrUrl: safeLink(r.qrUrl), qrLabel: text(r.qrLabel, D.qrLabel, 120),
+    guestFull: flag(r.guestFull, D.guestFull), guestPlan: r.guestPlan === "pro" || r.guestPlan === "coding" || r.guestPlan === "max" ? r.guestPlan : D.guestPlan,
+    guestMessages: count(r.guestMessages, D.guestMessages, 1, 500), guestImages: count(r.guestImages, D.guestImages, 0, 50), guestPerDay: count(r.guestPerDay, D.guestPerDay, 10, 20000)
   };
 }
+/** ¿Está encendido el acceso completo sin cuenta? (solo con la presentación activa) */
+export const demoOn = (p: Presentation) => p.active && p.guestFull;
 /** Dirección final del QR. */
 export const qrTarget = (p: Presentation) => p.qrUrl || (typeof window !== "undefined" ? `${window.location.origin}/` : "");
 

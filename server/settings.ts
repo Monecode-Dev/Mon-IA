@@ -16,6 +16,8 @@ export interface PublicConfig {
   guests: { enabled: boolean; messages: number; ipPerDay: number };
   code: { agent: boolean; instructions: string };
   apps: { publish: boolean; /** IA dentro de las apps y juegos de Mon Code (window.MonIA). */ ai: boolean };
+  /** Modo demostración (presentation.guestFull con la presentación activa): los invitados usan todo con límites propios. */
+  demo: { enabled: boolean; plan: "pro" | "coding" | "max"; messages: number; images: number; perDay: number };
 }
 export const DEFAULT_CONFIG: PublicConfig = {
   announcement: { active: false, text: "", level: "info" },
@@ -26,7 +28,8 @@ export const DEFAULT_CONFIG: PublicConfig = {
   images: { enabled: true, stickys: true, perDayGlobal: 150, defaultModel: "Mon-2.4-Picture", promptGuidance: "" },
   guests: { enabled: true, messages: 15, ipPerDay: 30 },
   code: { agent: true, instructions: "" },
-  apps: { publish: true, ai: true }
+  apps: { publish: true, ai: true },
+  demo: { enabled: false, plan: "max", messages: 40, images: 5, perDay: 1500 }
 };
 const num = (v: unknown, def: number, min: number, max: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def; };
 const bool = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
@@ -37,7 +40,7 @@ export function normalizeConfig(raw: unknown, env: Partial<Record<string, string
   const r = (raw ?? {}) as Record<string, Record<string, unknown> | unknown[] | undefined>;
   const o = <T extends object>(k: string) => ((r[k] && !Array.isArray(r[k]) ? r[k] : {}) as Record<string, unknown>) as T & Record<string, unknown>;
   const D = DEFAULT_CONFIG;
-  const a = o<object>("announcement"), m = o<object>("maintenance"), i = o<object>("images"), g = o<object>("guests"), c = o<object>("code"), p = o<object>("apps");
+  const a = o<object>("announcement"), m = o<object>("maintenance"), i = o<object>("images"), g = o<object>("guests"), c = o<object>("code"), p = o<object>("apps"), pr = o<object>("presentation");
   return {
     announcement: { active: bool(a.active, false), text: text(a.text, "", 300), level: (["info", "warn", "ok"] as const).includes(a.level as "info") ? (a.level as "info") : "info" },
     maintenance: { active: bool(m.active, false), message: text(m.message, D.maintenance.message, 300) || D.maintenance.message },
@@ -51,7 +54,12 @@ export function normalizeConfig(raw: unknown, env: Partial<Record<string, string
     images: { enabled: bool(i.enabled, true), stickys: bool(i.stickys, true), perDayGlobal: num(i.perDayGlobal, Number(env.MON_IMAGES_PER_DAY ?? D.images.perDayGlobal), 0, 5000), defaultModel: i.defaultModel === "Mon-2.4-Picture-Edit" ? "Mon-2.4-Picture-Edit" : "Mon-2.4-Picture", promptGuidance: text(i.promptGuidance, "", 1200) },
     guests: { enabled: bool(g.enabled, true), messages: num(g.messages, Number(env.MON_GUEST_MESSAGES ?? D.guests.messages), 0, 200), ipPerDay: num(g.ipPerDay, Number(env.MON_GUEST_IP_PER_DAY ?? D.guests.ipPerDay), 0, 2000) },
     code: { agent: bool(c.agent, true), instructions: text(c.instructions, "", 3000) },
-    apps: { publish: bool(p.publish, true), ai: bool(p.ai, true) }
+    apps: { publish: bool(p.publish, true), ai: bool(p.ai, true) },
+    demo: {
+      enabled: bool(pr.active, false) && bool(pr.guestFull, false),
+      plan: (["pro", "coding", "max"] as const).includes(pr.guestPlan as "max") ? (pr.guestPlan as "max") : D.demo.plan,
+      messages: num(pr.guestMessages, D.demo.messages, 1, 500), images: num(pr.guestImages, D.demo.images, 0, 50), perDay: num(pr.guestPerDay, D.demo.perDay, 10, 20000)
+    }
   };
 }
 

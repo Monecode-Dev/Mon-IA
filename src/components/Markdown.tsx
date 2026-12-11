@@ -5,6 +5,7 @@ import { Check, Copy, ImagePlus } from "lucide-react";
 import PollWidget from "./PollWidget";
 import InteractionCard from "./InteractionCard";
 import type { SpecialInteraction } from "../lib/publicConfig";
+import { plainMath } from "../lib/plainMath";
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [done, setDone] = useState(false);
@@ -49,5 +50,5 @@ export default function Markdown({ text, onAction, onGenerateImage }: { text: st
         }
         return lang || code.includes("\n") ? <CodeBlock lang={lang ?? ""} code={code}/> : <code className="inline">{children as ReactNode}</code>;
       }
-    }}>{text}</ReactMarkdown></div>;
+    }}>{plainMath(text)}</ReactMarkdown></div>;
 }

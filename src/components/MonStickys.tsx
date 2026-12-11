@@ -7,6 +7,7 @@ import { db } from "../lib/firebase";
 import { call } from "../lib/api";
 import { ANIMS, cutout, drawFrame, exportGif, exportStill, loadImage, outline, type AnimId, type Caption } from "../lib/sticker";
 import VoiceButton from "./VoiceButton";
+import { notify } from "../lib/notify";
 
 interface Sticker { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [["Kawaii", "cute kawaii style"], ["Pixel art", "pixel art style"], ["Caricatura", "cartoon style"], ["Emoji 3D", "3D emoji style, glossy"], ["Anime", "anime chibi style"], ["Graffiti", "street graffiti style"]];
@@ -37,7 +38,7 @@ function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
   async function create() {
     const p = prompt.trim(); if (p.length < 3 || busy) return;
     setBusy(true); setError(null);
-    try { const extra = STYLES.find(s => s[0] === style)?.[1]; await call.generatePicture(extra ? `${p}, ${extra}` : p, "sticker"); setPrompt(""); }
+    try { const extra = STYLES.find(s => s[0] === style)?.[1]; await call.generatePicture(extra ? `${p}, ${extra}` : p, "sticker"); setPrompt(""); notify({ kind: "stickys", title: "Tu sticker está listo", body: p.slice(0, 100), tab: "stickys" }); }
     catch (e) { setError(e); } finally { setBusy(false); loadUsage(); }
   }
   async function fromPhoto(f: File) {

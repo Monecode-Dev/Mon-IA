@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { call, streamChat } from "../lib/api";
+import { notify } from "../lib/notify";
 import type { ChatMessage, ChatMeta, UsageSummary } from "../lib/types";
 import { readLocalAlias, type AiMode } from "../lib/monLocal";
 import { phoneModelById, readPhoneModel } from "../lib/phoneLocal";
@@ -70,7 +71,13 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     setError(null); setSending(true); setStreaming(""); setStatus("Analizando solicitud");
     abort.current = new AbortController();
     try {
-      const r = await streamChat(req, d => { setStatus(""); setStreaming(s => s + d); }, abort.current.signal, setStatus);
+      let text = "";
+      const r = await streamChat(req, d => { text += d; setStatus(""); setStreaming(s => s + d); }, abort.current.signal, setStatus);
+      // Aviso si la persona cambió de pestaña o minimizó mientras la IA respondía.
+      if (r && !("pending" in r && r.pending)) {
+        const body = (text || ("localAnswer" in r ? String(r.localAnswer || "") : "")).replace(/[#*_`>\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
+        notify({ kind: "reply", title: "La IA ya respondió", body, tab: "chat", onlyWhenHidden: true });
+      }
       if ("guestLeft" in r && typeof r.guestLeft === "number") setGuestLeft(r.guestLeft);
       if ("usage" in r && r.usage) setUsage(r.usage);
       return r;
