@@ -79,7 +79,15 @@ export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], r
   if (total > 25 * 1024 * 1024) throw new Error("El proyecto es demasiado grande para un ZIP (máximo 25 MB).");
   const { default: JSZip } = await import("jszip");
   const zip = new JSZip(); const base = root ? zip.folder(root)! : zip;
-  for (const f of files) { const p = safePath(f.path); if (!p) continue; base.file(p, convert && CONVERTED.has(extOf(p)) ? await convert(f) : f.content); }
+  for (const f of files) {
+    const p = safePath(f.path); if (!p) continue;
+    if (!convert || !CONVERTED.has(extOf(p))) { base.file(p, f.content); continue; }
+    // Si un archivo no se puede convertir (por ejemplo, el audio), el ZIP sale igual con su texto.
+    try {
+      const b = await convert(f);
+      base.file(b.type.includes("wav") && extOf(p) === "mp3" ? p.replace(/\.mp3$/i, ".wav") : p, b);
+    } catch { base.file(`${p}.txt`, f.content); }
+  }
   return zip.generateAsync({ type: "blob", compression: "DEFLATE" });
 }
 /** Lee un ZIP (para importar proyectos). Ignora rutas peligrosas y archivos binarios o enormes. */
