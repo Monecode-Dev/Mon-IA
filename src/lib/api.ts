@@ -80,6 +80,10 @@ export const call = {
   adminTestImageModel: async (d: { model: string; task: ImageTask; prompt?: string; image?: string; mask?: string }) =>
     (await fn<typeof d, ImageTestResult>("adminTestImageModel")(d)).data,
   adminReply: (d: { uid: string; chatId: string; text: string; attachments?: Attachment[] }) => fn<typeof d, { messageId: string }>("adminReply")(d),
+  supportRequest: (d: { area: string; chatId?: string; errorCode?: string; errorMessage?: string; note?: string }) => post<{ ok: true; id: string; repeat: boolean }>("supportRequest", d),
+  supportPending: () => post<{ open: number; tickets: { id: string; name: string; area: string; errorMessage: string; note: string; lastAtMs: number; repeats: number }[] }>("supportPending", {}),
+  supportUpdate: (d: { id: string; status: "open" | "resolved" }) => post<{ ok: true }>("supportUpdate", d),
+  supportCompensate: (d: { ticketId?: string; uid?: string; plan: string; minutes: number }) => post<{ ok: true; untilMs: number }>("supportCompensate", d),
   reviewPayment: (d: { requestId: string; decision: "confirmed" | "rejected"; approvedPlan?: string; amountReceivedQ?: number; note?: string }) =>
     fn<typeof d, { ok: true }>("reviewManualPayment")(d)
 };

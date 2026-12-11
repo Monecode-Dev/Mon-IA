@@ -8,7 +8,7 @@ export interface Plan { id: PlanId; name: string; monthlyPriceQ: number; models:
 
 export interface UserProfile {
   displayName?: string; username?: string; photoURL?: string; email?: string;
-  plan?: PlanId; planExpiresAt?: Timestamp | null; suspended?: boolean;
+  plan?: PlanId; planExpiresAt?: Timestamp | null; compPlan?: PlanId; compExpiresAt?: Timestamp | null; suspended?: boolean;
   settings?: { theme?: "system" | "dark" | "light" }; unlimited?: boolean; role?: "admin";
 }
 export interface Attachment { name: string; url: string; type: string; size: number; kind: "image" | "audio" | "video" | "file" }
@@ -54,6 +54,6 @@ export interface UsageSummary {
 }
 export interface MyUsage {
   usage?: UsageSummary;
-  plan: PlanId; planExpiresAtMs: number | null; unlimited?: boolean; guestLeft?: number; messagesToday: number; messagesThisMonth: number; models: string[];
+  plan: PlanId; planExpiresAtMs: number | null; unlimited?: boolean; guestLeft?: number; demo?: boolean; supportMember?: boolean; messagesToday: number; messagesThisMonth: number; models: string[];
   limits: { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages?: boolean };
 }

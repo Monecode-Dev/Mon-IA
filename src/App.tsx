@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Maximize, Menu, Minimize, Moon, Shield, Sun, WifiOff } from "lucide-react";
 import { firebaseConfigured } from "./lib/firebase";
 import { call } from "./lib/api";
@@ -18,6 +18,8 @@ import { Megaphone, QrCode, Sparkles, Wrench } from "lucide-react";
 import { demoOn, usePresentation } from "./lib/presentation";
 import { useNotices } from "./lib/notices";
 import { notify } from "./lib/notify";
+import { useSupportAlerts } from "./lib/supportAlerts";
+import type { AdminTab } from "./components/AdminPanel";
 import { MON_DUET_AGENT, MON_DUET_ID } from "./lib/monDuet";
 import { NoticeBanners, NotificationBell, Toasts, useNoticeAlerts } from "./components/Notices";
 import { PresentationBand, PresentationScreen } from "./components/Presentation";
@@ -101,9 +103,13 @@ export default function App() {
   const actor = demoGuest ? rawUser : user;
   const notices = useNotices();
   useNoticeAlerts(notices.notices, notices.loaded);
+  // «Ayuda y soporte»: tocar el aviso abre el panel en esa pestaña (solo el administrador).
+  const [adminTab, setAdminTab] = useState<AdminTab | undefined>(undefined);
+  const openSupportRef = useRef<() => void>(() => undefined);
+  openSupportRef.current = () => { if (!isAdmin) return; setAdminTab("support"); setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); };
   // Abrir la pestaña indicada al tocar una notificación (en la página o desde el sistema).
   useEffect(() => {
-    const open = (t: unknown) => { if (typeof t === "string" && t in TITLES) setTab(t as Tab); };
+    const open = (t: unknown) => { if (t === "support") openSupportRef.current(); else if (typeof t === "string" && t in TITLES) setTab(t as Tab); };
     const onEv = (e: Event) => open((e as CustomEvent).detail);
     const onSw = (e: MessageEvent) => { if (e.data && e.data.type === "mon-open-tab") open(e.data.tab); };
     window.addEventListener("mon-open-tab", onEv);
@@ -111,7 +117,7 @@ export default function App() {
     const q = new URLSearchParams(window.location.search).get("tab"); if (q) open(q);
     return () => { window.removeEventListener("mon-open-tab", onEv); navigator.serviceWorker?.removeEventListener("message", onSw); };
   }, []);
-  const openTab = (t: string) => { if (t in TITLES) setTab(t as Tab); };
+  const openTab = (t: string) => { if (t === "support") openSupportRef.current(); else if (t in TITLES) setTab(t as Tab); };
 
   const plan = isAdmin ? "max" : demoGuest ? pres.guestPlan : (planActive(profile) ?? "free"); // el administrador usa todos los modelos
   const now = useNow();
@@ -130,7 +136,9 @@ export default function App() {
   const activeChat = chats.chats.find(c => c.id === chats.activeId);
   const chatAgent = activeChat?.agentId ? { id: activeChat.agentId, name: activeChat.agentName ?? "IA personalizada", emoji: activeChat.agentEmoji ?? "🤖", color: "", description: "", starters: [] } : chats.activeId ? null : agent;
   // Uso de mensajes: se carga al entrar para avisar antes de llegar al límite.
-  useEffect(() => { if (user) call.getMyUsage().then(u => { if (u.usage) chats.setUsage(u.usage); }).catch(() => undefined); else chats.setUsage(null); }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [supportMember, setSupportMember] = useState(false);
+  useEffect(() => { setSupportMember(false); if (user) call.getMyUsage().then(u => { if (u.usage) chats.setUsage(u.usage); setSupportMember(u.supportMember === true); }).catch(() => undefined); else chats.setUsage(null); }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  useSupportAlerts({ isAdmin, member: supportMember, uid: user?.uid ?? null });
   useEffect(() => { if (guest && (chats.guestLeft === null || demo)) call.getMyUsage().then(u => { if (typeof u.guestLeft === "number") chats.setGuestLeft(u.guestLeft); }).catch(() => undefined); }, [guest, demo]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadUsage = useCallback(() => { if (user) call.getMyUsage().then(setUsage).catch(() => setUsage(null)); else setUsage(null); }, [user]);
   useEffect(() => { if (tab === "settings") loadUsage(); }, [tab, loadUsage]);
@@ -173,14 +181,18 @@ export default function App() {
   async function startDemo() { try { setAuthError(null); await ensureUser(); } catch (e) { setAuthError(e); } }
   /** En las funciones: si la demostración está activa y aún no hay sesión, entra como invitado; si no, inicia sesión. */
   const loginOrDemo = () => { if (demo && !rawUser) void startDemo(); else void doLogin(); };
-  const openDuet = () => { setAgent(MON_DUET_AGENT); chats.setActiveId(null); setTab("chat"); if (allowedEfforts.includes("alto")) setEffort("alto"); };
+  const duetLocked = !isAdmin && plan === "free";
+  const openDuet = () => {
+    if (duetLocked) { setTab("plans"); notify({ kind: "info", title: "Mon Duet está en los planes Pro, Coding y Max", body: "Elige uno de esos planes para usar a tu asistente personal." }); return; }
+    setAgent(MON_DUET_AGENT); chats.setActiveId(null); setTab("chat"); if (allowedEfforts.includes("alto")) setEffort("alto");
+  };
   const firstName = (user?.displayName ?? "").split(" ")[0];
 
   return <div className="app-shell">
     <Sidebar user={user} localMode={(aiMode === "computer" || aiMode === "phone")} tab={tab} setTab={setTab} open={drawer} close={() => setDrawer(false)}
       chats={chats.chats} activeId={chats.activeId} onSelect={chats.setActiveId} onNew={() => chats.setActiveId(null)}
       onRename={(id, t) => void chats.rename(id, t)} onDelete={id => void chats.remove(id)} onLogin={() => void doLogin()} onLogout={() => void logout()}
-      onDuet={openDuet} duetActive={chatAgent?.id === MON_DUET_ID} onLeaveDuet={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }}/>
+      onDuet={openDuet} duetLocked={duetLocked} duetActive={chatAgent?.id === MON_DUET_ID} onLeaveDuet={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }}/>
     <main className="main">
       <header className="topbar">
         <button className="ghost menu-btn" onClick={() => setDrawer(true)} aria-label="Abrir menú"><Menu size={20}/></button>
@@ -203,7 +215,7 @@ export default function App() {
       {!ready ? <div className="content-view"><p className="muted">Cargando…</p></div> : <div className="view-anim" key={tab}>
         {tab === "chat" && <ChatView uid={actor?.uid ?? null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); notify({ kind: "pics", title: "Tu imagen está lista", body: prompt.slice(0, 90), tab: "chat", onlyWhenHidden: true }); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { localStorage.setItem("mon-code-current", id); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} onCommand={runCommand} usage={chats.usage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
           sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={chats.send} onRegenerate={() => void chats.regenerate()}
-          onEdit={(id, t) => void chats.edit(id, t)} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
+          onEdit={(id, t) => void chats.edit(id, t)} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
           initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`}/>}
         {tab === "code" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonCode uid={actor?.uid ?? null} plan={plan} dark={resolvedTheme === "dark"} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "pics" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonPics uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
@@ -222,7 +234,7 @@ export default function App() {
     {pres.active && presOpen && <PresentationScreen p={pres} onClose={() => setPresOpen(false)}/>}
     <Suspense fallback={null}>
       {gate === "phrase" && <AdminGate onOpen={() => { rememberAdmin(user?.uid); setGate("panel"); }} onClose={() => setGate("closed")}/>}
-      {gate === "panel" && <AdminPanel onClose={() => setGate("closed")}/>}
+      {gate === "panel" && <AdminPanel initialTab={adminTab} onClose={() => { setGate("closed"); setAdminTab(undefined); }}/>}
     </Suspense>
   </div>;
 }

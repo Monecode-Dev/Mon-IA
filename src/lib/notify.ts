@@ -2,7 +2,7 @@
 // (solo si la persona las activa). Todo vive en este dispositivo; no se envía nada a ningún servidor.
 import { useEffect, useState } from "react";
 
-export type NotifKind = "aviso" | "reply" | "code" | "pics" | "stickys" | "info";
+export type NotifKind = "aviso" | "reply" | "code" | "pics" | "stickys" | "support" | "info";
 export interface Notif { id: string; kind: NotifKind; title: string; body: string; atMs: number; read: boolean; tab?: string }
 interface Toast { id: string; kind: NotifKind; title: string; body: string; tab?: string }
 

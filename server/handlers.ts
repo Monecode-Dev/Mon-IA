@@ -4,7 +4,7 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError, defineSecret, onCall, type CallableRequest } from "./shim.js";
 import {
-  ALL_MON_MODELS, DEFAULT_MODEL, DEFAULT_PLAN_LIMITS, PLAN_PRICE_Q, effectivePlan, hasMonCode, isPlanId,
+  ALL_MON_MODELS, DEFAULT_MODEL, DEFAULT_PLAN_LIMITS, PLAN_ORDER, PLAN_PRICE_Q, betterPlan, effectivePlan, hasMonCode, isPlanId,
   modelsForPlan, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
@@ -20,7 +20,7 @@ import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffo
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
-import { AGENT_LIMITS, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
+import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 
@@ -49,6 +49,15 @@ async function audit(action: string, actor: string, data: Record<string, unknown
 }
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const tsMs = (v: unknown): number | null => (v instanceof Timestamp ? v.toMillis() : null);
+/** ¿La compensación del soporte es la que manda ahora? */
+function compActive(u: FirebaseFirestore.DocumentData, nowMs: number): boolean {
+  const comp = effectivePlan(u.compPlan, tsMs(u.compExpiresAt), nowMs);
+  return comp !== "free" && PLAN_ORDER.indexOf(comp) > PLAN_ORDER.indexOf(effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs));
+}
+/** Plan vigente: el plan pagado o, si es mejor, la compensación que dio el soporte (compPlan/compExpiresAt). */
+function userPlanOf(u: FirebaseFirestore.DocumentData, nowMs: number): PlanId {
+  return betterPlan(effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs), effectivePlan(u.compPlan, tsMs(u.compExpiresAt), nowMs));
+}
 
 /** Caché corta en memoria: ahorra lecturas de la cuota gratuita de Firestore (los cambios del panel tardan ≤ 30 s). */
 const configCache = new Map<string, { atMs: number; value: unknown }>();
@@ -437,7 +446,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const userSnap = await db.doc(`users/${uid}`).get();
   const u = userSnap.data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({
     isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true,
     plan: userPlan, planLimits: (await loadPlanLimits())[userPlan]
@@ -486,6 +495,10 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const agent = builtIn ?? (agentId ? await loadAgent(uid, agentId) : null);
   if (agentId && !agent) throw new HttpsError("not-found", "Esa IA personalizada ya no existe. Abre una conversación nueva.", { kind: "agent_missing" });
   if (agent && !builtIn && limitedGuest) throw new HttpsError("unauthenticated", "Inicia sesión para usar tus IA personalizadas.", { kind: "login_required" });
+  // Mon Duet está en los planes Pro, Coding y Max (no en el gratis).
+  if (builtIn && agentId === MON_DUET_ID && PLAN_ORDER.indexOf(access.plan) < PLAN_ORDER.indexOf("pro")) {
+    throw new HttpsError("permission-denied", "Mon Duet está en los planes Pro, Coding y Max. Mejora tu plan para usarlo.", { kind: "plan_required" });
+  }
 
   // //learn// (o ///Learn-New///): enseñar a Mon IA. Solo con cuenta; solo el propietario puede volverlo canon.
   const learn = action === "send" ? parseLearnCommand(text) : null;
@@ -605,7 +618,7 @@ export const getMyUsage = onCall(async request => {
   const uid = requireAuth(request);
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const [d, m, limits] = await Promise.all([
     db.doc(`userUsage/${uid}_d${dayKey(nowMs)}`).get(), db.doc(`userUsage/${uid}_m${monthKey(nowMs)}`).get(), loadPlanLimits()
   ]);
@@ -613,7 +626,8 @@ export const getMyUsage = onCall(async request => {
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: limits[userPlan] });
   return {
     ...(demo ? { demo: true } : {}),
-    plan: access.plan, planExpiresAtMs: tsMs(u.planExpiresAt), limits: access.limits, unlimited: access.unlimited,
+    plan: access.plan, planExpiresAtMs: compActive(u, nowMs) ? tsMs(u.compExpiresAt) : tsMs(u.planExpiresAt), limits: access.limits, unlimited: access.unlimited,
+    ...(await isSupportMember(request) ? { supportMember: true } : {}),
     messagesToday: Number(d.data()?.messages ?? 0), messagesThisMonth: Number(m.data()?.messages ?? 0), models: modelsForPlan(access.plan),
     usage: usageSummary(access.limits, Number(d.data()?.messages ?? 0), Number(m.data()?.messages ?? 0), access.unlimited, nowMs),
     ...(demo ? { guestLeft: Math.max(0, demo.messages - Number(d.data()?.messages ?? 0)) } : isGuest(request) ? { guestLeft: Math.max(0, (await appConfig()).guests.messages - Number((await db.doc(`userUsage/${uid}_guest`).get()).data()?.messages ?? 0)) } : {})
@@ -855,7 +869,7 @@ export const adminTakeover = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300,
   const last = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(1).get();
   if (last.empty || last.docs[0].data().role !== "user") return { active: false, answered: false };
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const access = resolveAccess({ isAdmin: false, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   const wanted = str(snap.data()?.model, 60);
   const model = modelsForPlan(access.plan).includes(wanted) ? wanted : DEFAULT_MODEL;
@@ -910,7 +924,7 @@ export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, asy
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   if (!hasMonCode(access.plan)) throw new HttpsError("permission-denied", "Mon Code está incluido en los planes Coding y Max.", { kind: "plan_required" });
   if (!(await appConfig()).code.agent && request.auth?.token.admin !== true) throw featureOff("El agente de Mon Code");
@@ -1026,7 +1040,7 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   const perDay = Math.max(0, Number(access.limits.imagesPerDay ?? 0));
   const day = dayKey(nowMs);
@@ -1092,7 +1106,7 @@ export const getPicsUsage = onCall(async request => {
   const uid = requireAuth(request);
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const demo = await demoFor(request);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   const used = Number((await db.doc(`userUsage/${uid}_img${dayKey(nowMs)}`).get()).data()?.images ?? 0);
@@ -1593,7 +1607,7 @@ export const saveAgent = onCall(async request => {
   if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear tu propia IA.", { kind: "login_required" });
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   let a: Agent;
   try { a = sanitizeAgent(request.data?.agent, modelsForPlan(access.plan)); } catch (e) { throw new HttpsError("invalid-argument", (e as Error).message); }
@@ -1655,7 +1669,7 @@ export const publishApp = onCall(async request => {
   const hasIcons = !!(icons.icon192 && icons.icon512);
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   const nowMs = Date.now();
-  const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const userPlan = userPlanOf(u, nowMs);
   const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   // IA de la app: modelo del plan del creador y tope diario de respuestas (cada una gasta 1 mensaje de su plan).
   const aiModel = str(request.data?.aiModel, 60);
@@ -1746,7 +1760,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   const who = appId ? "del creador de esta app" : "de tu plan";
   const u = (await db.doc(`users/${payer}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", appId ? "La IA de esta app no está disponible." : "Tu cuenta está suspendida.");
-  const plan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const plan = userPlanOf(u, nowMs);
   const previewDemo = appId ? null : await demoFor(request);
   const access = previewDemo ? await demoAccess(previewDemo) : resolveAccess({ isAdmin: payerIsAdmin, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
   const planModels = modelsForPlan(access.plan);
@@ -1795,7 +1809,7 @@ export const codeAiModel = onCall(async request => {
   const model = str(request.data?.model, 60);
   if (model) {
     const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
-    const nowMs = Date.now(); const plan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+    const nowMs = Date.now(); const plan = userPlanOf(u, nowMs);
     const demo = await demoFor(request);
     const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
     if (!isAppAiModel(model, modelsForPlan(access.plan))) throw new HttpsError("permission-denied", `El modelo ${model} no está en tu plan.`, { kind: "plan_required" });
@@ -1941,4 +1955,166 @@ export const transcribe = onCall(async request => {
   }
   const text = String(((await res.json()) as { text?: unknown }).text ?? "").trim().slice(0, 20_000);
   return { text };
+});
+
+// ───────────────────────── Ayuda y soporte ─────────────────────────
+// Las solicitudes se guardan en config/supportQueue (solo el administrador la lee, por las reglas actuales)
+// y la lista de correos que reciben los avisos en config/support (la edita el administrador en el panel).
+const SUPPORT_AREAS = ["chat", "pics", "code", "stickys", "duet", "other"] as const;
+type SupportArea = typeof SUPPORT_AREAS[number];
+const SUPPORT_QUEUE_MAX = 150;
+const SUPPORT_PER_DAY = 10;
+const SUPPORT_REPEAT_MS = 6 * 3600_000;
+const COMP_MAX_MINUTES = 60 * 24 * 31;
+interface SupportTicket {
+  id: string; uid: string; name: string; email: string; guest: boolean; area: SupportArea; chatId: string;
+  errorCode: string; errorMessage: string; note: string; status: "open" | "resolved";
+  createdAtMs: number; lastAtMs: number; repeats: number; resolvedAtMs?: number;
+  compensation?: { plan: PlanId; minutes: number; atMs: number; untilMs: number };
+}
+
+async function supportEmails(): Promise<string[]> {
+  return cached("supportEmails", CACHE_MS, async () => {
+    const raw = (await db.doc("config/support").get()).data()?.emails;
+    return Array.isArray(raw) ? raw.filter((e): e is string => typeof e === "string").map(e => e.trim().toLowerCase()).filter(Boolean) : [];
+  });
+}
+async function isSupportMember(request: CallableRequest): Promise<boolean> {
+  if (request.auth?.token.admin === true) return true;
+  const raw = request.auth?.token.email;
+  const email = typeof raw === "string" ? raw.toLowerCase() : "";
+  if (!email || request.auth?.token.email_verified !== true) return false;
+  return (await supportEmails()).includes(email);
+}
+const supportRef = () => db.doc("config/supportQueue");
+const readTickets = (d: FirebaseFirestore.DocumentData | undefined): SupportTicket[] => (Array.isArray(d?.tickets) ? d!.tickets as SupportTicket[] : []);
+
+/** Una persona pide ayuda al soporte (desde una tarjeta de error). Si ya lo pidió por lo mismo, se suma como «otra vez». */
+export const supportRequest = onCall(async request => {
+  const uid = requireAuth(request);
+  const nowMs = Date.now();
+  const data = request.data ?? {};
+  const area: SupportArea = (SUPPORT_AREAS as readonly string[]).includes(data.area) ? data.area : "other";
+  const chatIdRaw = str(data.chatId, 40);
+  const chatId = /^[A-Za-z0-9]{10,30}$/.test(chatIdRaw) ? chatIdRaw : "";
+  const errorCode = str(data.errorCode, 60);
+  const errorMessage = str(data.errorMessage, 400);
+  const note = str(data.note, 600);
+
+  // Límite diario por persona (evita llenar la cola).
+  const limRef = db.doc(`supportLimits/${uid}_d${dayKey(nowMs)}`);
+  const allowed = await db.runTransaction(async tx => {
+    const n = Number((await tx.get(limRef)).data()?.count ?? 0);
+    if (n >= SUPPORT_PER_DAY) return false;
+    tx.set(limRef, { count: n + 1, at: FieldValue.serverTimestamp() }, { merge: true });
+    return true;
+  });
+  if (!allowed) throw new HttpsError("resource-exhausted", "Ya avisaste al soporte varias veces hoy. Ya tienen tu solicitud y te van a ayudar.", { kind: "support_limit" });
+
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const guest = isGuest(request);
+  const name = str(u.displayName, 60) || str(request.auth?.token.name, 60) || (guest ? "Invitado" : "Usuario");
+  const rawEmail = request.auth?.token.email;
+  const email = typeof rawEmail === "string" ? rawEmail.slice(0, 120) : "";
+
+  const result = await db.runTransaction(async tx => {
+    const snap = await tx.get(supportRef());
+    const tickets = readTickets(snap.data());
+    const same = tickets.find(t => t.uid === uid && t.status === "open" && t.area === area && t.chatId === chatId && nowMs - t.lastAtMs < SUPPORT_REPEAT_MS);
+    let id: string; let repeat = false;
+    if (same) {
+      same.repeats = (same.repeats ?? 1) + 1; same.lastAtMs = nowMs;
+      if (errorMessage) same.errorMessage = errorMessage;
+      if (errorCode) same.errorCode = errorCode;
+      if (note) same.note = note;
+      id = same.id; repeat = true;
+      tickets.sort((a, b) => b.lastAtMs - a.lastAtMs);
+    } else {
+      id = db.collection("supportQueue").doc().id;
+      tickets.unshift({ id, uid, name, email, guest, area, chatId, errorCode, errorMessage, note, status: "open", createdAtMs: nowMs, lastAtMs: nowMs, repeats: 1 });
+    }
+    // Si la cola se llena, salen primero las resueltas más viejas.
+    while (tickets.length > SUPPORT_QUEUE_MAX) {
+      let idx = -1;
+      for (let i = tickets.length - 1; i >= 0; i--) if (tickets[i].status === "resolved") { idx = i; break; }
+      tickets.splice(idx >= 0 ? idx : tickets.length - 1, 1);
+    }
+    tx.set(supportRef(), { tickets, updatedAtMs: nowMs }, { merge: true });
+    return { id, repeat };
+  });
+  return { ok: true, ...result };
+});
+
+/** Para las cuentas de soporte (y el administrador): cuántas solicitudes abiertas hay y las más recientes. */
+export const supportPending = onCall(async request => {
+  requireAuth(request);
+  if (!(await isSupportMember(request))) throw new HttpsError("permission-denied", "Esta cuenta no está en la lista de soporte.");
+  const tickets = readTickets((await supportRef().get()).data()).filter(t => t.status === "open");
+  return {
+    open: tickets.length,
+    tickets: tickets.slice(0, 20).map(t => ({ id: t.id, name: t.name, area: t.area, errorMessage: t.errorMessage, note: t.note, lastAtMs: t.lastAtMs, repeats: t.repeats }))
+  };
+});
+
+/** El administrador marca una solicitud como resuelta (o la vuelve a abrir). */
+export const supportUpdate = onCall(async request => {
+  const admin = requireAdminClaim(request);
+  const id = str(request.data?.id, 40);
+  const status = request.data?.status === "open" ? "open" : "resolved";
+  if (!id) throw new HttpsError("invalid-argument", "Falta la solicitud.");
+  const nowMs = Date.now();
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(supportRef());
+    const tickets = readTickets(snap.data());
+    const t = tickets.find(x => x.id === id);
+    if (!t) throw new HttpsError("not-found", "Esa solicitud ya no está en la lista.");
+    t.status = status;
+    if (status === "resolved") t.resolvedAtMs = nowMs; else delete t.resolvedAtMs;
+    tx.set(supportRef(), { tickets, updatedAtMs: nowMs }, { merge: true });
+  });
+  await audit("support_update", admin, { id, status });
+  return { ok: true };
+});
+
+/** Compensación: el administrador regala tiempo de un plan (desde 10 minutos). Nunca baja ni acorta lo que la persona ya tiene. */
+export const supportCompensate = onCall(async request => {
+  const admin = requireAdminClaim(request);
+  const ticketId = str(request.data?.ticketId, 40);
+  let target = str(request.data?.uid, 128);
+  const planRaw: unknown = request.data?.plan;
+  const minutes = Math.round(Number(request.data?.minutes));
+  if (!isPlanId(planRaw) || planRaw === "free") throw new HttpsError("invalid-argument", "Elige Pro, Coding o Max.");
+  const plan: PlanId = planRaw;
+  if (!Number.isFinite(minutes) || minutes < 10 || minutes > COMP_MAX_MINUTES) throw new HttpsError("invalid-argument", "La compensación va de 10 minutos a 31 días.");
+  const nowMs = Date.now();
+  if (ticketId) {
+    const t = readTickets((await supportRef().get()).data()).find(x => x.id === ticketId);
+    if (!t) throw new HttpsError("not-found", "Esa solicitud ya no está en la lista.");
+    target = t.uid;
+  }
+  if (!target) throw new HttpsError("invalid-argument", "Falta la persona.");
+  const userRef = db.doc(`users/${target}`);
+  const untilMs = await db.runTransaction(async tx => {
+    const u = (await tx.get(userRef)).data() ?? {};
+    const comp = effectivePlan(u.compPlan, tsMs(u.compExpiresAt), nowMs);
+    // Si ya tiene una compensación igual o mejor vigente, se le suma el tiempo a esa.
+    const keepPlan: PlanId = comp !== "free" && PLAN_ORDER.indexOf(comp) >= PLAN_ORDER.indexOf(plan) ? comp : plan;
+    const base = comp !== "free" && keepPlan === comp ? Math.max(nowMs, tsMs(u.compExpiresAt) ?? nowMs) : nowMs;
+    const until = base + minutes * 60_000;
+    tx.set(userRef, { compPlan: keepPlan, compExpiresAt: Timestamp.fromMillis(until), compGrantedBy: admin, compUpdatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return until;
+  });
+  if (ticketId) {
+    await db.runTransaction(async tx => {
+      const snap = await tx.get(supportRef());
+      const tickets = readTickets(snap.data());
+      const t = tickets.find(x => x.id === ticketId);
+      if (t) {
+        t.compensation = { plan, minutes, atMs: nowMs, untilMs };
+        tx.set(supportRef(), { tickets, updatedAtMs: nowMs }, { merge: true });
+      }
+    });
+  }
+  await audit("support_compensate", admin, { target, plan, minutes, ticketId });
+  return { ok: true, untilMs };
 });

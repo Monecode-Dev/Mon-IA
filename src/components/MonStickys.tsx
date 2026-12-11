@@ -66,7 +66,7 @@ function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void fromPhoto(f); }}/>
       {left !== null && <p className="pics-left">{left > 0 ? <>Te quedan <b>{left}</b> de {usage!.perDay} creaciones con IA hoy (compartidas con Mon Pics). Con tus fotos no hay límite.</>
         : <>Ya usaste tus {usage!.perDay} creaciones con IA de hoy. Con tus fotos puedes seguir. <button className="linkish" onClick={onPlans}><Sparkles size={12}/> Ver planes</button></>}</p>}
-      <ErrorCard error={error} onClose={() => setError(null)} onRetry={() => void create()} onPlans={onPlans}/>
+      <ErrorCard error={error} onClose={() => setError(null)} onRetry={() => void create()} onPlans={onPlans} support={uid ? { area: "stickys" } : undefined}/>
     </>}
     <div className="sticker-grid">
       {busy && <div className="sticker-card painting"><Mascot kind="stickys" size={64} busy/><span>Creando tu sticker…</span></div>}

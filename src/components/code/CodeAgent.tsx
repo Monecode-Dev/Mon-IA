@@ -233,7 +233,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       {!busy && !review && !status && consoleErrors.length > 0 && turns.length > 0 && <div className="mc-state bad">La consola muestra {consoleErrors.length} error(es).
         <button className="secondary small" onClick={() => void send("Corrige los errores de la consola sin cambiar lo que ya funciona.", consoleErrors.map(e => e.msg).join("\n").slice(0, 3500), true)}>🔧 Corregir con la IA</button></div>}
     </div>
-    <ErrorCard error={error} onClose={() => setError(null)} onRetry={resume ? () => void continueBuild() : () => void send()} compact/>
+    <ErrorCard error={error} onClose={() => setError(null)} onRetry={resume ? () => void continueBuild() : () => void send()} compact support={{ area: "code" }}/>
     <div className="composer">
       <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="¿Qué creamos o cambiamos?" aria-label="Instrucción para el agente"
         onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>

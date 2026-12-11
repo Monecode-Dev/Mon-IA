@@ -87,7 +87,7 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void compressImage(f, 300_000, [[512, 0.85], [512, 0.7], [448, 0.65]]).then(x => { setPhoto(x); setModel("Mon-2.4-Picture-Edit"); }).catch(x => setError((x as Error).message)); }}/>
       {left !== null && <p className="pics-left">{left > 0 ? <>Te quedan <b>{left}</b> de {usage!.perDay} imágenes hoy.</> : <>Ya usaste tus {usage!.perDay} imágenes de hoy. <button className="linkish" onClick={onPlans}><Sparkles size={12}/> Ver planes</button></>}</p>}
-      <ErrorCard error={error} onClose={() => setError(null)} onRetry={() => void create()} onLogin={onLogin} onPlans={onPlans}/>
+      <ErrorCard error={error} onClose={() => setError(null)} onRetry={() => void create()} onLogin={onLogin} onPlans={onPlans} support={uid ? { area: "pics" } : undefined}/>
     </>}
     <div className="pics-grid">
       {busy && <div className="pic-card painting"><Mascot kind="pics" size={70} busy/><span>Pintando tu imagen…</span></div>}

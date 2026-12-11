@@ -267,6 +267,8 @@ button.ghost{border-radius:9px}
 .err-body{flex:1;min-width:0}.err-title{display:block;font-size:15px;font-weight:700;line-height:1.35}
 .err-msg{margin:3px 0 0;font-size:14px;line-height:1.55;color:var(--text);opacity:.88}
 .err-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}
+.err-help-ok{margin:8px 0 0;font-size:13.5px;color:var(--text);font-weight:600}
+.err-help-fail{margin:8px 0 0;font-size:13px;color:var(--danger,#d33)}
 .err-more{background:none;border:0;padding:0;color:var(--muted);font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:3px}
 .err-more:hover{color:var(--text)}.err-more .rot{transform:rotate(180deg)}
 .err-detail{display:block;margin-top:8px;font:11px/1.5 ui-monospace,Consolas,monospace;color:var(--muted);background:var(--code);border:1px solid var(--line);border-radius:10px;padding:8px 10px;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -732,3 +734,12 @@ button.ghost{border-radius:9px}
 .demo-banner span{flex:1;min-width:180px}
 .demo-chip{font-size:11px;font-weight:700;letter-spacing:.3px;color:var(--accent2);background:color-mix(in srgb,var(--accent) 14%,transparent);padding:4px 9px;border-radius:20px;white-space:nowrap}
 .nav.duet{background:linear-gradient(90deg,color-mix(in srgb,#7c5cff 16%,transparent),transparent)}
+
+.nav .nav-pro{margin-left:auto;font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;background:color-mix(in srgb,#7c5cff 18%,transparent);color:#7c5cff}
+.support-ticket.open{border-left:3px solid #f59e0b}.support-ticket.resolved{opacity:.8}
+.support-ticket h3,.panel h3 svg{vertical-align:-2px}
+.support-err{margin:8px 0 4px;font-size:13.5px}
+.support-comp{margin:6px 0;font-size:13px;display:flex;align-items:center;gap:6px;color:#7c5cff}
+.support-comp-row{align-items:center;gap:8px;flex-wrap:wrap}.support-comp-row select{max-width:150px}
+.support-peek{margin:8px 0;border:1px solid var(--line);border-radius:10px;padding:8px 10px;max-height:260px;overflow:auto;font-size:12.5px;line-height:1.5}
+.support-peek-msg{margin:4px 0}.support-peek-msg.user b{color:var(--accent)}

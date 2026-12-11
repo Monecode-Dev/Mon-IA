@@ -11,6 +11,7 @@ import AppsAdmin from "./admin/AppsAdmin";
 import MonPicsAdmin from "./admin/MonPicsAdmin";
 import PresentationAdmin from "./admin/PresentationAdmin";
 import NoticesAdmin from "./admin/NoticesAdmin";
+import SupportAdmin from "./admin/SupportAdmin";
 import { forgetAdmin } from "../lib/publicConfig";
 import { auth } from "../lib/firebase";
 import AdminSearch from "./admin/AdminSearch";
@@ -21,11 +22,11 @@ import { ALL_MODELS, PLANS } from "../lib/plans";
 import { STATUS_LABEL, safeUrl, splitList, toGame, useGames } from "../lib/games";
 import type { Game, GameStatus, ManualPaymentRequest, ProviderDoc, Route, UserProfile } from "../lib/types";
 
-export type AdminTab = "manual" | "config" | "notices" | "presentation" | "apps" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "monlocal" | "games" | "payments" | "users" | "codes";
-const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"]];
+export type AdminTab = "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "monlocal" | "games" | "payments" | "users" | "codes";
+const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"]];
 
-export default function AdminPanel({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState<AdminTab>("manual");
+export default function AdminPanel({ onClose, initialTab }: { onClose: () => void; initialTab?: AdminTab }) {
+  const [tab, setTab] = useState<AdminTab>(initialTab ?? "manual");
   // Conversación abierta en la pestaña «Conversaciones» (y filtro por usuario).
   const [target, setTarget] = useState<{ uid: string; chatId: string } | null>(null);
   const [chatsOf, setChatsOf] = useState("");
@@ -36,7 +37,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "tab active" : "tab"} onClick={() => setTab(k)}>{l}</button>)}</div>
       <div className="modal-body view-anim-soft" key={tab}>
         {tab === "search" && <AdminSearch onOpenChat={openChat} onOpenUserChats={openUserChats} onGo={setTab}/>}
-        {tab === "manual" && <Manual/>}{tab === "config" && <AppConfig/>}{tab === "notices" && <NoticesAdmin/>}{tab === "presentation" && <PresentationAdmin/>}{tab === "apps" && <AppsAdmin/>}
+        {tab === "manual" && <Manual/>}{tab === "config" && <AppConfig/>}{tab === "notices" && <NoticesAdmin/>}{tab === "support" && <SupportAdmin onOpenChat={openChat}/>}{tab === "presentation" && <PresentationAdmin/>}{tab === "apps" && <AppsAdmin/>}
         {tab === "knowledge" && <Encyclopedia/>}
         {tab === "chats" && <Operator target={target} setTarget={setTarget} chatsOf={chatsOf} setChatsOf={setChatsOf}/>}
         {tab === "usage" && <UsageAdmin onOpenUserChats={openUserChats}/>}

@@ -58,8 +58,11 @@ export function useAuth() {
   };
 }
 
+const PLAN_RANK = ["free", "pro", "coding", "max"];
 export function planActive(p: UserProfile | null): UserProfile["plan"] {
-  if (!p?.plan || p.plan === "free") return "free";
-  const exp = p.planExpiresAt?.toMillis?.() ?? 0;
-  return exp > Date.now() ? p.plan : "free";
+  const now = Date.now();
+  const paid = p?.plan && p.plan !== "free" && (p.planExpiresAt?.toMillis?.() ?? 0) > now ? p.plan : "free";
+  // Compensación del soporte (tiempo de un plan); manda si es mejor que el plan pagado.
+  const comp = p?.compPlan && p.compPlan !== "free" && (p.compExpiresAt?.toMillis?.() ?? 0) > now ? p.compPlan : "free";
+  return PLAN_RANK.indexOf(comp) > PLAN_RANK.indexOf(paid) ? comp : paid;
 }

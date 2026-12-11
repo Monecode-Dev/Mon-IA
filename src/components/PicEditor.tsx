@@ -103,7 +103,7 @@ export default function PicEditor({ src, prompt, aiLeft, onClose, onSaved, onPla
             <button className="primary small" disabled={!!busy || !hasMask || aiLeft === 0} onClick={() => void aiEdit(false)}><Wand2 size={14}/> Cambiar zona</button>
             <button className="secondary small" disabled={!!busy || aiLeft === 0} onClick={() => void aiEdit(true)}><Sparkles size={14}/> Toda la imagen</button></div>
           {aiLeft === 0 && <button className="linkish tiny" onClick={onPlans}>Sin usos de IA hoy · Ver planes</button>}</div>}
-        <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans}/>
+        <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans} support={{ area: "pics" }}/>
         {msg && <div className="cmd-toast" onClick={() => setMsg("")}>{msg}</div>}
         <div className="pe-actions">
           <button className="primary" disabled={!!busy} onClick={() => void saveCopy()}><Save size={15}/> Guardar copia</button>

@@ -50,6 +50,10 @@ export function isPlanId(v: unknown): v is PlanId {
 }
 
 /** Plan efectivo: si venció, vuelve a gratis. */
+/** El mejor de dos planes (por ejemplo, el plan pagado y una compensación del soporte). */
+export function betterPlan(a: PlanId, b: PlanId): PlanId {
+  return PLAN_ORDER.indexOf(a) >= PLAN_ORDER.indexOf(b) ? a : b;
+}
 export function effectivePlan(plan: unknown, expiresAtMs: number | null, nowMs: number): PlanId {
   if (!isPlanId(plan) || plan === "free") return "free";
   if (expiresAtMs === null || expiresAtMs <= nowMs) return "free";

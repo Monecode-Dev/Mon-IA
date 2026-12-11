@@ -56,6 +56,8 @@ interface Props {
   onSend: (t: string, forceNew?: boolean, image?: string) => Promise<boolean>; onRegenerate: () => void; onEdit: (id: string, t: string) => void; onStop: () => void;
   /** Una persona del equipo está atendiendo esta conversación (modo operador). */
   humanActive: boolean;
+  /** Conversación abierta (para que el soporte la vea si la persona pide ayuda). */
+  chatId?: string | null;
   onLogin: () => void; onUpgrade: () => void; initial: string;
 }
 
@@ -182,8 +184,9 @@ export default function ChatView(p: Props) {
   const notices = <>{agentBar}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
     <ErrorCard error={p.error} onClose={p.clearError} onLogin={p.onLogin} onPlans={p.onUpgrade}
+      support={p.uid && !p.localMode ? { area: p.agent?.id === "monDuet" ? "duet" : "chat", chatId: p.chatId ?? undefined } : undefined}
       onRetry={() => { p.clearError(); if (unanswered) p.onRegenerate(); else void submit(); }}/>
-    <ErrorCard error={imgErr} onClose={() => setImgErr("")} compact/>
+    <ErrorCard error={imgErr} onClose={() => setImgErr("")} compact support={p.uid ? { area: "pics", chatId: p.chatId ?? undefined } : undefined}/>
     {toast && <div className={`cmd-toast${toast.bad ? " bad" : ""}`} role="status" onClick={() => setToast(null)}>{toast.text}</div>}
     {help && <div className="cmd-help" role="dialog" aria-label="Comandos disponibles">
       <div className="row between" style={{ marginTop: 0 }}><b>Comandos con /</b><button className="ghost small" onClick={() => setHelp(false)} aria-label="Cerrar"><X size={14}/></button></div>
