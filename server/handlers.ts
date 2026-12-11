@@ -1986,6 +1986,66 @@ export const transcribe = onCall(async request => {
   return { text };
 });
 
+// ───────────────────────── Audio a partir de texto (archivos MP3 que la IA entrega) ─────────────────────────
+// Primero Cloudflare Workers AI (MeloTTS, devuelve MP3); si no está o falla, Gemini TTS (PCM que se envuelve en WAV).
+export const TTS_MAX_CHARS = 2500;
+export const TTS_PER_DAY = { guest: 10, user: 60 };
+function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
+  const h = Buffer.alloc(44); const byteRate = rate * channels * bits / 8;
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8); h.write("fmt ", 12); h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); h.writeUInt16LE(channels, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(byteRate, 28);
+  h.writeUInt16LE(channels * bits / 8, 32); h.writeUInt16LE(bits, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+async function ttsCloudflare(text: string, lang: string): Promise<{ audio: string; type: string } | null> {
+  const cfg = await cfConfig(); if (!cfg) return null;
+  const res = await fetch(`${cfg.base}/accounts/${encodeURIComponent(cfg.accountId)}/ai/run/@cf/myshell-ai/melotts`, {
+    method: "POST", headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: text, lang }), signal: AbortSignal.timeout(60_000)
+  }).catch(() => null);
+  if (!res?.ok) { console.warn("tts cloudflare", res?.status); return null; }
+  const ct = res.headers.get("content-type") ?? "";
+  if (ct.includes("json")) {
+    const j = await res.json().catch(() => null) as { result?: { audio?: unknown } } | null;
+    const a = j?.result?.audio; return typeof a === "string" && a.length > 100 ? { audio: a, type: "audio/mpeg" } : null;
+  }
+  const buf = Buffer.from(await res.arrayBuffer()); return buf.length > 100 ? { audio: buf.toString("base64"), type: "audio/mpeg" } : null;
+}
+async function ttsGemini(text: string): Promise<{ audio: string; type: string } | null> {
+  const key = await apiKeyFor("gemini"); if (!key) return null;
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
+    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } } }),
+    signal: AbortSignal.timeout(90_000)
+  }).catch(() => null);
+  if (!res?.ok) { console.warn("tts gemini", res?.status); return null; }
+  const j = await res.json().catch(() => null) as { candidates?: { content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] } }[] } | null;
+  const part = j?.candidates?.[0]?.content?.parts?.find(x => x.inlineData?.data)?.inlineData;
+  if (!part?.data) return null;
+  const rate = Number(/rate=(\d+)/.exec(part.mimeType ?? "")?.[1] ?? 24000) || 24000;
+  return { audio: pcmToWav(Buffer.from(part.data, "base64"), rate).toString("base64"), type: "audio/wav" };
+}
+/** Convierte un texto en audio para descargar (MP3, o WAV si solo hay Gemini). */
+export const speak = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  const text = String(request.data?.text ?? "").replace(/\s+/g, " ").trim().slice(0, TTS_MAX_CHARS);
+  if (!text) throw new HttpsError("invalid-argument", "No hay texto para convertir en audio.");
+  const lang = ["es", "en", "fr", "jp", "zh", "kr"].includes(String(request.data?.lang)) ? String(request.data.lang) : "es";
+  const ref = db.doc(`userUsage/${uid}_tts${dayKey(Date.now())}`);
+  const max = isGuest(request) ? TTS_PER_DAY.guest : TTS_PER_DAY.user;
+  const ok = await db.runTransaction(async tx => {
+    const n = Number((await tx.get(ref)).data()?.count ?? 0); if (n >= max) return false;
+    tx.set(ref, { uid, count: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true }); return true;
+  });
+  if (!ok) throw new HttpsError("resource-exhausted", `Llegaste al límite de ${max} audios por hoy.`);
+  const out = (await ttsCloudflare(text, lang)) ?? (await ttsGemini(text));
+  if (!out) {
+    await ref.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+    throw new HttpsError("unavailable", "No se pudo crear el audio ahora. Prueba otra vez en un momento.");
+  }
+  return out;
+});
+
 // ───────────────────────── Ayuda y soporte ─────────────────────────
 // Las solicitudes se guardan en config/supportQueue (solo el administrador la lee, por las reglas actuales)
 // y la lista de correos que reciben los avisos en config/support (la edita el administrador en el panel).

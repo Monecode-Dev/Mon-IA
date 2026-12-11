@@ -790,3 +790,13 @@ button.ghost{border-radius:9px}
 .preset-row.off{opacity:.55}.preset-look{flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .preset-row{display:flex;flex-direction:column;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}.preset-row textarea{width:100%;resize:vertical;font:inherit}.preset-row .row input{flex:1}
 .agent-bar .mascot{display:inline-block;vertical-align:-4px;filter:none;margin-right:2px}
+/* Controles de Mon Duet y de Respuestas rápidas con el mismo estilo que el resto */
+.duet-board input:not([type=checkbox]):not([type=radio]),.duet-board select,.duet-board textarea,.preset-row input,.preset-row textarea{background:var(--input);border:1px solid var(--line2);border-radius:10px;padding:9px 11px;font-size:13px;color:var(--text);outline:0;transition:border-color .15s,box-shadow .15s;min-width:0}
+.duet-board input:focus,.duet-board select:focus,.duet-board textarea:focus,.preset-row input:focus,.preset-row textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+.duet-board input::placeholder,.preset-row input::placeholder,.preset-row textarea::placeholder{color:var(--muted);opacity:.85}
+.duet-board select option,.preset-row select option{background:var(--panel);color:var(--text)}
+.duet-board select:disabled{opacity:.5}
+.preset-row{background:color-mix(in srgb,var(--panel2) 70%,transparent);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0}
+.preset-row .row{margin-top:0}.preset-row textarea{min-height:58px;line-height:1.45}
+.file-audio{display:block;width:100%;max-width:320px;height:34px;margin-top:6px}
+.file-card .secondary.small{white-space:nowrap}

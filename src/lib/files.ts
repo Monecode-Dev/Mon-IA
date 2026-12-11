@@ -4,7 +4,10 @@
 export interface ProjectFile { path: string; content: string; lang: string }
 
 const ALLOWED = new Set(["html", "htm", "css", "js", "mjs", "cjs", "jsx", "ts", "tsx", "json", "md", "txt", "csv", "tsv", "xml", "svg", "yml", "yaml", "toml",
-  "py", "java", "c", "cpp", "h", "hpp", "cs", "go", "rs", "rb", "php", "lua", "sh", "bat", "ps1", "sql", "ini", "env.example", "gitignore", "vue", "svelte", "kt", "swift", "dart", "gd", "glsl", "wgsl"]);
+  "py", "java", "c", "cpp", "h", "hpp", "cs", "go", "rs", "rb", "php", "lua", "sh", "bat", "ps1", "sql", "ini", "env.example", "gitignore", "vue", "svelte", "kt", "swift", "dart", "gd", "glsl", "wgsl",
+  "pdf", "docx", "pptx", "xlsx", "mp3", "wav", "rtf", "ics", "vcf", "srt", "log"]);
+/** Archivos que la IA escribe como texto (Markdown, tabla o guion) y la app convierte en el archivo real al descargarlo. */
+export const CONVERTED = new Set(["pdf", "docx", "pptx", "xlsx", "mp3", "wav"]);
 export const MAX_FILE_CHARS = 400_000;
 
 /** Ruta segura: sin «..», sin rutas absolutas ni caracteres raros, extensión permitida. Devuelve null si no es válida. */
@@ -52,16 +55,31 @@ export function downloadBlob(blob: Blob, name: string) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
-const MIME: Record<string, string> = { html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", md: "text/markdown", csv: "text/csv", svg: "image/svg+xml", xml: "application/xml" };
+const MIME: Record<string, string> = { ics: "text/calendar", vcf: "text/vcard", srt: "application/x-subrip", rtf: "application/rtf", html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", md: "text/markdown", csv: "text/csv", svg: "image/svg+xml", xml: "application/xml" };
 export const fileBlob = (f: Pick<ProjectFile, "path" | "content">) => new Blob([f.content], { type: `${MIME[extOf(f.path)] ?? "text/plain"};charset=utf-8` });
 
-/** ZIP con la estructura de carpetas (máx. 25 MB). */
-export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], root = ""): Promise<Blob> {
+/** Filas de una tabla Markdown o de un CSV sencillo (para crear un .xlsx). */
+export function rowsFrom(text: string): string[][] {
+  const t = firstTable(text); if (t) return t;
+  return text.replace(/\r/g, "").split("\n").filter(l => l.trim()).map(l => l.split(l.includes(";") && !l.includes(",") ? ";" : ",").map(c => c.trim().replace(/^"|"$/g, "")));
+}
+/** El archivo real: convierte PDF, Word, PowerPoint y Excel; el audio lo crea quien llama (speak). */
+export async function realBlob(f: Pick<ProjectFile, "path" | "content">, speak?: (text: string) => Promise<Blob>): Promise<Blob> {
+  const ext = extOf(f.path); const title = f.path.split("/").pop()!.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
+  if (ext === "pdf") return exportPdf(f.content, title);
+  if (ext === "docx") return exportDocx(f.content, title);
+  if (ext === "pptx") return exportPptx(f.content, title);
+  if (ext === "xlsx") return exportXlsx(rowsFrom(f.content), title);
+  if ((ext === "mp3" || ext === "wav") && speak) return speak(f.content);
+  return fileBlob(f);
+}
+/** ZIP con la estructura de carpetas (máx. 25 MB). Con convert, los PDF, Word, Excel y audio van ya convertidos. */
+export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], root = "", convert?: (f: Pick<ProjectFile, "path" | "content">) => Promise<Blob>): Promise<Blob> {
   const total = files.reduce((s, f) => s + f.content.length, 0);
   if (total > 25 * 1024 * 1024) throw new Error("El proyecto es demasiado grande para un ZIP (máximo 25 MB).");
   const { default: JSZip } = await import("jszip");
   const zip = new JSZip(); const base = root ? zip.folder(root)! : zip;
-  for (const f of files) { const p = safePath(f.path); if (p) base.file(p, f.content); }
+  for (const f of files) { const p = safePath(f.path); if (!p) continue; base.file(p, convert && CONVERTED.has(extOf(p)) ? await convert(f) : f.content); }
   return zip.generateAsync({ type: "blob", compression: "DEFLATE" });
 }
 /** Lee un ZIP (para importar proyectos). Ignora rutas peligrosas y archivos binarios o enormes. */
@@ -74,7 +92,7 @@ export async function unzipFiles(file: Blob): Promise<{ files: ProjectFile[]; sk
   const files: ProjectFile[] = []; let skipped = 0;
   for (const e of entries.slice(0, 400)) {
     const path = safePath(e.name.slice(prefix.length));
-    if (!path) { skipped++; continue; }
+    if (!path || CONVERTED.has(extOf(path))) { skipped++; continue; }
     const content = await e.async("string");
     if (content.length > MAX_FILE_CHARS || content.includes("\u0000")) { skipped++; continue; }
     files.push({ path, content, lang: extOf(path) });

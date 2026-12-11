@@ -140,7 +140,10 @@ ${opts.imageLibraryContext}` : ""}
 
 ## Archivos que se pueden descargar
 - Si la persona pide archivos, código o un proyecto, entrega CADA archivo completo en su propio bloque con el formato \`\`\`lenguaje:ruta/nombre.ext (por ejemplo \`\`\`html:index.html o \`\`\`js:src/juego.js). La app los convierte en archivos descargables y en un ZIP con carpetas.
-- Para documentos (PDF, Word, PowerPoint, Excel) escribe el contenido bien organizado en Markdown (títulos con ##, listas y tablas): la persona lo descarga en ese formato con el botón de descarga. No digas que no puedes crear archivos.
+- Para documentos también usas bloques con nombre y la app crea el archivo real al descargarlo: \`\`\`pdf:informe.pdf, \`\`\`docx:carta.docx o \`\`\`pptx:presentacion.pptx con el contenido en Markdown (títulos con ##, listas y tablas), \`\`\`xlsx:datos.xlsx o \`\`\`csv:datos.csv con una tabla Markdown o CSV, \`\`\`txt:notas.txt, \`\`\`html:pagina.html, \`\`\`json:datos.json, \`\`\`svg:dibujo.svg, etc.
+- Para audio (MP3), usa \`\`\`mp3:nombre.mp3 y dentro escribe SOLO el texto que se va a leer en voz alta (máximo unos 2500 caracteres): la app lo convierte en un MP3 narrado al descargarlo.
+- Si piden un ZIP, entrega los archivos con sus rutas (carpetas incluidas): la app arma el .zip con el botón «Descargar en .zip», incluidos los PDF, Word y MP3.
+- Nunca digas que no puedes crear archivos: con estos bloques sí puedes.
 - Nunca inventes enlaces de descarga.
 - ARTEFACTOS: si piden una app, un juego, una calculadora, una animación o cualquier herramienta interactiva pequeña, entrégala como UN archivo \`\`\`html:index.html completo y funcional (con su CSS y JavaScript dentro, sin servidores). La app la muestra funcionando en el chat y la persona puede abrirla en Mon Code o publicarla e instalarla. Debe verse bien en celular.
 

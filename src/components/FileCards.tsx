@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Code2, Download, Eye, FileArchive, FileCode2, FileDown, FileText, Maximize2, Play, Rocket, X } from "lucide-react";
+import { Code2, Download, Eye, FileArchive, FileAudio, FileCode2, FileDown, FileSpreadsheet, FileText, Maximize2, Play, Presentation, Rocket, X } from "lucide-react";
+import { call } from "../lib/api";
 import PublishDialog from "./PublishDialog";
-import { bytes, downloadBlob, exportDocx, exportPdf, exportPptx, exportXlsx, extOf, extractFiles, fileBlob, firstTable, sizeLabel, toCsv, zipFiles, type ProjectFile } from "../lib/files";
+import { CONVERTED, bytes, downloadBlob, exportDocx, exportPdf, exportPptx, exportXlsx, extOf, extractFiles, firstTable, realBlob, sizeLabel, toCsv, zipFiles, type ProjectFile } from "../lib/files";
+
+/** Texto → audio narrado (MP3; WAV si el servidor solo pudo con Gemini). */
+async function speakBlob(text: string): Promise<Blob> {
+  const r = await call.speak(text);
+  const bin = atob(r.audio); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new Blob([u8], { type: r.type });
+}
+const convert = (f: Pick<ProjectFile, "path" | "content">) => realBlob(f, speakBlob);
+const KIND_LABEL: Record<string, string> = { pdf: "PDF", docx: "Word", pptx: "PowerPoint", xlsx: "Excel", mp3: "Audio MP3", wav: "Audio" };
+const fileIcon = (ext: string) => ext === "mp3" || ext === "wav" ? <FileAudio size={18}/> : ext === "xlsx" || ext === "csv" ? <FileSpreadsheet size={18}/> : ext === "pptx" ? <Presentation size={18}/> : ext === "pdf" || ext === "docx" || ext === "txt" || ext === "md" ? <FileText size={18}/> : <FileCode2 size={18}/>;
 
 /** Archivos que la IA entregó en su respuesta: descargar uno, verlo o bajar todo en ZIP. */
 export interface ArtifactActions { signedIn: boolean; onLogin: () => void; onOpenInCode: (files: Record<string, string>, name: string) => void; onPlans: () => void }
@@ -12,19 +23,31 @@ export interface ArtifactActions { signedIn: boolean; onLogin: () => void; onOpe
 export function FileCards({ content = "", files: given, projectFiles, title = "Mi app", autoOpen = false, actions }: { content?: string; files?: ProjectFile[]; projectFiles?: ProjectFile[]; title?: string; autoOpen?: boolean; actions?: ArtifactActions }) {
   const files = useMemo(() => given ?? extractFiles(content), [given, content]);
   const runFiles = projectFiles ?? files;
-  const [preview, setPreview] = useState<ProjectFile | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
+  const [preview, setPreview] = useState<ProjectFile | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [one, setOne] = useState("");
+  const [audio, setAudio] = useState<Record<string, string>>({});
+  async function download(f: ProjectFile) {
+    setOne(f.path); setErr("");
+    try {
+      const blob = await convert(f); let name = f.path.split("/").pop()!;
+      if (blob.type === "audio/wav") name = name.replace(/\.mp3$/i, ".wav");
+      if (blob.type.startsWith("audio/")) setAudio(a => ({ ...a, [f.path]: URL.createObjectURL(blob) }));
+      downloadBlob(blob, name);
+    } catch (e) { setErr(`No se pudo crear «${f.path}»: ${(e as Error).message}`); } finally { setOne(""); }
+  }
   if (!files.length) return null;
   const total = files.reduce((s, f) => s + bytes(f.content), 0);
   const entry = runFiles.find(f => f.path === "index.html") ?? runFiles.find(f => /\.html?$/.test(f.path));
   return <>{entry && <Artifact entry={entry} files={runFiles} title={title} autoOpen={autoOpen} actions={actions}/>}<div className="file-cards">
     <div className="file-cards-head"><FileArchive size={15}/> <b>{files.length} archivo{files.length > 1 ? "s" : ""}</b> <span className="muted">· {sizeLabel(total)}</span>
-      {files.length > 1 && <button className="secondary small" disabled={busy} onClick={() => { setBusy(true); setErr(""); zipFiles(files, "proyecto-mon-ia").then(b => downloadBlob(b, "proyecto-mon-ia.zip")).catch(e => setErr((e as Error).message)).finally(() => setBusy(false)); }}>
-        <Download size={13}/> {busy ? "Creando ZIP…" : "Descargar todo (.zip)"}</button>}</div>
-    {files.map(f => <div className="file-card" key={f.path}>
-      <FileCode2 size={18}/><div className="file-meta"><b title={f.path}>{f.path}</b><small className="muted">{extOf(f.path).toUpperCase()} · {sizeLabel(bytes(f.content))}</small></div>
-      {(["html", "htm", "svg", "md", "txt", "css", "js", "json", "csv"].includes(extOf(f.path))) && <button className="ghost small" onClick={() => setPreview(f)} aria-label={`Ver ${f.path}`}><Eye size={14}/></button>}
-      <button className="ghost small" onClick={() => downloadBlob(fileBlob(f), f.path.split("/").pop()!)} aria-label={`Descargar ${f.path}`}><Download size={14}/></button>
-    </div>)}
+      {<button className="secondary small" disabled={busy} onClick={() => { setBusy(true); setErr(""); zipFiles(files, files.length > 1 ? "proyecto-mon-ia" : "", convert).then(b => downloadBlob(b, "proyecto-mon-ia.zip")).catch(e => setErr((e as Error).message)).finally(() => setBusy(false)); }}>
+        <FileArchive size={13}/> {busy ? "Creando ZIP…" : files.length > 1 ? "Descargar todo (.zip)" : "Descargar en .zip"}</button>}</div>
+    {files.map(f => { const ext = extOf(f.path); return <div className="file-card" key={f.path}>
+      {fileIcon(ext)}<div className="file-meta"><b title={f.path}>{f.path}</b><small className="muted">{KIND_LABEL[ext] ?? ext.toUpperCase()} · {CONVERTED.has(ext) ? (ext === "mp3" || ext === "wav" ? "se narra al descargar" : "se crea al descargar") : sizeLabel(bytes(f.content))}</small>
+        {audio[f.path] && <audio className="file-audio" controls src={audio[f.path]}/>}</div>
+      {(["html", "htm", "svg", "md", "txt", "css", "js", "json", "csv", "pdf", "docx", "pptx", "xlsx", "mp3", "wav", "ics", "srt", "log"].includes(ext)) && <button className="ghost small" onClick={() => setPreview(f)} aria-label={`Ver ${f.path}`} title={CONVERTED.has(ext) ? "Ver el contenido" : "Ver"}><Eye size={14}/></button>}
+      <button className={CONVERTED.has(ext) ? "secondary small" : "ghost small"} disabled={one === f.path} onClick={() => void download(f)} aria-label={`Descargar ${f.path}`}>
+        {one === f.path ? (ext === "mp3" || ext === "wav" ? "Creando audio…" : "Creando…") : <><Download size={14}/>{CONVERTED.has(ext) ? ` ${KIND_LABEL[ext]}` : ""}</>}</button>
+    </div>; })}
     {err && <small className="warn">{err}</small>}
     {preview && <Preview file={preview} files={files} onClose={() => setPreview(null)}/>}
   </div></>;
