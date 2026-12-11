@@ -1987,7 +1987,7 @@ export const transcribe = onCall(async request => {
 });
 
 // ───────────────────────── Audio a partir de texto (archivos MP3 que la IA entrega) ─────────────────────────
-// Primero Cloudflare Workers AI (MeloTTS, devuelve MP3); si no está o falla, Gemini TTS (PCM que se envuelve en WAV).
+// Primero Cloudflare Workers AI (Deepgram Aura 2, devuelve MP3); si no está o falla, Gemini TTS (PCM que se envuelve en WAV).
 export const TTS_MAX_CHARS = 2500;
 export const TTS_PER_DAY = { guest: 10, user: 60 };
 function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
@@ -1998,21 +1998,30 @@ function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
   return Buffer.concat([h, pcm]);
 }
 async function ttsCloudflare(text: string, lang: string): Promise<{ audio: string; type: string } | null> {
-  const cfg = await cfConfig(); if (!cfg) return null;
-  const res = await fetch(`${cfg.base}/accounts/${encodeURIComponent(cfg.accountId)}/ai/run/@cf/myshell-ai/melotts`, {
-    method: "POST", headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt: text, lang }), signal: AbortSignal.timeout(60_000)
-  }).catch(() => null);
-  if (!res?.ok) { console.warn("tts cloudflare", res?.status); return null; }
-  const ct = res.headers.get("content-type") ?? "";
-  if (ct.includes("json")) {
-    const j = await res.json().catch(() => null) as { result?: { audio?: unknown } } | null;
-    const a = j?.result?.audio; return typeof a === "string" && a.length > 100 ? { audio: a, type: "audio/mpeg" } : null;
+  const cfg = await cfConfig(); if (!cfg) { console.warn("tts cloudflare: sin configuración"); return null; }
+  // MeloTTS fue retirado (410). Deepgram Aura 2 tiene voz en español e inglés y devuelve MP3.
+  const models = lang === "es" ? ["@cf/deepgram/aura-2-es", "@cf/deepgram/aura-2-en", "@cf/deepgram/aura-1"] : ["@cf/deepgram/aura-2-en", "@cf/deepgram/aura-1"];
+  for (const model of models) {
+    const res = await fetch(`${cfg.base}/accounts/${encodeURIComponent(cfg.accountId)}/ai/run/${model}`, {
+      method: "POST", headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ text, encoding: "mp3" }), signal: AbortSignal.timeout(60_000)
+    }).catch(() => null);
+    if (!res?.ok) { console.warn("tts cloudflare", model, res?.status, (await res?.text().catch(() => ""))?.slice(0, 160)); continue; }
+    const ct = res.headers.get("content-type") ?? "";
+    if (ct.includes("json")) {
+      const j = await res.json().catch(() => null) as { result?: { audio?: unknown } } | null;
+      const a = j?.result?.audio;
+      if (typeof a === "string" && a.length > 100) return { audio: a, type: "audio/mpeg" };
+      console.warn("tts cloudflare sin audio", model); continue;
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 100) return { audio: buf.toString("base64"), type: "audio/mpeg" };
+    console.warn("tts cloudflare vacío", model);
   }
-  const buf = Buffer.from(await res.arrayBuffer()); return buf.length > 100 ? { audio: buf.toString("base64"), type: "audio/mpeg" } : null;
+  return null;
 }
 async function ttsGemini(text: string): Promise<{ audio: string; type: string } | null> {
-  const key = await apiKeyFor("gemini"); if (!key) return null;
+  const key = await apiKeyFor("gemini"); if (!key) { console.warn("tts gemini: sin clave"); return null; }
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
     method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } } }),
@@ -2021,7 +2030,7 @@ async function ttsGemini(text: string): Promise<{ audio: string; type: string } 
   if (!res?.ok) { console.warn("tts gemini", res?.status); return null; }
   const j = await res.json().catch(() => null) as { candidates?: { content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] } }[] } | null;
   const part = j?.candidates?.[0]?.content?.parts?.find(x => x.inlineData?.data)?.inlineData;
-  if (!part?.data) return null;
+  if (!part?.data) { console.warn("tts gemini sin audio"); return null; }
   const rate = Number(/rate=(\d+)/.exec(part.mimeType ?? "")?.[1] ?? 24000) || 24000;
   return { audio: pcmToWav(Buffer.from(part.data, "base64"), rate).toString("base64"), type: "audio/wav" };
 }
