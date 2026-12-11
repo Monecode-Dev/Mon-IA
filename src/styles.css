@@ -781,3 +781,6 @@ button.ghost{border-radius:9px}
 .duet-add select{max-width:150px}
 .duet-offer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;padding:8px 12px;border-radius:12px;border:1px dashed #7c5cff;background:color-mix(in srgb,#7c5cff 8%,var(--panel));font-size:13px}
 .duet-offer>span:first-child{flex:1;min-width:160px}
+/* Respuestas rápidas del soporte */
+.op-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}.op-presets .chip{padding:5px 11px;font-size:12px}
+.preset-row{display:flex;flex-direction:column;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}.preset-row textarea{width:100%;resize:vertical;font:inherit}.preset-row .row input{flex:1}

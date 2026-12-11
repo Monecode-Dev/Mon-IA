@@ -7,6 +7,7 @@ import { compressImage } from "../../lib/image";
 import { storeImageFile } from "../../lib/libraryImage";
 import { sizeLabel } from "../../lib/files";
 import { usePublicConfig } from "../../lib/publicConfig";
+import { useSupportPresets } from "../../lib/supportPresets";
 import type { Attachment } from "../../lib/types";
 import Markdown from "../Markdown";
 import Attachments from "../Attachments";
@@ -49,6 +50,9 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
   uid: string; chatId: string; busy: boolean; setBusy: (b: boolean) => void; onError: (m: string) => void; onSent?: () => void;
 }) {
   const cfg = usePublicConfig();
+  const { presets } = useSupportPresets();
+  /** Respuesta rápida: si la caja está vacía la llena; si no, la agrega al final. */
+  const applyPreset = (t: string) => { setText(old => (old.trim() ? `${old.replace(/\s+$/, "")}\n\n${t}` : t)); setTimeout(() => inputRef.current?.focus(), 0); };
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState("");
@@ -153,6 +157,11 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
       <small className="muted tiny">Así lo verá la persona (👤 Equipo Mon):</small>
       <div className="bubble">{!text.trim() && !files.length ? <span className="muted tiny">Nada que mostrar todavía.</span> : <>
         <Attachments items={files}/><Markdown text={text} onAction={() => undefined} onGenerateImage={async () => false}/><FileCards content={text}/></>}</div>
+    </div>}
+
+    {presets.length > 0 && <div className="op-presets" role="group" aria-label="Respuestas rápidas">
+      <small className="muted tiny">Respuestas rápidas:</small>
+      {presets.map(p => <button key={p.id} type="button" className="chip" title={p.text} onClick={() => applyPreset(p.text)}>{p.label}</button>)}
     </div>}
 
     <div className="composer" style={{ marginTop: 8 }}>

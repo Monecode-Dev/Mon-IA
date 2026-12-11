@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { collection, doc, limitToLast, onSnapshot, orderBy, query, setDoc, serverTimestamp } from "firebase/firestore";
 import { CheckCircle2, Gift, LifeBuoy, MessageSquare, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { db } from "../../lib/firebase";
+import { DEFAULT_PRESETS, MAX_PRESETS, saveSupportPresets, useSupportPresets, type SupportPreset } from "../../lib/supportPresets";
 import { call } from "../../lib/api";
 import ErrorCard from "../ErrorCard";
 
@@ -139,6 +140,46 @@ function SupportEmails() {
   </div>;
 }
 
+/** Respuestas rápidas que el administrador inserta con un toque al atender con «Tomar control». */
+function SupportPresets() {
+  const { presets, loaded } = useSupportPresets();
+  const [list, setList] = useState<SupportPreset[]>([]); const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [msg, setMsg] = useState("");
+  useEffect(() => { if (!dirty) setList(presets); }, [presets, dirty]);
+  const edit = (id: string, patch: Partial<SupportPreset>) => { setList(l => l.map(p => (p.id === id ? { ...p, ...patch } : p))); setDirty(true); setMsg(""); };
+  const add = () => {
+    if (list.length >= MAX_PRESETS) { setError(new Error(`Puedes tener hasta ${MAX_PRESETS} respuestas rápidas.`)); return; }
+    setList(l => [...l, { id: `p${Date.now().toString(36)}`, label: "", text: "" }]); setDirty(true); setMsg("");
+  };
+  const save = async () => {
+    if (list.some(p => !p.label.trim() || !p.text.trim())) { setError(new Error("Cada respuesta necesita un nombre corto y un texto.")); return; }
+    setBusy(true); setError(null); setMsg("");
+    try { await saveSupportPresets(list); setDirty(false); setMsg("Guardado. Ya aparecen al responder con «Tomar control»."); }
+    catch (e) { setError(e); } finally { setBusy(false); }
+  };
+  return <div className="panel">
+    <h3><MessageSquare size={16}/> Respuestas rápidas</h3>
+    <p className="muted tiny">Cuando atiendes a alguien con «Tomar control», estas respuestas salen como botones arriba de la caja de texto. Con un toque se escriben y luego puedes cambiarlas antes de enviar.</p>
+    {!loaded ? <p className="muted tiny">Cargando…</p> : <>
+      {list.length === 0 && <p className="muted tiny">No hay respuestas rápidas. Agrega una o restaura las de siempre.</p>}
+      {list.map(p => <div key={p.id} className="preset-row">
+        <div className="row">
+          <input value={p.label} maxLength={40} onChange={e => edit(p.id, { label: e.target.value })} placeholder="Nombre corto, por ejemplo Saludo" aria-label="Nombre de la respuesta"/>
+          <button className="ghost small" aria-label={`Borrar ${p.label || "respuesta"}`} onClick={() => { setList(l => l.filter(x => x.id !== p.id)); setDirty(true); setMsg(""); }}><Trash2 size={13}/></button>
+        </div>
+        <textarea value={p.text} maxLength={1500} rows={2} onChange={e => edit(p.id, { text: e.target.value })} placeholder="Texto que se escribe al tocarla" aria-label="Texto de la respuesta"/>
+      </div>)}
+      <div className="row">
+        <button className="secondary small" onClick={add}><Plus size={13}/> Agregar</button>
+        <button className="ghost small" onClick={() => { setList(DEFAULT_PRESETS); setDirty(true); setMsg(""); }}><RotateCcw size={13}/> Restaurar las de siempre</button>
+        <button className="primary small" disabled={!dirty || busy} onClick={() => void save()}><Save size={13}/> Guardar</button>
+      </div>
+    </>}
+    {msg && <p className="muted tiny">{msg}</p>}
+    <ErrorCard error={error} onClose={() => setError(null)} compact/>
+  </div>;
+}
+
 /** Pestaña «Ayuda y soporte»: quién pidió ayuda, su conversación, compensaciones y a quién se avisa. */
 export default function SupportAdmin({ onOpenChat }: { onOpenChat: (uid: string, chatId: string) => void }) {
   const { tickets, loaded } = useSupportQueue(true);
@@ -156,6 +197,7 @@ export default function SupportAdmin({ onOpenChat }: { onOpenChat: (uid: string,
     </div>
     {!loaded ? <p className="muted">Cargando…</p> : shown.length === 0 ? <p className="muted">{filter === "open" ? "Nadie está esperando ayuda ahora mismo." : "No hay solicitudes aquí."}</p>
       : shown.map(t => <TicketCard key={t.id} t={t} onOpenChat={onOpenChat}/>)}
+    <SupportPresets/>
     <SupportEmails/>
   </div>;
 }
