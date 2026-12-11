@@ -31,7 +31,12 @@ export interface ChatMessage {
   attachments?: Attachment[];
   /** Mensaje de //learn//: propuesta para la enciclopedia. */
   kind?: "learn"; proposalId?: string;
+  /** Mon Duet: siguientes pasos sugeridos y lo que anotó o recordó con esta respuesta. */
+  duetNext?: string[]; duetChanges?: { added: string[]; done: string[]; remembered: string[]; forgotten: string[] };
 }
+export interface DuetTask { id: string; text: string; dueMs?: number; done: boolean; createdMs: number; doneMs?: number }
+export interface DuetFact { id: string; text: string; createdMs: number }
+export interface DuetState { tasks: DuetTask[]; facts: DuetFact[] }
 export interface ManualPaymentRequest {
   id: string; uid: string; requestedPlan: Exclude<PlanId, "free">; amountQ: number; status: PaymentStatus;
   createdAt?: Timestamp; paymentReference?: string; reviewNote?: string;

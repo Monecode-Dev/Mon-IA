@@ -20,6 +20,7 @@ import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffo
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
+import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
@@ -376,6 +377,8 @@ async function generateReply(opts: {
   effort?: Effort; agent?: (Pick<Agent, "name" | "instructions"> & { builtIn?: boolean }) | null; onDelta?: (delta: string) => unknown; onStatus?: (status: string) => unknown;
   /** Otros modelos Mon del plan que pueden responder si el elegido está saturado. */
   fallbackModels?: string[];
+  /** Mon Duet proactivo: memoria, pendientes y marcas que se aplican al terminar. */
+  duet?: { uid: string; tz: string; context: string };
 }): Promise<ReplyResult> {
   const { chatRef, model, limits, nowMs } = opts;
   const effort = opts.effort ?? DEFAULT_EFFORT;
@@ -410,18 +413,28 @@ async function generateReply(opts: {
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
     firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
     canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
-  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : ""].filter(Boolean).join("\n\n");
+  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
     // Las fotos que la IA no colocó en el texto se muestran al final con su nombre, solo si preguntaban por el aspecto.
     const unplaced = APPEARANCE.test(latestUser) ? (know.kbImages ?? []).filter(i => !r.answer.includes(i.url)).map(({ url, name, caption }) => ({ url, name, caption })) : [];
-    const saved = await messages.add({ role: "assistant", content: r.answer, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
+    // Mon Duet: aplica sus marcas (pendientes, memoria) y guarda el texto sin ellas.
+    let duetExtra: Record<string, unknown> = {};
+    if (opts.duet) {
+      const applied = await applyDuetTags(opts.duet.uid, r.answer, nowMs, opts.duet.tz).catch(e => { console.error("Mon Duet: no se aplicaron las marcas", e); return null; });
+      r.answer = stripDuetTags(r.answer);
+      if (applied) {
+        const ch = applied.changes;
+        duetExtra = { ...(applied.next.length ? { duetNext: applied.next } : {}), ...(ch.added.length || ch.done.length || ch.remembered.length || ch.forgotten.length ? { duetChanges: ch } : {}) };
+      }
+    }
+    const saved = await messages.add({ role: "assistant", content: r.answer, ...duetExtra, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
     return { messageId: saved.id, provider: r.provider, model: r.modelId };
   } catch (e) {
     if (e instanceof PartialAnswer) {
-      const m = await messages.add({ role: "assistant", content: e.answer, partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
+      const m = await messages.add({ role: "assistant", content: opts.duet ? stripDuetTags(e.answer) : e.answer, partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
       throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Puedes regenerarla.", { kind: "partial", messageId: m.id });
     }
     throw e;
@@ -573,8 +586,11 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       await chatRef.update(patch);
       return { chatId: chatRef.id, messageId: saved.id, provider: "", model: "", proposalId: pRef.id, ...(usage ? { usage } : {}) };
     }
+    const isDuet = !!builtIn && agentId === MON_DUET_ID;
+    const tz = validTz(data.tz);
+    const duet = isDuet ? { uid, tz, context: duetContext(await loadDuet(uid).catch(() => ({ tasks: [], facts: [] })), nowMs, tz) } : undefined;
     const reply = await generateReply({
-      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
+      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, duet, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
       onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
     });
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
@@ -875,7 +891,9 @@ export const adminTakeover = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300,
   const model = modelsForPlan(access.plan).includes(wanted) ? wanted : DEFAULT_MODEL;
   try {
     const ag = snap.data()?.agentId ? (builtInAgent(String(snap.data()!.agentId)) ?? await loadAgent(uid, String(snap.data()!.agentId))) : null;
-    await generateReply({ chatRef, model, limits: access.limits, displayName: u.displayName, nowMs, agent: ag, fallbackModels: modelsForPlan(access.plan) });
+    const duetTz = validTz(undefined);
+    const duet = snap.data()?.agentId === MON_DUET_ID ? { uid, tz: duetTz, context: duetContext(await loadDuet(uid).catch(() => ({ tasks: [], facts: [] })), nowMs, duetTz) } : undefined;
+    await generateReply({ chatRef, model, limits: access.limits, displayName: u.displayName, nowMs, agent: ag, duet, fallbackModels: modelsForPlan(access.plan) });
     await chatRef.update({ updatedAt: FieldValue.serverTimestamp() });
     return { active: false, answered: true };
   } catch (e) {
@@ -2117,4 +2135,19 @@ export const supportCompensate = onCall(async request => {
   }
   await audit("support_compensate", admin, { target, plan, minutes, ticketId });
   return { ok: true, untilMs };
+});
+
+
+// ───────────────────────── Mon Duet: tablero (pendientes y memoria) ─────────────────────────
+export const duetState = onCall(async request => {
+  const uid = requireAuth(request);
+  return await loadDuet(uid);
+});
+export const duetUpdate = onCall(async request => {
+  const uid = requireAuth(request);
+  const d = request.data ?? {};
+  const op = typeof d.op === "string" ? d.op : "";
+  if (!["add", "toggle", "deleteTask", "deleteFact", "clearDone", "forgetAll"].includes(op)) throw new HttpsError("invalid-argument", "Acción inválida.");
+  try { return await updateDuet(uid, op, { id: d.id, text: d.text, dueMs: d.dueMs }, Date.now()); }
+  catch (e) { if ((e as Error).message === "empty") throw new HttpsError("invalid-argument", "Escribe el pendiente."); throw e; }
 });

@@ -14,6 +14,8 @@ import { db } from "../lib/firebase";
 import InteractionCard, { findInteractions } from "./InteractionCard";
 import Attachments from "./Attachments";
 import VoiceButton from "./VoiceButton";
+import DuetBoard from "./DuetBoard";
+import { hideDuetTags } from "../lib/duetBoard";
 
 const SUGGESTIONS: [string, string][] = [
   ["🎮 Recomiéndame un juego del clan", "Recomiéndame un juego del clan. Pregúntame lo que necesites para acertar."],
@@ -144,6 +146,7 @@ export default function ChatView(p: Props) {
     if (!ok) { setText(value); setImage(img); } // no perder lo escrito si falló
   }
   const lastAssistant = [...p.messages].reverse().find(m => m.role === "assistant")?.id;
+  const isDuet = p.agent?.id === "monDuet";
   const last = p.messages[p.messages.length - 1];
   const waitingHuman = p.humanActive && last?.role === "user" && !p.sending;
   // Mensaje del usuario sin respuesta (p. ej. tras devolver el chat a la IA): se puede pedir la respuesta.
@@ -208,6 +211,7 @@ export default function ChatView(p: Props) {
       {p.agent?.description && <p className="hero-sub">{p.agent.description}</p>}
       {notices}
       {composer}
+      {isDuet && !p.localMode && <DuetBoard uid={p.uid} refreshKey={p.messages.length} onSend={t => void p.onSend(t)} disabled={p.sending || p.usage?.level === "out"}/>}
       {p.agent ? <div className="chips center">{p.agent.starters.map(s =>
         <button key={s} className="chip" disabled={p.sending || p.usage?.level === "out"} onClick={() => void p.onSend(s)}>{s}</button>)}</div>
       : p.canChat && <div className="chips center">{(p.suggestions.length ? p.suggestions.map(x => [x.label, x.prompt] as [string, string]) : SUGGESTIONS).map(([label, prompt]) =>
@@ -229,6 +233,9 @@ export default function ChatView(p: Props) {
             actions={{ signedIn: p.signedIn, onLogin: p.onLogin, onOpenInCode: p.onOpenInCode, onPlans: p.onUpgrade }}/>}{m.kind === "learn" && m.proposalId && <LearnCard proposalId={m.proposalId} canDecide={p.isAdmin}/>}</> : <>{m.image && <img className="msg-img" src={m.image} alt="Imagen enviada"/>}{m.content && <p className="plain">{m.content}</p>}</>}
           {m.partial && <small className="warn">La respuesta se cortó. Puedes regenerarla.</small>}
           </div>
+          {m.role === "assistant" && m.duetChanges && <DuetChanges c={m.duetChanges}/>}
+          {m.role === "assistant" && m.id === lastAssistant && isDuet && !!m.duetNext?.length && !p.sending && !p.humanActive && <div className="chips duet-next">{m.duetNext.map(s =>
+            <button key={s} className="chip" disabled={p.usage?.level === "out"} onClick={() => void p.onSend(s)}>{s}</button>)}</div>}
           {m.role === "user" && findInteractions(m.content, p.interactions).map(rule => <InteractionCard key={`${m.id}-${rule.id}`} rule={rule} onSend={prompt => void p.onSend(prompt)}/>)}
           {editing?.id !== m.id && <div className="msg-actions">
             <button className="ghost small" title="Copiar" aria-label="Copiar" onClick={() => { void navigator.clipboard.writeText(m.content); setCopied(m.id); setTimeout(() => setCopied(""), 1200); }}>
@@ -242,7 +249,7 @@ export default function ChatView(p: Props) {
         </div>
       </div>)}
       {p.sending && <div className="message assistant"><div className="avatar"><img src="/brand/mon-ia-mark.webp" alt="" width={30} height={30}/></div>
-        <div className="bubble">{p.streaming ? <Markdown text={p.streaming} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/> : <span className="work-status"><Mascot kind="chat" size={34} busy/>{p.status || "Analizando solicitud"}…</span>}</div></div>}
+        <div className="bubble">{p.streaming ? <Markdown text={isDuet ? hideDuetTags(p.streaming) : p.streaming} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/> : <span className="work-status"><Mascot kind="chat" size={34} busy/>{p.status || "Analizando solicitud"}…</span>}</div></div>}
       {waitingHuman && <div className="message assistant"><div className="avatar"><UserRound size={17}/></div>
         <div className="bubble"><span className="typing"><i/><i/><i/></span></div></div>}
       <div ref={endRef}/>
@@ -337,4 +344,16 @@ function UsageNotice({ usage, onPlans }: { usage: UsageSummary; onPlans: () => v
     <button className="linkish" onClick={onPlans}>Ver planes</button>
     {usage.level !== "out" && <button className="ghost small" onClick={() => setHidden(true)} aria-label="Ocultar aviso"><X size={14}/></button>}
   </div>;
+}
+
+/** Lo que Mon Duet anotó o recordó con una respuesta (se ve debajo del mensaje). */
+function DuetChanges({ c }: { c: NonNullable<ChatMessage["duetChanges"]> }) {
+  const parts = [
+    ...c.added.map(t => `📌 Anoté: ${t}`),
+    ...c.done.map(t => `✅ Hecho: ${t}`),
+    ...c.remembered.map(t => `🧠 Recordaré: ${t}`),
+    ...c.forgotten.map(t => `🗑️ Olvidé: ${t}`)
+  ];
+  if (!parts.length) return null;
+  return <div className="duet-changes">{parts.slice(0, 6).map(x => <span key={x}>{x}</span>)}</div>;
 }

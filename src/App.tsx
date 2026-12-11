@@ -19,6 +19,7 @@ import { demoOn, usePresentation } from "./lib/presentation";
 import { useNotices } from "./lib/notices";
 import { notify } from "./lib/notify";
 import { useSupportAlerts } from "./lib/supportAlerts";
+import { useDuetReminders } from "./lib/duetBoard";
 import type { AdminTab } from "./components/AdminPanel";
 import { MON_DUET_AGENT, MON_DUET_ID } from "./lib/monDuet";
 import { NoticeBanners, NotificationBell, Toasts, useNoticeAlerts } from "./components/Notices";
@@ -106,10 +107,11 @@ export default function App() {
   // «Ayuda y soporte»: tocar el aviso abre el panel en esa pestaña (solo el administrador).
   const [adminTab, setAdminTab] = useState<AdminTab | undefined>(undefined);
   const openSupportRef = useRef<() => void>(() => undefined);
+  const openDuetRef = useRef<() => void>(() => undefined);
   openSupportRef.current = () => { if (!isAdmin) return; setAdminTab("support"); setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); };
   // Abrir la pestaña indicada al tocar una notificación (en la página o desde el sistema).
   useEffect(() => {
-    const open = (t: unknown) => { if (t === "support") openSupportRef.current(); else if (typeof t === "string" && t in TITLES) setTab(t as Tab); };
+    const open = (t: unknown) => { if (t === "support") openSupportRef.current(); else if (t === "duet") openDuetRef.current(); else if (typeof t === "string" && t in TITLES) setTab(t as Tab); };
     const onEv = (e: Event) => open((e as CustomEvent).detail);
     const onSw = (e: MessageEvent) => { if (e.data && e.data.type === "mon-open-tab") open(e.data.tab); };
     window.addEventListener("mon-open-tab", onEv);
@@ -117,7 +119,7 @@ export default function App() {
     const q = new URLSearchParams(window.location.search).get("tab"); if (q) open(q);
     return () => { window.removeEventListener("mon-open-tab", onEv); navigator.serviceWorker?.removeEventListener("message", onSw); };
   }, []);
-  const openTab = (t: string) => { if (t === "support") openSupportRef.current(); else if (t in TITLES) setTab(t as Tab); };
+  const openTab = (t: string) => { if (t === "support") openSupportRef.current(); else if (t === "duet") openDuetRef.current(); else if (t in TITLES) setTab(t as Tab); };
 
   const plan = isAdmin ? "max" : demoGuest ? pres.guestPlan : (planActive(profile) ?? "free"); // el administrador usa todos los modelos
   const now = useNow();
@@ -186,6 +188,9 @@ export default function App() {
     if (duetLocked) { setTab("plans"); notify({ kind: "info", title: "Mon Duet está en los planes Pro, Coding y Max", body: "Elige uno de esos planes para usar a tu asistente personal." }); return; }
     setAgent(MON_DUET_AGENT); chats.setActiveId(null); setTab("chat"); if (allowedEfforts.includes("alto")) setEffort("alto");
   };
+  openDuetRef.current = openDuet;
+  // Mon Duet proactivo: avisa en la campana cuando llega la hora de un pendiente (mientras Mon IA está abierta).
+  useDuetReminders(actor?.uid ?? null, !duetLocked && aiMode === "cloud");
   const firstName = (user?.displayName ?? "").split(" ")[0];
 
   return <div className="app-shell">
