@@ -13,7 +13,7 @@ export interface UserProfile {
 }
 export interface Attachment { name: string; url: string; type: string; size: number; kind: "image" | "audio" | "video" | "file" }
 export interface Takeover { by: string; sinceMs: number; heartbeatMs: number }
-export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string }
+export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string; duetChannelId?: string; duetChannelName?: string }
 export interface ChatMessage {
   id: string; role: "user" | "assistant"; content: string;
   provider?: string; model?: string; partial?: boolean;
@@ -33,10 +33,14 @@ export interface ChatMessage {
   kind?: "learn"; proposalId?: string;
   /** Mon Duet: siguientes pasos sugeridos y lo que anotó o recordó con esta respuesta. */
   duetNext?: string[]; duetChanges?: { added: string[]; done: string[]; remembered: string[]; forgotten: string[] };
+  /** Mon Duet propone crear un canal para este tema (la persona decide con un botón). */
+  duetProposeChannel?: { name: string; emoji: string };
 }
-export interface DuetTask { id: string; text: string; dueMs?: number; done: boolean; createdMs: number; doneMs?: number }
-export interface DuetFact { id: string; text: string; createdMs: number }
-export interface DuetState { tasks: DuetTask[]; facts: DuetFact[] }
+export type DuetRepeat = "daily" | "weekdays" | "weekly" | "monthly";
+export interface DuetTask { id: string; text: string; dueMs?: number; done: boolean; createdMs: number; doneMs?: number; channelId?: string; important?: boolean; repeat?: DuetRepeat }
+export interface DuetFact { id: string; text: string; createdMs: number; channelId?: string }
+export interface DuetChannel { id: string; name: string; emoji: string; createdMs: number }
+export interface DuetState { tasks: DuetTask[]; facts: DuetFact[]; channels: DuetChannel[] }
 export interface ManualPaymentRequest {
   id: string; uid: string; requestedPlan: Exclude<PlanId, "free">; amountQ: number; status: PaymentStatus;
   createdAt?: Timestamp; paymentReference?: string; reviewNote?: string;

@@ -766,3 +766,18 @@ button.ghost{border-radius:9px}
 .duet-add{display:flex;gap:6px;flex-wrap:wrap}.duet-add input{flex:1;min-width:120px;font-size:13px}.duet-add input[type=datetime-local]{flex:0 1 190px}
 .duet-changes{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0 2px}.duet-changes span{font-size:12px;padding:3px 10px;border-radius:999px;background:color-mix(in srgb,#7c5cff 10%,var(--panel));border:1px solid color-mix(in srgb,#7c5cff 30%,var(--line))}
 .chips.duet-next{margin-top:8px}
+/* Mon Duet: canales, importantes, repeticiones y propuesta de canal */
+.duet-channels{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.duet-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:13px;cursor:pointer}
+.duet-pill:hover{border-color:color-mix(in srgb,#7c5cff 50%,var(--line))}
+.duet-pill.on{background:color-mix(in srgb,#7c5cff 18%,var(--panel));border-color:#7c5cff;font-weight:600}
+.duet-pill small{font-size:11px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,#7c5cff 25%,transparent)}
+.duet-pill.add{border-style:dashed;color:var(--muted)}
+.duet-newch{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.duet-newch input{min-width:160px}
+.duet-chbar{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}.duet-chbar span{flex:1}
+.duet-tag{display:inline-flex;align-items:center;gap:3px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--line);font-size:11px;color:var(--text)}
+.duet-star.on{color:#f59e0b}.duet-star.on svg{fill:#f59e0b}
+.duet-add select{max-width:150px}
+.duet-offer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;padding:8px 12px;border-radius:12px;border:1px dashed #7c5cff;background:color-mix(in srgb,#7c5cff 8%,var(--panel));font-size:13px}
+.duet-offer>span:first-child{flex:1;min-width:160px}

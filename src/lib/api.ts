@@ -1,5 +1,5 @@
 import { auth } from "./firebase";
-import type { Attachment, DuetState, MyUsage, UsageSummary } from "./types";
+import type { Attachment, DuetRepeat, DuetState, MyUsage, UsageSummary } from "./types";
 import { readAiMode, readLocalModel, readLocalModelConfig, MON_LOCAL_URL } from "./monLocal";
 import { LOCAL_CANON_CONTEXT } from "./localCanon";
 
@@ -85,11 +85,18 @@ export const call = {
   supportUpdate: (d: { id: string; status: "open" | "resolved" }) => post<{ ok: true }>("supportUpdate", d),
   supportCompensate: (d: { ticketId?: string; uid?: string; plan: string; minutes: number }) => post<{ ok: true; untilMs: number }>("supportCompensate", d),
   duetState: () => post<DuetState>("duetState", {}),
-  duetUpdate: (d: { op: "add" | "toggle" | "deleteTask" | "deleteFact" | "clearDone" | "forgetAll"; id?: string; text?: string; dueMs?: number }) => post<DuetState>("duetUpdate", d),
+  duetUpdate: (d: { op: "add" | "toggle" | "star" | "snooze" | "moveTask" | "deleteTask" | "deleteFact" | "clearDone" | "forgetAll" | "addChannel" | "renameChannel" | "deleteChannel"; id?: string; text?: string; dueMs?: number; channelId?: string; emoji?: string; important?: boolean; repeat?: DuetRepeat }) =>
+    post<DuetState & { createdId?: string }>("duetUpdate", { ...d, tz: localTz() }),
   reviewPayment: (d: { requestId: string; decision: "confirmed" | "rejected"; approvedPlan?: string; amountReceivedQ?: number; note?: string }) =>
     fn<typeof d, { ok: true }>("reviewManualPayment")(d)
 };
 
+/** Canal de Mon Duet elegido para la conversación nueva (el servidor solo lo usa al crearla). */
+function duetChannelFor(name: string, req: unknown): { duetChannel?: string } {
+  const r = req as { agentId?: string; newChat?: boolean };
+  if (name !== "chat" || r?.agentId !== "monDuet" || !r.newChat) return {};
+  try { const c = localStorage.getItem("mon-duet-channel"); return c ? { duetChannel: c } : {}; } catch { return {}; }
+}
 /** Zona horaria del dispositivo (Mon Duet la usa para fechas y recordatorios). */
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Guatemala"; } catch { return "America/Guatemala"; } };
 
@@ -151,7 +158,7 @@ export async function streamChat(req: ChatRequest, onDelta: (d: string) => void,
 export async function streamCall<Final>(name: string, req: unknown, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<Final> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   let res: Response;
-  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { ...(req as object), tz: localTz() } }), signal }); }
+  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { ...(req as object), tz: localTz(), ...duetChannelFor(name, req) } }), signal }); }
   catch (e) { if ((e as Error).name === "AbortError") throw e; throw new ApiError("functions/unavailable", "No se pudo conectar con el servidor. Revisa tu conexión."); }
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string; details?: unknown } } | null;

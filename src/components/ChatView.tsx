@@ -15,7 +15,7 @@ import InteractionCard, { findInteractions } from "./InteractionCard";
 import Attachments from "./Attachments";
 import VoiceButton from "./VoiceButton";
 import DuetBoard from "./DuetBoard";
-import { hideDuetTags } from "../lib/duetBoard";
+import { duetAction, hideDuetTags, setDuetChannel } from "../lib/duetBoard";
 
 const SUGGESTIONS: [string, string][] = [
   ["🎮 Recomiéndame un juego del clan", "Recomiéndame un juego del clan. Pregúntame lo que necesites para acertar."],
@@ -49,6 +49,8 @@ interface Props {
   onCommand: (name: string, arg: string) => string;
   /** IA personalizada del Sandbox con la que se habla (o null). */
   agent: { id: string; name: string; emoji: string; color: string; description: string; starters: string[] } | null; onClearAgent: () => void;
+  /** Mon Duet: canal de la conversación abierta y cómo abrir una conversación nueva con Duet. */
+  duetChannel?: string; onOpenDuet?: () => void;
   /** Abre en Mon Code los archivos de un artefacto. */
   onOpenInCode: (files: Record<string, string>, name: string) => void;
   /** Sugerencias del panel (si hay); si no, las de siempre. */
@@ -182,7 +184,7 @@ export default function ChatView(p: Props) {
       </div>
     </div> : <div className="composer locked"><Lock size={16}/> El servicio no está disponible en este momento.</div>;
 
-  const agentBar = p.agent ? <div className="agent-bar"><span>{p.agent.emoji} Hablando con <b>{p.agent.name}</b></span>
+  const agentBar = p.agent ? <div className="agent-bar"><span>{p.agent.emoji} Hablando con <b>{p.agent.name}</b>{p.duetChannel ? <> en <b>#{p.duetChannel}</b></> : null}</span>
     <button className="ghost small" onClick={p.onClearAgent} title="Volver a Mon IA normal"><X size={13}/> Salir</button></div> : null;
   const notices = <>{agentBar}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
@@ -234,6 +236,7 @@ export default function ChatView(p: Props) {
           {m.partial && <small className="warn">La respuesta se cortó. Puedes regenerarla.</small>}
           </div>
           {m.role === "assistant" && m.duetChanges && <DuetChanges c={m.duetChanges}/>}
+          {m.role === "assistant" && isDuet && m.duetProposeChannel && <DuetChannelOffer ch={m.duetProposeChannel} onOpen={p.onOpenDuet}/>}
           {m.role === "assistant" && m.id === lastAssistant && isDuet && !!m.duetNext?.length && !p.sending && !p.humanActive && <div className="chips duet-next">{m.duetNext.map(s =>
             <button key={s} className="chip" disabled={p.usage?.level === "out"} onClick={() => void p.onSend(s)}>{s}</button>)}</div>}
           {m.role === "user" && findInteractions(m.content, p.interactions).map(rule => <InteractionCard key={`${m.id}-${rule.id}`} rule={rule} onSend={prompt => void p.onSend(prompt)}/>)}
@@ -343,6 +346,22 @@ function UsageNotice({ usage, onPlans }: { usage: UsageSummary; onPlans: () => v
     <span>{text} <span className="muted">Con un plan mayor tienes muchos más.</span></span>
     <button className="linkish" onClick={onPlans}>Ver planes</button>
     {usage.level !== "out" && <button className="ghost small" onClick={() => setHidden(true)} aria-label="Ocultar aviso"><X size={14}/></button>}
+  </div>;
+}
+
+/** Mon Duet propone un canal: un botón lo crea y abre una conversación nueva en él. */
+function DuetChannelOffer({ ch, onOpen }: { ch: { name: string; emoji: string }; onOpen?: () => void }) {
+  const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
+  const create = () => {
+    setState("busy");
+    duetAction({ op: "addChannel", text: ch.name, emoji: ch.emoji })
+      .then(id => { if (id) setDuetChannel(id); setState("done"); onOpen?.(); })
+      .catch(() => setState("error"));
+  };
+  return <div className="duet-offer">
+    <span>{ch.emoji} Canal propuesto: <b>{ch.name}</b></span>
+    {state === "done" ? <span className="muted small">Canal creado</span>
+      : <button className="primary small" disabled={state === "busy"} onClick={create}>{state === "error" ? "Reintentar" : `Crear canal ${ch.name}`}</button>}
   </div>;
 }
 

@@ -378,7 +378,7 @@ async function generateReply(opts: {
   /** Otros modelos Mon del plan que pueden responder si el elegido está saturado. */
   fallbackModels?: string[];
   /** Mon Duet proactivo: memoria, pendientes y marcas que se aplican al terminar. */
-  duet?: { uid: string; tz: string; context: string };
+  duet?: { uid: string; tz: string; context: string; channelId?: string };
 }): Promise<ReplyResult> {
   const { chatRef, model, limits, nowMs } = opts;
   const effort = opts.effort ?? DEFAULT_EFFORT;
@@ -423,11 +423,11 @@ async function generateReply(opts: {
     // Mon Duet: aplica sus marcas (pendientes, memoria) y guarda el texto sin ellas.
     let duetExtra: Record<string, unknown> = {};
     if (opts.duet) {
-      const applied = await applyDuetTags(opts.duet.uid, r.answer, nowMs, opts.duet.tz).catch(e => { console.error("Mon Duet: no se aplicaron las marcas", e); return null; });
+      const applied = await applyDuetTags(opts.duet.uid, r.answer, nowMs, opts.duet.tz, opts.duet.channelId).catch(e => { console.error("Mon Duet: no se aplicaron las marcas", e); return null; });
       r.answer = stripDuetTags(r.answer);
       if (applied) {
         const ch = applied.changes;
-        duetExtra = { ...(applied.next.length ? { duetNext: applied.next } : {}), ...(ch.added.length || ch.done.length || ch.remembered.length || ch.forgotten.length ? { duetChanges: ch } : {}) };
+        duetExtra = { ...(applied.next.length ? { duetNext: applied.next } : {}), ...(ch.added.length || ch.done.length || ch.remembered.length || ch.forgotten.length ? { duetChanges: ch } : {}), ...(applied.proposeChannel ? { duetProposeChannel: applied.proposeChannel } : {}) };
       }
     }
     const saved = await messages.add({ role: "assistant", content: r.answer, ...duetExtra, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
@@ -588,13 +588,23 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     }
     const isDuet = !!builtIn && agentId === MON_DUET_ID;
     const tz = validTz(data.tz);
-    const duet = isDuet ? { uid, tz, context: duetContext(await loadDuet(uid).catch(() => ({ tasks: [], facts: [] })), nowMs, tz) } : undefined;
+    let duet: { uid: string; tz: string; context: string; channelId?: string } | undefined;
+    let duetChannelName = "";
+    if (isDuet) {
+      const st = await loadDuet(uid).catch(() => ({ tasks: [], facts: [], channels: [] }));
+      // Canal: se elige al crear la conversación y queda guardado en ella.
+      const wantedCh = str(isNew ? data.duetChannel : chatData?.duetChannelId, 20);
+      const channel = wantedCh ? st.channels.find(c => c.id === wantedCh) : undefined;
+      if (isNew && channel) await chatRef.update({ duetChannelId: channel.id, duetChannelName: channel.name });
+      duetChannelName = channel?.name ?? "";
+      duet = { uid, tz, context: duetContext(st, nowMs, tz, channel?.id), ...(channel ? { channelId: channel.id } : {}) };
+    }
     const reply = await generateReply({
       chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, duet, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
       onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
     });
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
-    if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${text.slice(0, 48) || (image ? "Imagen" : "Nueva conversación")}`;
+    if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${duetChannelName ? `#${duetChannelName} · ` : ""}${text.slice(0, 48) || (image ? "Imagen" : "Nueva conversación")}`;
     if (guest) patch.guest = true;
     await chatRef.update(patch);
     return { chatId: chatRef.id, ...reply, ...(guest ? { guestLeft } : {}), ...(usage ? { usage } : {}) };
@@ -892,7 +902,8 @@ export const adminTakeover = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300,
   try {
     const ag = snap.data()?.agentId ? (builtInAgent(String(snap.data()!.agentId)) ?? await loadAgent(uid, String(snap.data()!.agentId))) : null;
     const duetTz = validTz(undefined);
-    const duet = snap.data()?.agentId === MON_DUET_ID ? { uid, tz: duetTz, context: duetContext(await loadDuet(uid).catch(() => ({ tasks: [], facts: [] })), nowMs, duetTz) } : undefined;
+    const duetCh = str(snap.data()?.duetChannelId, 20) || undefined;
+    const duet = snap.data()?.agentId === MON_DUET_ID ? { uid, tz: duetTz, context: duetContext(await loadDuet(uid).catch(() => ({ tasks: [], facts: [], channels: [] })), nowMs, duetTz, duetCh), ...(duetCh ? { channelId: duetCh } : {}) } : undefined;
     await generateReply({ chatRef, model, limits: access.limits, displayName: u.displayName, nowMs, agent: ag, duet, fallbackModels: modelsForPlan(access.plan) });
     await chatRef.update({ updatedAt: FieldValue.serverTimestamp() });
     return { active: false, answered: true };
@@ -2147,7 +2158,12 @@ export const duetUpdate = onCall(async request => {
   const uid = requireAuth(request);
   const d = request.data ?? {};
   const op = typeof d.op === "string" ? d.op : "";
-  if (!["add", "toggle", "deleteTask", "deleteFact", "clearDone", "forgetAll"].includes(op)) throw new HttpsError("invalid-argument", "Acción inválida.");
-  try { return await updateDuet(uid, op, { id: d.id, text: d.text, dueMs: d.dueMs }, Date.now()); }
-  catch (e) { if ((e as Error).message === "empty") throw new HttpsError("invalid-argument", "Escribe el pendiente."); throw e; }
+  if (!["add", "toggle", "star", "snooze", "moveTask", "deleteTask", "deleteFact", "clearDone", "forgetAll", "addChannel", "renameChannel", "deleteChannel"].includes(op)) throw new HttpsError("invalid-argument", "Acción inválida.");
+  try { return await updateDuet(uid, op, { id: d.id, text: d.text, dueMs: d.dueMs, channelId: d.channelId, emoji: d.emoji, important: d.important, repeat: d.repeat, tz: d.tz }, Date.now()); }
+  catch (e) {
+    const m = (e as Error).message;
+    if (m === "empty") throw new HttpsError("invalid-argument", op === "addChannel" ? "Escribe el nombre del canal." : "Escribe el pendiente.");
+    if (m === "full") throw new HttpsError("resource-exhausted", "Ya tienes 20 canales. Borra uno para crear otro.");
+    throw e;
+  }
 });

@@ -8,7 +8,7 @@ import type { DuetState, DuetTask } from "./types";
 /** Quita las marcas [[pendiente: …]], [[siguiente: …]], etc. (y una marca a medio llegar) del texto visible. */
 export function hideDuetTags(text: string): string {
   return text
-    .replace(/\[\[\s*(pendiente|recordar|hecho|olvidar|siguiente)\s*:[^\]\n]*\]\]/gi, "")
+    .replace(/\[\[\s*(pendiente|recordar|hecho|olvidar|siguiente|canal)\s*:[^\]\n]*\]\]/gi, "")
     .replace(/\[\[[^\]\n]*$/, "")
     .replace(/\n{3,}/g, "\n\n").trimEnd();
 }
@@ -27,9 +27,30 @@ export async function refreshDuet(uid: string | null): Promise<void> {
   try { state = await call.duetState(); } catch { /* sin conexión o sin sesión: se queda lo que había */ }
   finally { loading = false; emit(); }
 }
-export async function duetAction(d: Parameters<typeof call.duetUpdate>[0]): Promise<void> {
-  state = await call.duetUpdate(d); emit();
+export async function duetAction(d: Parameters<typeof call.duetUpdate>[0]): Promise<string | undefined> {
+  const r = await call.duetUpdate(d);
+  const { createdId, ...rest } = r;
+  state = rest; emit();
+  return createdId;
 }
+
+// Canal elegido para la próxima conversación con Mon Duet («» = general). El servidor lo lee al crear el chat.
+const CH_KEY = "mon-duet-channel";
+let channel = (() => { try { return localStorage.getItem(CH_KEY) ?? ""; } catch { return ""; } })();
+export function setDuetChannel(id: string) {
+  channel = id;
+  try { if (id) localStorage.setItem(CH_KEY, id); else localStorage.removeItem(CH_KEY); } catch { /* sin almacenamiento */ }
+  emit();
+}
+export function useDuetChannel(): string {
+  const [, force] = useState(0);
+  useEffect(() => { const f = () => force(x => x + 1); listeners.add(f); return () => { listeners.delete(f); }; }, []);
+  // Si el canal ya no existe, vuelve a la conversación general.
+  return channel && state && !state.channels.some(c => c.id === channel) ? "" : channel;
+}
+export const REPEAT_TEXT = { daily: "Cada día", weekdays: "Lunes a viernes", weekly: "Cada semana", monthly: "Cada mes" } as const;
+/** Mañana a las 9:00 (hora del dispositivo), para «Posponer». */
+export function tomorrowNine(now = Date.now()): number { const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); }
 export function useDuetState(uid: string | null, refreshKey: unknown = 0): DuetState | null {
   const [, force] = useState(0);
   useEffect(() => { const f = () => force(x => x + 1); listeners.add(f); return () => { listeners.delete(f); }; }, []);
