@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { doc, getDoc } from "firebase/firestore";
 import { Download, Info, Share2, X } from "lucide-react";
 import { db } from "../lib/firebase";
+import { injectMonIA } from "../lib/appAi";
+import { attachMonIA } from "../lib/appBridge";
 
-interface PublishedApp { name: string; color: string; html: string; ownerName?: string; display?: string }
+interface PublishedApp { name: string; color: string; html: string; ownerName?: string; display?: string; aiModel?: string }
 interface InstallEvent extends Event { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 
 /**
@@ -13,6 +15,10 @@ interface InstallEvent extends Event { prompt: () => Promise<void>; userChoice: 
 export default function AppShell({ id }: { id: string }) {
   const [app, setApp] = useState<PublishedApp | null>(null); const [err, setErr] = useState("");
   const [info, setInfo] = useState(false); const [install, setInstall] = useState<InstallEvent | null>(null); const [copied, setCopied] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  // window.MonIA: la app pregunta a esta página y esta a Mon IA; paga el plan de quien publicó la app (con su tope diario).
+  const html = useMemo(() => (app ? injectMonIA(app.html) : ""), [app]);
+  useEffect(() => attachMonIA(window, () => frame.current?.contentWindow, { appId: id }), [id]);
   const installed = window.matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
   useEffect(() => {
     if (!db) { setErr("La app no está disponible."); return; }
@@ -32,11 +38,11 @@ export default function AppShell({ id }: { id: string }) {
   if (err) return <div className="appshell-msg"><img src="/brand/mon-ia-mark.webp" alt="" width={64} height={64}/><p>{err}</p><a className="btn primary" href="/">Ir a Mon IA</a></div>;
   if (!app) return <div className="appshell-msg"><p className="muted">Abriendo…</p></div>;
   return <div className="appshell" style={{ background: app.color }}>
-    <iframe title={app.name} sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock allow-popups" allow="fullscreen; gamepad" srcDoc={app.html}/>
+    <iframe ref={frame} title={app.name} sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock allow-popups" allow="fullscreen; gamepad" srcDoc={html}/>
     <button className="appshell-info" onClick={() => setInfo(true)} aria-label="Información de la app"><Info size={16}/></button>
     {info && <div className="appshell-panel" role="dialog" aria-label={app.name}>
       <div className="row between" style={{ marginTop: 0 }}><b>{app.name}</b><button className="ghost small" onClick={() => setInfo(false)} aria-label="Cerrar"><X size={15}/></button></div>
-      <p className="tiny muted">App creada con Mon Code por {app.ownerName || "un usuario de Mon IA"}. Funciona aislada: no puede ver tus cuentas ni tus datos. No escribas aquí contraseñas.</p>
+      <p className="tiny muted">App creada con Mon Code por {app.ownerName || "un usuario de Mon IA"}. Funciona aislada: no puede ver tus cuentas ni tus datos. No escribas aquí contraseñas.{app.aiModel ? ` Su IA usa ${app.aiModel} de Mon IA, con un límite de respuestas por día.` : ""}</p>
       {!installed && (install ? <button className="primary small" onClick={() => { void install.prompt(); void install.userChoice.then(() => setInstall(null)); }}><Download size={14}/> Instalar app</button>
         : <p className="tiny">Para instalarla: en el menú del navegador elige <b>«Instalar app»</b> o <b>«Agregar a pantalla de inicio»</b> (en iPhone: Compartir → Agregar a inicio).</p>)}
       <button className="secondary small" onClick={() => { void navigator.clipboard.writeText(location.href); setCopied(true); }}><Share2 size={14}/> {copied ? "Enlace copiado" : "Copiar enlace"}</button>

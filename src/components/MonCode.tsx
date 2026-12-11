@@ -3,7 +3,9 @@ import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { ArrowLeftRight, ArrowUp, Bot, Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
   Maximize2, Minimize2, Monitor, Rocket, PanelBottom, PanelLeft, PanelRight, Pencil, Play, Plus, RefreshCw, Search, Smartphone, Sparkles, Square, Trash2, Upload, X } from "lucide-react";
 import { db } from "../lib/firebase";
-import { streamCall } from "../lib/api";
+import { call, streamCall } from "../lib/api";
+import { MONIA_BRIDGE, appAiModels, usesMonIA, wantsAppAi } from "../lib/appAi";
+import { attachMonIA } from "../lib/appBridge";
 import { EFFORTS, effortsForPlan, hasMonCode, modelsForPlan, type EffortId } from "../lib/plans";
 import { downloadBlob, safePath, sizeLabel, unzipFiles, zipFiles } from "../lib/files";
 import { CONSOLE_BRIDGE, MAX_PROJECT_CHARS, createProject, deleteProject, listHistory, parseAgentReply, projectChars, saveProject, snapshot, type AgentChange, type CodeProject } from "../lib/codeProjects";
@@ -45,6 +47,10 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const [side, setSide] = useState<"files" | "ai">("files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
   const [runKey, setRunKey] = useState(0); const [logs, setLogs] = useState<Log[]>([]); const [showConsole, setShowConsole] = useState(false);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false);
+  // Modelo de la IA del proyecto (window.MonIA): solo modelos del plan; cada respuesta gasta 1 mensaje del plan.
+  const [aiModel, setAiModelState] = useState(""); const aiRef = useRef(""); aiRef.current = aiModel;
+  const nameRef = useRef(""); nameRef.current = name;
+  const aiChoices = useMemo(() => appAiModels(modelsForPlan(plan)), [plan]);
   const frame = useRef<HTMLIFrameElement>(null); const zipIn = useRef<HTMLInputElement>(null); const mainRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -65,7 +71,14 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     setName(current.name); setFiles(current.files ?? {}); setSaved(current.files ?? {}); setFolders(current.folders ?? []);
     const first = "index.html" in (current.files ?? {}) ? "index.html" : Object.keys(current.files ?? {})[0] ?? "";
     setTabs(first ? [first] : []); setActive(first); setLogs([]); setRunKey(k => k + 1);
+    setAiModelState(""); const pid = current.id;
+    void call.codeAiModel(pid).then(r => { if (loadedId.current === pid) setAiModelState(r.model); }).catch(() => undefined);
   }, [current]);
+  const currentId2 = current?.id;
+  const setAiModel = useCallback((m: string) => {
+    if (!currentId2) return; setAiModelState(m);
+    void call.codeAiModel(currentId2, m).catch(e => setError(e));
+  }, [currentId2]);
   // Guardado automático (1,2 s después del último cambio).
   const dirty = useMemo(() => Object.keys(files).filter(p => files[p] !== saved[p]).concat(Object.keys(saved).filter(p => !(p in files))), [files, saved]);
   useEffect(() => {
@@ -83,7 +96,8 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     if (!entry) return "";
     const list = Object.entries(files).map(([path, content]) => ({ path, content }));
     const b = bundleHtml({ path: entry, content: files[entry] }, list);
-    return /<head[^>]*>/i.test(b) ? b.replace(/<head[^>]*>/i, m => m + CONSOLE_BRIDGE) : CONSOLE_BRIDGE + b;
+    const bridges = CONSOLE_BRIDGE + MONIA_BRIDGE;
+    return /<head[^>]*>/i.test(b) ? b.replace(/<head[^>]*>/i, m => m + bridges) : bridges + b;
   }, [runKey, entry]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -94,12 +108,18 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     };
     window.addEventListener("message", on); return () => window.removeEventListener("message", on);
   }, []);
+  // window.MonIA de la vista previa: la página reenvía las preguntas a Mon IA y paga quien usa la vista previa.
+  const bridgeOpts = useMemo(() => ({ model: () => aiRef.current || undefined, appName: () => nameRef.current,
+    onEvent: (ev: { kind: string; message?: string }) => { if (ev.kind === "error" && ev.message) setLogs(l => [...l.slice(-199), { type: "warn", msg: `IA: ${ev.message}`, at: Date.now() }]); } }), []);
+  useEffect(() => attachMonIA(window, () => frame.current?.contentWindow, bridgeOpts), [bridgeOpts]);
+  const projectUsesAi = useMemo(() => Object.values(files).some(usesMonIA), [files]);
   const run = useCallback(() => { setLogs([]); setRunKey(k => k + 1); }, []);
   function openTab() {
     const w = window.open("", "_blank"); if (!w) { setError("Tu navegador bloqueó la pestaña nueva. Permite ventanas emergentes."); return; }
     w.opener = null;
     w.document.write(`<!doctype html><meta charset="utf-8"><title>${(name || "Vista previa").replace(/</g, "")} · Mon Code</title><style>html,body,iframe{margin:0;width:100%;height:100%;border:0}</style><iframe sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock"></iframe>`);
-    w.document.close(); (w.document.querySelector("iframe") as HTMLIFrameElement).srcdoc = html;
+    w.document.close(); const f = w.document.querySelector("iframe") as HTMLIFrameElement; f.srcdoc = html;
+    const detach = attachMonIA(w, () => f.contentWindow, bridgeOpts); w.addEventListener("pagehide", detach);
   }
 
   // Archivos y carpetas
@@ -176,6 +196,10 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const previewPane = <div className={`mc-preview${layout.device === "mobile" ? " mobile" : ""}`}>
     <div className="mc-bar">
       <b className="tiny">Vista previa</b><span className="spacer"/>
+      {(projectUsesAi || aiModel) && <select className="mini-select" value={aiModel} onChange={e => setAiModel(e.target.value)} aria-label="IA del proyecto"
+        title="Modelo que usa la IA de tu app (window.MonIA). Cada respuesta gasta 1 mensaje de tu plan.">
+        <option value="">IA del proyecto: sin elegir</option>{aiChoices.map(m => <option key={m} value={m}>IA: {m}</option>)}
+        {aiModel && !aiChoices.includes(aiModel) && <option value={aiModel}>IA: {aiModel} (fuera de tu plan)</option>}</select>}
       <button title="Ejecutar de nuevo" aria-label="Ejecutar de nuevo" onClick={run}><RefreshCw size={14}/></button>
       <button title={layout.device === "mobile" ? "Vista de escritorio" : "Vista de celular"} aria-label="Cambiar dispositivo" onClick={() => setLayout({ device: layout.device === "mobile" ? "desktop" : "mobile" })}>{layout.device === "mobile" ? <Monitor size={14}/> : <Smartphone size={14}/>}</button>
       <button title="Abrir en otra pestaña" aria-label="Abrir en otra pestaña" onClick={openTab} disabled={!html}><ExternalLink size={14}/></button>
@@ -227,7 +251,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
           <button className="ghost small" onClick={wideSide} title={layout.sideW > 500 ? "Panel normal" : "Agrandar el panel (más sitio para escribir)"} aria-label="Cambiar el ancho del panel">{layout.sideW > 500 ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
           <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
         {side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
-          : hasMonCode(plan) ? <Agent uid={uid} plan={plan} projectId={current.id} files={files} logs={logs} onApply={(next, note) => {
+          : hasMonCode(plan) ? <Agent uid={uid} plan={plan} projectId={current.id} files={files} logs={logs} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel} onApply={(next, note) => {
               void snapshot(uid, current.id, files, note).catch(() => undefined);
               setFiles(next); const changed = Object.keys(next).filter(p => next[p] !== files[p]); if (changed[0]) openFile(changed[0]); setLogs([]); setRunKey(k => k + 1);
             }}/>
@@ -243,7 +267,8 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
         {showPreview && previewPane}
       </div>
     </div>
-    {publishing && entry && <PublishDialog html={bundleHtml({ path: entry, content: files[entry] }, Object.entries(files).map(([path, content]) => ({ path, content })))} files={files} name={name} source={current.id} onClose={() => setPublishing(false)} onPlans={onPlans}/>}
+    {publishing && entry && <PublishDialog html={bundleHtml({ path: entry, content: files[entry] }, Object.entries(files).map(([path, content]) => ({ path, content })))} files={files} name={name} source={current.id}
+      aiModel={aiModel} aiChoices={aiChoices} usesAi={projectUsesAi} onAiModel={setAiModel} onClose={() => setPublishing(false)} onPlans={onPlans}/>}
     {history && <div className="modal-wrap" onClick={() => setHistory(null)}><div className="modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="Historial">
       <div className="modal-head"><h2>Historial de «{name}»</h2><button className="ghost" onClick={() => setHistory(null)} aria-label="Cerrar"><X size={18}/></button></div>
       <div className="modal-body">{!history.length ? <p className="muted">Todavía no hay versiones guardadas. Se guarda una antes de cada cambio de la IA y cuando pulsas «Guardar versión».</p>
@@ -290,7 +315,8 @@ function Explorer(p: { files: Record<string, string>; folders: string[]; active:
   </div>;
 }
 
-function Agent({ plan, files, logs, onApply }: { uid: string; plan: string; projectId: string; files: Record<string, string>; logs: Log[]; onApply: (next: Record<string, string>, note: string) => void }) {
+function Agent({ plan, files, logs, onApply, aiModel, aiChoices, onAiModel }: { uid: string; plan: string; projectId: string; files: Record<string, string>; logs: Log[]; onApply: (next: Record<string, string>, note: string) => void;
+  aiModel: string; aiChoices: string[]; onAiModel: (m: string) => void }) {
   const models = useMemo(() => modelsForPlan(plan), [plan]); const efforts = useMemo(() => effortsForPlan(plan), [plan]);
   const [model, setModel] = useState(() => (models.includes("Mon-6.8-Code") ? "Mon-6.8-Code" : models[0])); const [effort, setEffort] = useState<EffortId>("medio");
   const [mode, setMode] = useState<"automatico" | "crear" | "corregir" | "explicar" | "optimizar">("automatico");
@@ -298,17 +324,23 @@ function Agent({ plan, files, logs, onApply }: { uid: string; plan: string; proj
   const [live, setLive] = useState(""); const [error, setError] = useState<unknown>(null); const [autoFix, setAutoFix] = useState(true);
   const [review, setReview] = useState<{ notes: string; changes: AgentChange[]; accepted: string[]; instruction: string; fix: boolean } | null>(null);
   const [checking, setChecking] = useState<{ since: number; fixTried: boolean } | null>(null);
+  /** Pedido que lleva IA dentro y espera a que se elija su modelo. */
+  const [askAi, setAskAi] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null); const logRef = useRef<HTMLDivElement>(null);
   const logsNow = useRef(logs); logsNow.current = logs; // la consola más reciente (no la del momento en que se programó la revisión)
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status]);
-  async function send(instruction = text.trim(), errors = "", fix = false) {
+  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, askAi]);
+  /** ai: modelo de la IA del proyecto; "none" = seguir sin IA aunque el pedido la mencione. */
+  async function send(instruction = text.trim(), errors = "", fix = false, ai = aiModel) {
     if (!instruction || busy) return;
+    // Si el pedido lleva IA dentro (un NPC que habla, un chatbot…), primero se elige el modelo entre los del plan.
+    if (!fix && !ai && wantsAppAi(instruction) && aiChoices.length) { setText(""); setAskAi(instruction); return; }
+    setAskAi(null);
     setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setStatus("Analizando solicitud");
     setTurns(t => [...t, { role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction }]);
     abort.current = new AbortController(); let acc = "";
     try {
       const list = Object.entries(files).map(([path, content]) => ({ path, content }));
-      const r = await streamCall<{ text: string }>("monCode", { instruction, files: list, model, effort, errors, mode }, d => {
+      const r = await streamCall<{ text: string }>("monCode", { instruction, files: list, model, effort, errors, mode, ...(ai && ai !== "none" ? { aiModel: ai } : {}) }, d => {
         acc += d; setLive(acc); setStatus(acc.includes("```") ? (Object.keys(files).some(p => acc.includes(`:${p}\n`)) ? "Modificando archivos" : "Escribiendo archivos") : "Planificando proyecto");
       }, abort.current.signal, setStatus);
       setStatus("Preparando cambios para revisar");
@@ -347,6 +379,13 @@ function Agent({ plan, files, logs, onApply }: { uid: string; plan: string; proj
         <div className="chips">{["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Añade sonidos y controles táctiles", "Haz que se vea moderno y que funcione en celular"].map(s => <button key={s} className="chip" onClick={() => void send(s)}>{s}</button>)}</div></div>}
       {turns.map((t, i) => <div key={i} className={`code-turn ${t.role}`}>{t.role === "assistant" ? <><Markdown text={t.text}/>{t.files && <FileCards files={t.files} projectFiles={t.project} title="Propuesta del agente" autoOpen={i === turns.length - 1}/>}</> : t.text}</div>)}
       {busy && <div className="code-turn assistant working"><Mascot kind="code" size={30} busy/> <span><b>{status || "Trabajando"}…</b>{live && <small className="muted"> · {Math.round(live.length / 1000)} mil caracteres</small>}</span></div>}
+      {askAi !== null && !busy && <div className="mc-review mc-ask-ai">
+        <b>Tu proyecto va a tener IA. ¿Qué modelo quieres que use?</b>
+        <p className="tiny muted">Puedes usar los modelos de tu plan. Cada respuesta de la IA gasta 1 mensaje de tu plan: en la vista previa, de quien la prueba; en la app publicada, del tuyo, con un tope diario que tú eliges al publicar.</p>
+        <div className="chips">{aiChoices.map(m => <button key={m} className="chip" onClick={() => { onAiModel(m); void send(askAi, "", false, m); }}>{m}</button>)}</div>
+        <div className="row"><button className="ghost small" onClick={() => void send(askAi, "", false, "none")}>Seguir sin IA</button>
+          <button className="ghost small" onClick={() => { setText(askAi); setAskAi(null); }}><X size={13}/> Cancelar</button></div>
+      </div>}
       {review && <div className="mc-review">
         <b>Cambios propuestos ({review.changes.length})</b><p className="tiny muted">Elige cuáles aplicar. Se guarda una copia en el historial antes de cambiar nada.</p>
         {review.changes.map(c => <label key={c.path} className="mc-change">

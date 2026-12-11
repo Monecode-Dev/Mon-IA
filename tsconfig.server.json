@@ -4,5 +4,5 @@
     "types": ["node"], "strict": true, "skipLibCheck": true, "noEmit": true, "esModuleInterop": true
   },
   "include": ["server", "api"],
-  "exclude": ["server/files.test.ts", "server/commands.test.ts", "server/pwa.test.ts"]
+  "exclude": ["server/files.test.ts", "server/commands.test.ts", "server/pwa.test.ts", "server/appbridge.test.ts"]
 }

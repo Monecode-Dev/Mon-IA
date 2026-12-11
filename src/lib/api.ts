@@ -19,7 +19,7 @@ async function headers(stream = false): Promise<Record<string, string>> {
 
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
 /** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
-const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe"]);
+const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI"]);
 async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   let res: Response;
@@ -60,7 +60,9 @@ export const call = {
   transcribe: async (audio: string, lang?: string) => (await fn<{ audio: string; lang?: string }, { text: string }>("transcribe")({ audio, ...(lang ? { lang } : {}) })).data,
   generatePicture: async (prompt: string, kind?: "sticker", photo?: { image: string; strength: number; mask?: string }, model?: string, chatId?: string, attachToChat = false) => (await fn<{ prompt: string; kind?: string; image?: string; strength?: number; mask?: string; model?: string; chatId?: string; attachToChat?: boolean }, { id: string; chatId?: string }>("generatePicture")({ prompt, kind, model, ...(chatId ? { chatId } : {}), ...(attachToChat ? { attachToChat: true } : {}), ...(photo ?? {}) })).data,
   savePicture: (image: string, prompt: string) => post<{ id: string }>("savePicture", { image, prompt }),
-  publishApp: (d: { html: string; name: string; color?: string; display?: "standalone" | "fullscreen"; source?: string; icon192?: string; icon512?: string; iconMask?: string }) => post<{ id: string; url: string }>("publishApp", d),
+  publishApp: (d: { html: string; name: string; color?: string; display?: "standalone" | "fullscreen"; source?: string; icon192?: string; icon512?: string; iconMask?: string; aiModel?: string; aiDailyCap?: number }) => post<{ id: string; url: string }>("publishApp", d),
+  /** Modelo de la IA de un proyecto de Mon Code (lo que usa window.MonIA en la vista previa y al publicar). */
+  codeAiModel: (projectId: string, model?: string) => post<{ model: string }>("codeAiModel", model === undefined ? { projectId } : { projectId, action: "set", model }),
   unpublishApp: (id: string) => post<{ ok: true }>("unpublishApp", { id }),
   getPicsUsage: async () => (await fn<Record<string, never>, { perDay: number; used: number; enabled: boolean }>("getPicsUsage")({})).data,
   unlockAdmin: (phrase: string) => fn<{ phrase: string }, { ok: true }>("unlockAdmin")({ phrase }),

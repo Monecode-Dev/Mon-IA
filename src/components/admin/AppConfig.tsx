@@ -128,7 +128,8 @@ export default function AppConfig() {
     <div className="panel"><h3>Funciones</h3>
       <Toggle on={c.code.agent} set={v => up(x => ({ ...x, code: { ...x.code, agent: v } }))} label="Agente de Mon Code" help="El editor sigue funcionando aunque lo apagues."/>
       <label className="field">Instrucciones adicionales de Mon Code<textarea rows={4} maxLength={3000} value={c.code.instructions} onChange={e => up(x => ({ ...x, code: { ...x.code, instructions: e.target.value } }))} placeholder="Ej.: prioriza accesibilidad, rendimiento móvil, pruebas y cambios pequeños…"/></label>
-      <Toggle on={c.apps.publish} set={v => up(x => ({ ...x, apps: { publish: v } }))} label="Publicar apps" help="Las ya publicadas siguen abriendo."/>
+      <Toggle on={c.apps.publish} set={v => up(x => ({ ...x, apps: { ...x.apps, publish: v } }))} label="Publicar apps" help="Las ya publicadas siguen abriendo."/>
+      <Toggle on={c.apps.ai} set={v => up(x => ({ ...x, apps: { ...x.apps, ai: v } }))} label="IA dentro de las apps de Mon Code" help="Personajes y chatbots en los juegos y apps (window.MonIA). Cada respuesta gasta 1 mensaje del plan del creador."/>
     </div>
     <div className="panel"><h3>Sugerencias del chat</h3>
       <p className="tiny muted">Los botones que salen al abrir el chat (hasta 6). Vacío = las de siempre.</p>

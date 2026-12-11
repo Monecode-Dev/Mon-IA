@@ -11,7 +11,7 @@
     "test:server": "vitest run --dir server && vitest run tests/phoneLocal.test.ts",
     "test:rules": "firebase emulators:exec --only firestore \"vitest run -c vitest.rules.config.ts tests/rules.test.ts\"",
     "test:storage-rules": "firebase emulators:exec --only storage \"vitest run -c vitest.rules.config.ts tests/storage.rules.test.ts\"",
-    "test:e2e": "GCLOUD_PROJECT=demo-mon firebase emulators:exec --project demo-mon --only firestore \"vitest run -c vitest.rules.config.ts tests/operator.e2e.test.ts tests/knowledge.e2e.test.ts tests/library.e2e.test.ts tests/chapters.e2e.test.ts tests/kbimages.e2e.test.ts tests/voice.e2e.test.ts tests/pics.e2e.test.ts tests/fallback.e2e.test.ts\""
+    "test:e2e": "GCLOUD_PROJECT=demo-mon firebase emulators:exec --project demo-mon --only firestore \"vitest run -c vitest.rules.config.ts tests/operator.e2e.test.ts tests/knowledge.e2e.test.ts tests/library.e2e.test.ts tests/chapters.e2e.test.ts tests/kbimages.e2e.test.ts tests/voice.e2e.test.ts tests/pics.e2e.test.ts tests/fallback.e2e.test.ts tests/appai.e2e.test.ts\""
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",

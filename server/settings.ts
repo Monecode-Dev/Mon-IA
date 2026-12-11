@@ -15,7 +15,7 @@ export interface PublicConfig {
   images: { enabled: boolean; stickys: boolean; perDayGlobal: number; defaultModel: "Mon-2.4-Picture" | "Mon-2.4-Picture-Edit"; promptGuidance: string };
   guests: { enabled: boolean; messages: number; ipPerDay: number };
   code: { agent: boolean; instructions: string };
-  apps: { publish: boolean };
+  apps: { publish: boolean; /** IA dentro de las apps y juegos de Mon Code (window.MonIA). */ ai: boolean };
 }
 export const DEFAULT_CONFIG: PublicConfig = {
   announcement: { active: false, text: "", level: "info" },
@@ -26,7 +26,7 @@ export const DEFAULT_CONFIG: PublicConfig = {
   images: { enabled: true, stickys: true, perDayGlobal: 150, defaultModel: "Mon-2.4-Picture", promptGuidance: "" },
   guests: { enabled: true, messages: 15, ipPerDay: 30 },
   code: { agent: true, instructions: "" },
-  apps: { publish: true }
+  apps: { publish: true, ai: true }
 };
 const num = (v: unknown, def: number, min: number, max: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def; };
 const bool = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
@@ -51,7 +51,7 @@ export function normalizeConfig(raw: unknown, env: Partial<Record<string, string
     images: { enabled: bool(i.enabled, true), stickys: bool(i.stickys, true), perDayGlobal: num(i.perDayGlobal, Number(env.MON_IMAGES_PER_DAY ?? D.images.perDayGlobal), 0, 5000), defaultModel: i.defaultModel === "Mon-2.4-Picture-Edit" ? "Mon-2.4-Picture-Edit" : "Mon-2.4-Picture", promptGuidance: text(i.promptGuidance, "", 1200) },
     guests: { enabled: bool(g.enabled, true), messages: num(g.messages, Number(env.MON_GUEST_MESSAGES ?? D.guests.messages), 0, 200), ipPerDay: num(g.ipPerDay, Number(env.MON_GUEST_IP_PER_DAY ?? D.guests.ipPerDay), 0, 2000) },
     code: { agent: bool(c.agent, true), instructions: text(c.instructions, "", 3000) },
-    apps: { publish: bool(p.publish, true) }
+    apps: { publish: bool(p.publish, true), ai: bool(p.ai, true) }
   };
 }
 

@@ -18,11 +18,11 @@ export interface PublicConfig {
   images: { enabled: boolean; stickys: boolean; perDayGlobal: number; defaultModel: "Mon-2.4-Picture" | "Mon-2.4-Picture-Edit"; promptGuidance: string };
   guests: { enabled: boolean; messages: number; ipPerDay: number };
   code: { agent: boolean; instructions: string };
-  apps: { publish: boolean };
+  apps: { publish: boolean; ai: boolean };
 }
 export const DEFAULT_PUBLIC: PublicConfig = {
   announcement: { active: false, text: "", level: "info" }, maintenance: { active: false, message: "Estamos mejorando Mon IA. Vuelve en unos minutos." },
-  suggestions: [], interactions: [], imageLibrary: [], images: { enabled: true, stickys: true, perDayGlobal: 150, defaultModel: "Mon-2.4-Picture", promptGuidance: "" }, guests: { enabled: true, messages: 15, ipPerDay: 30 }, code: { agent: true, instructions: "" }, apps: { publish: true }
+  suggestions: [], interactions: [], imageLibrary: [], images: { enabled: true, stickys: true, perDayGlobal: 150, defaultModel: "Mon-2.4-Picture", promptGuidance: "" }, guests: { enabled: true, messages: 15, ipPerDay: 30 }, code: { agent: true, instructions: "" }, apps: { publish: true, ai: true }
 };
 export function mergePublic(d: Partial<PublicConfig> | undefined): PublicConfig {
   const D = DEFAULT_PUBLIC; const x = d ?? {};

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { Check, Copy, Download, ExternalLink, ImagePlus, Rocket, Trash2, X } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, ImagePlus, Rocket, Sparkles, Trash2, X } from "lucide-react";
 import { iconDataUrl, zipPwa, type IconOptions } from "../lib/pwa";
 import { downloadBlob } from "../lib/files";
 import { auth, db } from "../lib/firebase";
@@ -10,7 +10,11 @@ import ErrorCard from "./ErrorCard";
 const COLORS = ["#2a8cff", "#0b1430", "#10a36b", "#7c5cff", "#e03d8f", "#e8700f", "#111111"];
 const EMOJIS = ["⭐", "🎮", "🐰", "🚀", "🧠", "🎨", "🎵", "📚", "⚽", "🐉", "🍕", "💡", "🧮", "🌎", "🔥", "💎"];
 /** Publica un HTML como app instalable con su propio enlace (/a/{id}). */
-export default function PublishDialog({ html, files, name: initialName, source, onClose, onPlans }: { html: string; files?: Record<string, string>; name: string; source?: string; onClose: () => void; onPlans?: () => void }) {
+export default function PublishDialog({ html, files, name: initialName, source, onClose, onPlans, aiModel = "", aiChoices = [], usesAi = false, onAiModel }: { html: string; files?: Record<string, string>; name: string; source?: string; onClose: () => void; onPlans?: () => void;
+  /** IA de la app (window.MonIA): modelo del proyecto, modelos del plan y si el código la usa. */
+  aiModel?: string; aiChoices?: string[]; usesAi?: boolean; onAiModel?: (m: string) => void }) {
+  const showAi = !!onAiModel && (usesAi || !!aiModel);
+  const [aiOn, setAiOn] = useState(true); const [aiCap, setAiCap] = useState(50);
   const [name, setName] = useState(initialName.slice(0, 40)); const [color, setColor] = useState(COLORS[0]); const [display, setDisplay] = useState<"standalone" | "fullscreen">("standalone");
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [url, setUrl] = useState(""); const [copied, setCopied] = useState(false);
   const [mine, setMine] = useState<{ id: string; name: string; size: number }[]>([]);
@@ -30,7 +34,8 @@ export default function PublishDialog({ html, files, name: initialName, source, 
     setBusy(true); setError(null);
     try {
       const ic = { ...icon, color };
-      const r = await call.publishApp({ html, name, color, display, source, icon192: iconDataUrl(ic, 192), icon512: iconDataUrl(ic, 512), iconMask: iconDataUrl(ic, 512, true) });
+      const ai = showAi && aiOn && aiModel ? { aiModel, aiDailyCap: aiCap } : {};
+      const r = await call.publishApp({ html, name, color, display, source, icon192: iconDataUrl(ic, 192), icon512: iconDataUrl(ic, 512), iconMask: iconDataUrl(ic, 512, true), ...ai });
       setUrl(`${location.origin}${r.url}`);
     } catch (e) { setError(e); } finally { setBusy(false); }
   }
@@ -54,9 +59,20 @@ export default function PublishDialog({ html, files, name: initialName, source, 
         <div className="field">Color</div><div className="swatches">{COLORS.map(c => <button key={c} className={`swatch${color === c ? " on" : ""}`} style={{ background: c }} onClick={() => setColor(c)} aria-label={`Color ${c}`}/>)}</div>
         <div className="field">Al instalarla se abre</div>
         <div className="seg">{([["standalone", "Como app"], ["fullscreen", "Pantalla completa (juegos)"]] as const).map(([v, l]) => <button key={v} className={display === v ? "on" : ""} onClick={() => setDisplay(v)}>{l}</button>)}</div>
+        {showAi && <div className="publish-ai">
+          <div className="field"><Sparkles size={13}/> IA dentro de la app</div>
+          <label className="check tiny"><input type="checkbox" checked={aiOn} onChange={e => setAiOn(e.target.checked)}/> Activar la IA en la app publicada</label>
+          {aiOn && <>
+            <label className="field">Modelo<select value={aiModel} onChange={e => onAiModel?.(e.target.value)}>
+              <option value="">Elige un modelo</option>{aiChoices.map(m => <option key={m} value={m}>{m}</option>)}</select></label>
+            <label className="field">Respuestas de IA por día (como máximo)<input type="number" min={1} max={2000} value={aiCap} onChange={e => setAiCap(Math.max(1, Math.min(2000, Math.round(Number(e.target.value) || 1))))}/></label>
+            <p className="tiny muted">Cada respuesta gasta 1 mensaje de tu plan, aunque la use otra persona. Cuando se llega al tope del día, la IA de la app se pausa hasta mañana. Cada visitante puede pedir hasta 30 respuestas al día. En la versión descargada (.zip) la IA no funciona.</p>
+            {!aiModel && <p className="tiny bad">Elige un modelo o desactiva la IA para publicar.</p>}
+          </>}
+        </div>}
         <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans}/>
         <div className="publish-choices">
-          <div><button className="primary" disabled={busy || !name.trim()} onClick={() => void publish()}><Rocket size={15}/> {busy ? "Publicando…" : source && mine.length ? "Publicar / actualizar en Mon IA" : "Publicar en Mon IA"}</button>
+          <div><button className="primary" disabled={busy || !name.trim() || (showAi && aiOn && !aiModel)} onClick={() => void publish()}><Rocket size={15}/> {busy ? "Publicando…" : source && mine.length ? "Publicar / actualizar en Mon IA" : "Publicar en Mon IA"}</button>
             <small className="muted">Enlace al instante, se instala desde ahí.</small></div>
           <div><button className="secondary" disabled={zipBusy || !name.trim()} onClick={() => void downloadPwa()}><Download size={15}/> {zipBusy ? "Creando…" : "Descargar como PWA (.zip)"}</button>
             <small className="muted">App independiente: súbela gratis a Netlify, Vercel o GitHub Pages. Funciona sin internet.</small></div>

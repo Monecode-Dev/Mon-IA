@@ -21,6 +21,7 @@ import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
+import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
 // Con los emuladores locales basta el id del proyecto.
@@ -851,7 +852,7 @@ Formato de respuesta OBLIGATORIO:
 3. Para borrar un archivo, escribe una línea «ELIMINAR: ruta/archivo.ext».
 4. «## Cambios»: una lista corta de lo que cambió y cómo probarlo.
 Si piden una PWA o app instalable, NO crees manifest.webmanifest ni service worker: el botón «Publicar» de Mon Code ya genera la PWA con íconos propios (descargable o publicada); concéntrate en la app.
-Reglas: no reescribas archivos que no necesitan cambios; usa rutas relativas (el archivo principal es index.html); sin dependencias externas salvo que las pidan (si hace falta una, cárgala desde un CDN conocido con <script src="https://…">); nada de servidores, claves ni datos privados; código claro, moderno, accesible, con controles táctiles cuando sea un juego; comentarios en español solo donde ayuden. Si te pasan errores de la consola, corrígelos explicando la causa.`;
+Reglas: no reescribas archivos que no necesitan cambios; usa rutas relativas (el archivo principal es index.html); sin dependencias externas salvo que las pidan (si hace falta una, cárgala desde un CDN conocido con <script src="https://…">); nada de servidores, claves ni datos privados (para IA usa window.MonIA, nunca APIs externas); código claro, moderno, accesible, con controles táctiles cuando sea un juego; comentarios en español solo donde ayuden. Si te pasan errores de la consola, corrígelos explicando la causa.`;
 const MAX_CODE_CHARS = 60_000;
 
 export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async (request, response) => {
@@ -879,6 +880,13 @@ export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, asy
   const filesChars = files.reduce((n: number, f: { content: string }) => n + f.content.length, 0);
   if (filesChars > 150_000) throw new HttpsError("invalid-argument", "El proyecto es demasiado grande para enviarlo completo a la IA (máximo 150 000 caracteres). Abre solo los archivos necesarios.", { kind: "project_too_big" });
   const errors = str(request.data?.errors, 4000);
+  // IA dentro del proyecto: el modelo lo eligió la persona entre los de su plan (Mon Code lo pregunta antes).
+  const aiModel = str(request.data?.aiModel, 60);
+  const aiNote = aiModel && isAppAiModel(aiModel, modelsForPlan(access.plan))
+    ? `${APP_AI_GUIDE}
+Este proyecto YA tiene IA activada: la persona eligió el modelo ${aiModel} de su plan. Si te pide IA, úsala con window.MonIA.`
+    : `${APP_AI_GUIDE}
+Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela igual con window.MonIA; Mon Code le pedirá a la persona que elija el modelo.`;
   const taskMode = ["automatico", "crear", "corregir", "explicar", "optimizar"].includes(str(request.data?.mode, 20)) ? str(request.data?.mode, 20) : "automatico";
   const taskInstruction: Record<string, string> = {
     automatico: "Elige el flujo adecuado según la petición.",
@@ -899,7 +907,7 @@ export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, asy
   try {
     const r = await runRoutes({
       model, maxTokens: Math.max(effortTokens(effort, access.limits.maxOutputTokens), 4096),
-      messages: [{ role: "system", content: [CODE_SYSTEM, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort)].filter(Boolean).join("\n\n") }, { role: "user", content: userText }],
+      messages: [{ role: "system", content: [CODE_SYSTEM, aiNote, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort)].filter(Boolean).join("\n\n") }, { role: "user", content: userText }],
       onDelta: delta => response?.sendChunk({ delta })
     });
     return { text: r.answer, provider: r.provider, model: r.modelId, usage };
@@ -1587,6 +1595,12 @@ export const publishApp = onCall(async request => {
   const nowMs = Date.now();
   const userPlan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
   const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
+  // IA de la app: modelo del plan del creador y tope diario de respuestas (cada una gasta 1 mensaje de su plan).
+  const aiModel = str(request.data?.aiModel, 60);
+  if (aiModel && !isAppAiModel(aiModel, modelsForPlan(access.plan))) throw new HttpsError("permission-denied", `El modelo ${aiModel} no está en tu plan. Elige otro para la IA de la app.`, { kind: "plan_required" });
+  const aiFields = aiModel
+    ? { aiModel, aiDailyCap: normalizeCap(request.data?.aiDailyCap, access.limits.messagesPerDay) }
+    : { aiModel: FieldValue.delete(), aiDailyCap: FieldValue.delete() };
   const col = db.collection("publishedApps");
   // Solo se filtra por dueño (índice automático) y el proyecto se busca aquí: así no hace falta crear otro índice en Firebase.
   const mine = await col.where("owner", "==", uid).select("source").get();
@@ -1596,9 +1610,9 @@ export const publishApp = onCall(async request => {
     if (count >= APP_LIMITS[access.plan]) throw new HttpsError("resource-exhausted", `Tu plan permite ${APP_LIMITS[access.plan]} apps publicadas. Despublica alguna o mejora tu plan.`, { kind: "plan_required" });
     ref = col.doc();
   }
-  await ref.set({ owner: uid, ownerName: str(u.displayName, 60), name, color, display, html, source, size: html.length, updatedAt: Timestamp.now(),
+  await ref.set({ owner: uid, ownerName: str(u.displayName, 60), name, color, display, html, source, size: html.length, updatedAt: Timestamp.now(), ...aiFields,
     ...(hasIcons ? { ...icons, iconVersion: Date.now() } : {}) }, { merge: true });
-  await audit("app_publish", uid, { id: ref.id, size: html.length });
+  await audit("app_publish", uid, { id: ref.id, size: html.length, ...(aiModel ? { aiModel } : {}) });
   return { id: ref.id, url: `/a/${ref.id}` };
 });
 export const unpublishApp = onCall(async request => {
@@ -1610,6 +1624,122 @@ export const unpublishApp = onCall(async request => {
   await ref.delete(); await audit("app_unpublish", uid, { id });
   return { ok: true };
 });
+// ───────────────────────── IA dentro de las apps de Mon Code (window.MonIA) ─────────────────────────
+// La app no tiene claves ni sesión: la página de Mon IA que la contiene reenvía su petición aquí.
+// · Vista previa de Mon Code: paga quien la usa (su sesión), con el modelo que eligió para el proyecto.
+// · App publicada (/a/{id}): paga su creador, con el modelo y el tope diario que eligió al publicarla.
+// Cada respuesta cuenta como 1 mensaje del plan (igual que el chat) y nunca pasa de sus tokens por respuesta.
+const ownerAdminCache = new Map<string, { atMs: number; admin: boolean }>();
+async function isAdminUid(uid: string): Promise<boolean> {
+  const hit = ownerAdminCache.get(uid);
+  if (hit && Date.now() - hit.atMs < 5 * 60_000) return hit.admin;
+  const admin = await getAuth().getUser(uid).then(r => r.customClaims?.admin === true).catch(() => false);
+  ownerAdminCache.set(uid, { atMs: Date.now(), admin });
+  return admin;
+}
+/** Contadores de una app publicada: total del día (tope del creador) y por conexión (para que nadie lo gaste solo). */
+async function reserveAppAi(appId: string, ip: string, cap: number, nowMs: number): Promise<{ ok: boolean; reason?: "cap" | "visitor" }> {
+  const day = dayKey(nowMs);
+  const aRef = db.doc(`appAiUsage/${appId}_d${day}`);
+  const vRef = db.doc(`appAiUsage/${appId}_v${ipHash(ip || "?")}_d${day}`);
+  return db.runTransaction(async tx => {
+    const [a, v] = await Promise.all([tx.get(aRef), tx.get(vRef)]);
+    if (Number(a.data()?.calls ?? 0) >= cap) return { ok: false, reason: "cap" as const };
+    if (Number(v.data()?.calls ?? 0) >= APP_AI_PER_VISITOR) return { ok: false, reason: "visitor" as const };
+    tx.set(aRef, { appId, day, calls: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(vRef, { appId, day, calls: FieldValue.increment(1) }, { merge: true });
+    return { ok: true };
+  });
+}
+async function refundAppAi(appId: string, ip: string, nowMs: number) {
+  const day = dayKey(nowMs);
+  await Promise.all([
+    db.doc(`appAiUsage/${appId}_d${day}`).set({ calls: FieldValue.increment(-1) }, { merge: true }),
+    db.doc(`appAiUsage/${appId}_v${ipHash(ip || "?")}_d${day}`).set({ calls: FieldValue.increment(-1) }, { merge: true })
+  ]);
+}
+
+export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async (request, response) => {
+  const cfg = await appConfig();
+  if (cfg.maintenance.active && request.auth?.token.admin !== true) throw new HttpsError("unavailable", cfg.maintenance.message, { kind: "maintenance" });
+  if (!cfg.apps.ai && request.auth?.token.admin !== true) throw featureOff("La IA dentro de las apps");
+  const nowMs = Date.now();
+  const data = request.data ?? {};
+  const appId = str(data.appId, 40);
+  let payer: string; let model: string; let appName: string; let payerIsAdmin: boolean; let cap = 0;
+  if (appId) {
+    if (!/^[A-Za-z0-9]{10,40}$/.test(appId)) throw new HttpsError("invalid-argument", "App no válida.");
+    const snap = await db.doc(`publishedApps/${appId}`).get();
+    if (!snap.exists) throw new HttpsError("not-found", "Esta app ya no está publicada.");
+    const a = snap.data()!;
+    if (typeof a.aiModel !== "string" || !a.aiModel) throw new HttpsError("failed-precondition", "Esta app no tiene la IA activada. Su creador debe elegir un modelo en Mon Code y volver a publicarla.", { kind: "app_ai_off" });
+    payer = String(a.owner); model = a.aiModel; appName = String(a.name ?? ""); cap = Number(a.aiDailyCap) || 0;
+    payerIsAdmin = await isAdminUid(payer);
+  } else {
+    payer = requireAuth(request);
+    if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para probar la IA de tu proyecto.", { kind: "login_required" });
+    model = str(data.model, 60); appName = str(data.appName, 60);
+    payerIsAdmin = request.auth?.token.admin === true;
+  }
+  const who = appId ? "del creador de esta app" : "de tu plan";
+  const u = (await db.doc(`users/${payer}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", appId ? "La IA de esta app no está disponible." : "Tu cuenta está suspendida.");
+  const plan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+  const access = resolveAccess({ isAdmin: payerIsAdmin, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  const planModels = modelsForPlan(access.plan);
+  if (!isAppAiModel(model, planModels)) throw new HttpsError("permission-denied", appId
+    ? `La IA de esta app usa ${model}, que ya no está en el plan de su creador.`
+    : `El modelo ${model || "(sin elegir)"} no está en tu plan. Elige otro para la IA del proyecto.`, { kind: appId ? "app_ai_model" : "plan_required" });
+  let messages; try { messages = parseAppMessages(data.messages, access.limits.maxInputChars); }
+  catch (e) { if (e instanceof AppAiInputError) throw new HttpsError("invalid-argument", e.message); throw e; }
+  const system = cleanSystem(data.system);
+  const maxTokens = normalizeMaxTokens(data.maxTokens, access.limits.maxOutputTokens);
+
+  if (appId) {
+    const slot = await reserveAppAi(appId, request.ip ?? "", normalizeCap(cap, access.limits.messagesPerDay), nowMs);
+    if (!slot.ok) throw new HttpsError("resource-exhausted", slot.reason === "cap"
+      ? "La IA de esta app ya usó todas sus respuestas de hoy. Vuelve mañana."
+      : "Ya usaste todas tus respuestas de IA de hoy en esta app. Vuelve mañana.", { kind: "app_ai_limit" });
+  }
+  const reserved = await reserveUserMessage(payer, access.limits, nowMs, access.unlimited);
+  if (!reserved.ok) {
+    if (appId) await refundAppAi(appId, request.ip ?? "", nowMs).catch(() => undefined);
+    throw new HttpsError("resource-exhausted", `Se acabaron los mensajes ${who} por ahora.`, { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null });
+  }
+  try {
+    const r = await runRoutes({
+      model, maxTokens, messages: buildAppMessages(appName, system, messages),
+      fallbackModels: planModels.filter(m => isAppAiModel(m, planModels)), onDelta: delta => response?.sendChunk({ delta })
+    });
+    return { text: r.answer, model: r.monModel, ...(appId ? {} : { usage: usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs) }) };
+  } catch (e) {
+    await refundUserMessage(payer, nowMs).catch(() => undefined);
+    if (appId) await refundAppAi(appId, request.ip ?? "", nowMs).catch(() => undefined);
+    if (e instanceof PartialAnswer) throw new HttpsError("unavailable", "La respuesta de la IA se cortó a la mitad. Inténtalo de nuevo.", { kind: "partial" });
+    if (e instanceof HttpsError && appId && e.details && typeof e.details === "object") throw new HttpsError(e.code, e.message, { kind: (e.details as { kind?: string }).kind }); // sin detalles internos para quien juega
+    throw e;
+  }
+});
+
+/** Modelo de la IA de cada proyecto de Mon Code (users/{uid} no se toca: se guarda aparte, solo lo escribe el servidor). */
+export const codeAiModel = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión.", { kind: "login_required" });
+  const projectId = str(request.data?.projectId, 40);
+  if (!/^[A-Za-z0-9]{10,40}$/.test(projectId)) throw new HttpsError("invalid-argument", "Proyecto no válido.");
+  const ref = db.doc(`codeAiModels/${uid}`);
+  if (request.data?.action !== "set") return { model: String((await ref.get()).get(`projects.${projectId}`) ?? "") };
+  const model = str(request.data?.model, 60);
+  if (model) {
+    const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const nowMs = Date.now(); const plan = effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs);
+    const access = resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+    if (!isAppAiModel(model, modelsForPlan(access.plan))) throw new HttpsError("permission-denied", `El modelo ${model} no está en tu plan.`, { kind: "plan_required" });
+  }
+  await ref.set({ projects: { [projectId]: model || FieldValue.delete() }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return { model };
+});
+
 /** Manifiesto PWA de una app publicada (GET /api/appManifest?id=…). */
 export async function appManifest(id: string): Promise<Record<string, unknown> | null> {
   if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
