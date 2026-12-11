@@ -61,7 +61,8 @@ export default function AppConfig() {
   }
   async function save() {
     if (!db) return; setBusy(true); setError(null);
-    try { await setDoc(doc(db, "config", "public"), { ...c, updatedAt: serverTimestamp() }); setDirty(false); setMsg("Guardado. Se aplica para todos en unos segundos."); }
+    try { // mergeFields: se reemplazan solo los ajustes de esta pestaña; el modo presentación (otro campo) no se toca.
+    await setDoc(doc(db, "config", "public"), { ...c, updatedAt: serverTimestamp() }, { mergeFields: [...Object.keys(c), "updatedAt"] }); setDirty(false); setMsg("Guardado. Se aplica para todos en unos segundos."); }
     catch (e) { setError(e); } finally { setBusy(false); }
   }
   return <div className="cfg">

@@ -14,7 +14,9 @@ import GamesView from "./components/GamesView";
 import { PlansView, SettingsView } from "./components/Pages";
 import ErrorCard from "./components/ErrorCard";
 import { adminRemembered, rememberAdmin, usePublicConfig } from "./lib/publicConfig";
-import { Megaphone, Wrench } from "lucide-react";
+import { Megaphone, QrCode, Wrench } from "lucide-react";
+import { usePresentation } from "./lib/presentation";
+import { PresentationBand, PresentationScreen } from "./components/Presentation";
 const MonCode = lazy(() => import("./components/MonCode"));
 const MonPics = lazy(() => import("./components/MonPics"));
 const MonStickys = lazy(() => import("./components/MonStickys"));
@@ -80,7 +82,7 @@ export default function App() {
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme, resolvedTheme] = useTheme();
   const [prefs, setPrefs] = usePrefs();
-  const pub = usePublicConfig(); const [hiddenNote, setHiddenNote] = useState(() => localStorage.getItem("mon-hide-note") ?? "");
+  const pub = usePublicConfig(); const pres = usePresentation(); const [presOpen, setPresOpen] = useState(() => new URLSearchParams(window.location.search).has("presentacion")); const [hiddenNote, setHiddenNote] = useState(() => localStorage.getItem("mon-hide-note") ?? "");
   const online = useOnline();
   const [authError, setAuthError] = useState<unknown>(null);
   const [model, setModel] = useState(() => localStorage.getItem("mon-model") || DEFAULT_MODEL);
@@ -164,6 +166,7 @@ export default function App() {
       {pub.maintenance.active && <div className="site-banner maint" role="status"><Wrench size={15}/><span>{pub.maintenance.message}{isAdmin ? " (como administrador puedes seguir usando Mon IA)" : ""}</span></div>}
       {pub.announcement.active && pub.announcement.text && hiddenNote !== pub.announcement.text && <div className={`site-banner ${pub.announcement.level}`} role="status"><Megaphone size={15}/><span>{pub.announcement.text}</span>
         <button className="ghost small" onClick={() => { localStorage.setItem("mon-hide-note", pub.announcement.text); setHiddenNote(pub.announcement.text); }} aria-label="Cerrar aviso">✕</button></div>}
+      {pres.active && pres.showBand && <PresentationBand p={pres} onOpen={() => setPresOpen(true)}/>}
       {authError ? <div className="top-error"><ErrorCard error={authError} onClose={() => setAuthError(null)} onLogin={() => void doLogin()}/></div> : null}
       {!ready ? <div className="content-view"><p className="muted">Cargando…</p></div> : <div className="view-anim" key={tab}>
         {tab === "chat" && <ChatView uid={user?.uid ?? null} onGenerateImage={async prompt => { if (!user) { await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!user) { void doLogin(); return; } void import("./lib/codeProjects").then(m => m.createProject(user.uid, name || "Artefacto", files)).then(id => { localStorage.setItem("mon-code-current", id); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} onCommand={runCommand} usage={chats.usage} status={chats.status} isAdmin={isAdmin} signedIn={!!user} guest={!user && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
@@ -182,6 +185,8 @@ export default function App() {
         {tab === "settings" && <SettingsView user={user} profile={profile} theme={theme} setTheme={setTheme} prefs={prefs} setPrefs={setPrefs} usage={usage} reloadUsage={loadUsage} isAdmin={isAdmin} aiMode={aiMode} setAiMode={setAiMode}/>}
       </div>}
     </main>
+    {pres.active && pres.showQrButton && !presOpen && <button className="pres-fab" onClick={() => setPresOpen(true)} aria-label="Mostrar el código QR para probar Mon IA"><QrCode size={18}/> Pruébalo</button>}
+    {pres.active && presOpen && <PresentationScreen p={pres} onClose={() => setPresOpen(false)}/>}
     <Suspense fallback={null}>
       {gate === "phrase" && <AdminGate onOpen={() => { rememberAdmin(user?.uid); setGate("panel"); }} onClose={() => setGate("closed")}/>}
       {gate === "panel" && <AdminPanel onClose={() => setGate("closed")}/>}
