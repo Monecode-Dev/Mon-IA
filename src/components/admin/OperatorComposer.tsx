@@ -50,7 +50,8 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
   uid: string; chatId: string; busy: boolean; setBusy: (b: boolean) => void; onError: (m: string) => void; onSent?: () => void;
 }) {
   const cfg = usePublicConfig();
-  const { presets } = useSupportPresets();
+  const { presets: allPresets, layout } = useSupportPresets();
+  const presets = allPresets.filter(p => !p.hidden);
   /** Respuesta rápida: si la caja está vacía la llena; si no, la agrega al final. */
   const applyPreset = (t: string) => { setText(old => (old.trim() ? `${old.replace(/\s+$/, "")}\n\n${t}` : t)); setTimeout(() => inputRef.current?.focus(), 0); };
   const [text, setText] = useState("");
@@ -159,9 +160,11 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
         <Attachments items={files}/><Markdown text={text} onAction={() => undefined} onGenerateImage={async () => false}/><FileCards content={text}/></>}</div>
     </div>}
 
-    {presets.length > 0 && <div className="op-presets" role="group" aria-label="Respuestas rápidas">
-      <small className="muted tiny">Respuestas rápidas:</small>
-      {presets.map(p => <button key={p.id} type="button" className="chip" title={p.text} onClick={() => applyPreset(p.text)}>{p.label}</button>)}
+    <div className={presets.length && layout.position === "right" ? "op-wrap right" : "op-wrap"}>
+    {presets.length > 0 && <div className={`op-presets ${layout.position} show-${layout.show}`} role="group" aria-label="Respuestas rápidas">
+      <small className="muted tiny">Respuestas rápidas</small>
+      {presets.map(p => <button key={p.id} type="button" className="chip" title={p.text} onClick={() => applyPreset(p.text)}>
+        {layout.show === "text" ? <><b>{p.label}</b><span>{p.text}</span></> : p.label}</button>)}
     </div>}
 
     <div className="composer" style={{ marginTop: 8 }}>
@@ -169,6 +172,7 @@ export default function OperatorComposer({ uid, chatId, busy, setBusy, onError, 
         onPaste={e => { const imgs = [...e.clipboardData.files].filter(f => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); const dt = new DataTransfer(); imgs.forEach(f => dt.items.add(f)); void addFiles(dt.files, true); } }}
         onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/><VoiceButton value={text} onChange={setText}/></div>
       <button className="send" disabled={busy || !!uploading || (!text.trim() && !files.length)} onClick={() => void send()} aria-label="Enviar"><Send size={16}/></button>
+    </div>
     </div>
     <small className="tiny muted">Enter envía · Shift+Enter nueva línea · puedes pegar fotos</small>
   </div>;

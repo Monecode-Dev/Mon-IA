@@ -184,7 +184,7 @@ export default function ChatView(p: Props) {
       </div>
     </div> : <div className="composer locked"><Lock size={16}/> El servicio no está disponible en este momento.</div>;
 
-  const agentBar = p.agent ? <div className="agent-bar"><span>{p.agent.emoji} Hablando con <b>{p.agent.name}</b>{p.duetChannel ? <> en <b>#{p.duetChannel}</b></> : null}</span>
+  const agentBar = p.agent ? <div className="agent-bar"><span>{isDuet ? <Mascot kind="duet" size={18} still/> : p.agent.emoji} Hablando con <b>{p.agent.name}</b>{p.duetChannel ? <> en <b>#{p.duetChannel}</b></> : null}</span>
     <button className="ghost small" onClick={p.onClearAgent} title="Volver a Mon IA normal"><X size={13}/> Salir</button></div> : null;
   const notices = <>{agentBar}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
@@ -207,7 +207,8 @@ export default function ChatView(p: Props) {
 
   if (empty) return <section className="chat-view empty">
     <div className="hero">
-      {p.agent ? <div className="hero-agent" style={{ ["--agent" as string]: p.agent.color || "var(--accent)" }}><span>{p.agent.emoji}</span></div>
+      {isDuet ? <div className="hero-mascot"><Mascot kind="duet" size={96} title="Conejito oficinista de Mon Duet"/></div>
+        : p.agent ? <div className="hero-agent" style={{ ["--agent" as string]: p.agent.color || "var(--accent)" }}><span>{p.agent.emoji}</span></div>
         : <div className="hero-mascot"><Mascot kind="chat" size={92} title="Conejito de Mon IA"/></div>}
       <h1>{p.agent ? p.agent.name : p.initial}</h1>
       {p.agent?.description && <p className="hero-sub">{p.agent.description}</p>}
@@ -252,7 +253,7 @@ export default function ChatView(p: Props) {
         </div>
       </div>)}
       {p.sending && <div className="message assistant"><div className="avatar"><img src="/brand/mon-ia-mark.webp" alt="" width={30} height={30}/></div>
-        <div className="bubble">{p.streaming ? <Markdown text={isDuet ? hideDuetTags(p.streaming) : p.streaming} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/> : <span className="work-status"><Mascot kind="chat" size={34} busy/>{p.status || "Analizando solicitud"}…</span>}</div></div>}
+        <div className="bubble">{p.streaming ? <Markdown text={isDuet ? hideDuetTags(p.streaming) : p.streaming} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/> : <span className="work-status"><Mascot kind={isDuet ? "duet" : "chat"} size={34} busy/>{p.status || "Analizando solicitud"}…</span>}</div></div>}
       {waitingHuman && <div className="message assistant"><div className="avatar"><UserRound size={17}/></div>
         <div className="bubble"><span className="typing"><i/><i/><i/></span></div></div>}
       <div ref={endRef}/>

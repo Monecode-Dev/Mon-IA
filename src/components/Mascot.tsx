@@ -3,20 +3,22 @@ import { useEffect, useMemo, useState } from "react";
 // Mascotas de Mon Code y Mon Pics: conejitos en pixel art, sin ropa, con borde oscuro suave y animados.
 // El pelaje cambia con Configuración → Personalización (blanco, beige o chocolate) mediante variables CSS.
 // Cada letra es un píxel: K borde · F/f/H pelaje · I oreja · E/e ojos · p mejillas · n nariz · a/z patitas ·
-// B/b/G portátil · c lienzo (se pinta solo) · d caballete · r pincel · X punta del pincel · Y/M manchas de pintura.
+// L lentes · S camisa · T corbata · U/W taza y café (Mon Duet) · B/b/G portátil · c lienzo (se pinta solo) · d caballete · r pincel · X punta del pincel · Y/M manchas de pintura.
 const CODE = ["....KKK..........KKK....", "...KFFFK........KFFFK...", "...KFIFK........KFIFK...", "...KFIFK........KFIFK...", "...KFIFK........KFIFK...", "...KFIFfK......KfFIFK...", "....KFIfK......KfIFK....", "....KFFfKKKKKKKKfFFK....", "..KKFFFFFFFFFFFFFFFFKK..", ".KFFFFFFFFFFFFFFFFFFFFK.", ".KFFFeEFFFFFFFFFFeEFFFK.", "KFFFFEEFFFFFFFFFFEEFFFFK", "KFpFFEEFFFFnnFFFFEEFFpFK", "KFFFFFFFFFKFFKFFFFFFFFFK", ".KfFFFFFFFFKKFFFFFFFFfK.", "..KKfFFFFFFFFFFFFFFfKK..", "...KFFFFFFFFFFFFFFFFK...", "..KFFKaaKHHHHHHKzzKFFK..", ".KFFFKKKKKKKKKKKKKKFFFK.", ".KFFFKBBBBBBBBBBBBKFFFK.", ".KfFFKBBBBBGGBBBBBKFFfK.", ".KfFKKBBBBGBBGBBBBKKFfK.", "KffFKKbbbbbbbbbbbbKKFffK", ".KKKKKKKKKKKKKKKKKKKKKK."];
 const PICS = ["..............KKK..........KKK....", ".............KFFFK........KFFFK...", ".............KFIFK........KFIFK...", ".............KFIFK........KFIFK...", ".............KFIFK........KFIFK...", ".............KFIFfK......KfFIFK...", "KKKKKKKKKK....KFIfKKKKK..KfIFK....", "KccccccccK....KFFKKBBBBKKKfFFK....", "KccccccccK..KKFFKBBBBBBBBKFFFFKK..", "KccccccccK.KFFFFFKKKKKKKKFFFFFFFK.", "KccccccccK.KFFFeEFFFYFFFFFFeEFFFK.", "KccccccccKKFFFFEEFFFFFFFFFFEEFFFFK", "KccccccccKKFpFMEEFFFFnnFFFFEEFFpFK", "KccccccccKKFFFFFFFFFKFFKFFFFFFFFFK", "KccccccccKXKfFFFFFFFFKKFFFFFFFFfG.", "KKKKKKKKKKrrKKfFFFFFFFFFFFFFFfKK..", ".d......d...rrFFMFFFFFFFBFFFFFK...", ".d......d...KFrrKFFHHHHHHFYFFFFK..", "d........d.KFFFKaKHHHHHHHHFGFFFFK.", "d........d.KFFFFFFMHHHHHHHFFFFFFK.", "d........d.KfFFKKFFHBHHHHFFMKFFfK.", "d........d.KfFKFFKFFFFFFFFKFFKFfK.", "d........dKffFKFFKFFFFFFFFKFFKFffK", "...........KKKKKKKKKKKKKKKKKKKKKK."];
 const STICKYS = [".......KKK..........KKK.......", ".q....KFFFK........KFFFK......", "qqq...KFIFK........KFIFK...w.w", ".q....KFIFK........BBIFK...www", "......KFIFK........BBIFK....w.", "......KFIFfK......KfFIFK......", ".......KFIfK......KfIFK.......", ".......KFFfKKKKKKKKfFFK.......", ".....KKFFFFFFFFFFFFFFFFKK.....", "....KFFFFFFFFFFFFFFFFFFFFK....", "....KFFFeEFFFFFFFFFFeEFFFK....", "...KFFFFEEFFFFFFFFFFEEFFFFK...", "...KFpFGEEFFFFnnFFFFEEFFpFK.u.", "...KFFFFFFFFFKFFKFFFFFFFFFKuuu", "....KfFFFFFFFFKKFFFFFFFFfK..u.", ".....KKfFFFFFFFFFFFFFFGKK.....", "......KFFFFFFFFFFFFFFFFK......", ".....KFFFFFYHHHHHHFFFFFFK.....", "....KFFFFFYYYHHHHMHMFFFFFK....", "....KFFFFFFYHHHHHMMMFFFFFK....", "....KfFFKKFFHHHHHHMFKKFFfK....", "....KfFKFFKFFFFFFFFKFFKFfK....", "...KffFKFFKFFFFFFFFKFFKFffK...", "....KKKKKKKKKKKKKKKKKKKKKK...."];
+const DUET = ["....KKK..........KKK.............", "...KFFFK........KFFFK............", "...KFIFK........KFIFK............", "...KFIFK........KFIFK............", "...KFIFK........KFIFK............", "...KFIFfK......KfFIFK............", "....KFIfK......KfIFK.............", "....KFFfKKKKKKKKfFFK.............", "..KKFFFFFFFFFFFFFFFFKK...........", ".KFFLLLLFFFFFFFFLLLLFFK..........", ".KFFLeELLLLLLLLLLeELFFK..........", "KFFFLEELFFFFFFFFLEELFFFK.........", "KFpFLEELFFFnnFFFLEELFpFK..3..3...", "KFFFLLLLFFKFFKFFLLLLFFFK...2..2..", ".KfFFFFFFFFKKFFFFFFFFfK...1..1...", "..KKfFFFFFFFFFFFFFFfKK...........", "...KFFFFFFSTTSFFFFFFK....KKKKKK..", "..KFFFFFFSSTTSSFFFFFFK...KWWWWK..", ".KFFFFFFSSTTTTSSFFFFFFK..KUUUUKKK", ".KFFFFFFSSTTTTSSFFFFFFK..KUvvUK.K", ".KfFFKKFFSSTTSSFFKKFFfK..KUUUUKKK", ".KfFKFFKFFFFFFFFKFFKFfK..KUUUUK..", "KffFKFFKFFFFFFFFKFFKFffK..KKKK...", ".KKKKKKKKKKKKKKKKKKKKKK.........."];
 const CHAT = ["....KKK..........KKK..............", "...KFFFK........KFFFK.............", "...KFIFK........KFIFK.............", "...KFIFK........KFIFK....KKKKKKKK.", "...KFIFK........KFIFK...KOOOOOOOOK", "...KFIFfK......KfFIFK...KOO1O2O3OK", "....KFIfK......KfIFK....KOOOOOOOOK", "....KFFfKKKKKKKKfFFK.....KOKKKKKK.", "..KKFFFFFFFFFFFFFFFFKK...KK.......", ".KFFFFFFFFFFFFFFFFFFFFK...........", ".KFFFeEFFFFFFFFFFeEFFFK...........", "KFFFFEEFFFFFFFFFFEEFFFFK..........", "KFpFFEEFFFFnnFFFFEEFFpFK.qqq.www..", "KFFFFFFFFFKFFKFFFFFFFFFK.qkq.wvw..", ".KfFFFFFFFFKKFFFFFFFFfK..qqq.vvv..", "..KKfFFFFFFFFFFFFFFfKK............", "...KFFFFFFFFFFFFFFFFK.......u.u...", "..KFFFFFFHHHHHHFFFFFFK.....u...u..", ".KFFFFFFHHHHHHHHFFFFFFK.....u.u...", ".KFFFFFFHHHHHHHHFFFFFFK...........", ".KfFFKKFFHHHHHHFFKKFFfK...........", ".KfFKFFKFFFFFFFFKFFKFfK...........", "KffFKFFKFFFFFFFFKFFKFffK..........", ".KKKKKKKKKKKKKKKKKKKKKK..........."];
 
 const FIXED: Record<string, string> = {
   K: "#101a2e", I: "#7fe3b5", E: "#0e1830", e: "#ffffff", p: "#ffc2d4", n: "#ff8fb1",
   B: "#3b9cff", b: "#1f6fd6", G: "#34d399", d: "#b07a4a", r: "#b07a4a", Y: "#ffd23f", M: "#ff6fae", c: "#fbfaf5",
-  q: "#ffd23f", w: "#ff6fae", u: "#34d399", O: "#ffffff", "1": "#3b9cff", "2": "#3b9cff", "3": "#3b9cff", k: "#101a2e", v: "#34d399"
+  q: "#ffd23f", w: "#ff6fae", u: "#34d399", O: "#ffffff", "1": "#3b9cff", "2": "#3b9cff", "3": "#3b9cff", k: "#101a2e", v: "#34d399",
+  L: "#1b2540", S: "#f4f6ff", T: "#7c5cff", U: "#eef2ff", W: "#8a5a35"
 };
-type Kind = "code" | "pics" | "stickys" | "chat";
+type Kind = "code" | "pics" | "stickys" | "chat" | "duet";
 /** Colores que cambian según el conejito (en el chat los iconos son documento blanco e imagen azul). */
-const KIND_COLORS: Partial<Record<Kind, Record<string, string>>> = { chat: { q: "#ffffff", w: "#3b9cff" } };
+const KIND_COLORS: Partial<Record<Kind, Record<string, string>>> = { chat: { q: "#ffffff", w: "#3b9cff" }, duet: { "1": "#cfd8ea", "2": "#cfd8ea", "3": "#cfd8ea", v: "#7c5cff" } };
 const FUR: Record<string, string> = { F: "var(--fur)", a: "var(--fur)", z: "var(--fur)", f: "var(--fur-shade)", H: "var(--fur-light)" };
 const PAINT = ["#ff6fae", "#ffd23f", "#34d399", "#3b9cff", "#a78bfa", "#ff8a3d", "#22d3ee", "#f43f5e"];
 
@@ -39,7 +41,7 @@ function build(map: string[], kind: Kind) {
   }));
   return { parts, canvas, w: map[0].length, h: map.length };
 }
-const SPRITES = { code: build(CODE, "code"), pics: build(PICS, "pics"), stickys: build(STICKYS, "stickys"), chat: build(CHAT, "chat") };
+const SPRITES = { code: build(CODE, "code"), pics: build(PICS, "pics"), stickys: build(STICKYS, "stickys"), chat: build(CHAT, "chat"), duet: build(DUET, "duet") };
 const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /** Lienzo que el conejito pinta al azar, píxel a píxel; al llenarse, empieza otro cuadro. */
@@ -66,7 +68,7 @@ function usePainting(cells: number, active: boolean, fast: boolean) {
   return { colors, tip };
 }
 
-/** Conejito animado: «code», «pics», «stickys» o «chat». busy: trabaja más rápido. still: sin animación (menús). */
+/** Conejito animado: «code», «pics», «stickys», «chat» o «duet» (oficinista con lentes, corbata y café). busy: trabaja más rápido. still: sin animación (menús). */
 export default function Mascot({ kind, size = 72, busy = false, title, still = false }: { kind: Kind; size?: number; busy?: boolean; title?: string; still?: boolean }) {
   const s = SPRITES[kind];
   const { colors, tip } = usePainting(s.canvas.length, kind === "pics" && !still, busy);

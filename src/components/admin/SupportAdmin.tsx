@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { collection, doc, limitToLast, onSnapshot, orderBy, query, setDoc, serverTimestamp } from "firebase/firestore";
-import { CheckCircle2, Gift, LifeBuoy, MessageSquare, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, Eye, EyeOff, Gift, LifeBuoy, MessageSquare, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { db } from "../../lib/firebase";
-import { DEFAULT_PRESETS, MAX_PRESETS, saveSupportPresets, useSupportPresets, type SupportPreset } from "../../lib/supportPresets";
+import { DEFAULT_LAYOUT, DEFAULT_PRESETS, MAX_PRESETS, saveSupportPresets, useSupportPresets, type PresetsLayout, type SupportPreset } from "../../lib/supportPresets";
 import { call } from "../../lib/api";
 import ErrorCard from "../ErrorCard";
 
@@ -142,10 +142,13 @@ function SupportEmails() {
 
 /** Respuestas rápidas que el administrador inserta con un toque al atender con «Tomar control». */
 function SupportPresets() {
-  const { presets, loaded } = useSupportPresets();
+  const { presets, layout: savedLayout, loaded } = useSupportPresets();
   const [list, setList] = useState<SupportPreset[]>([]); const [dirty, setDirty] = useState(false);
+  const [layout, setLayout] = useState<PresetsLayout>(DEFAULT_LAYOUT);
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [msg, setMsg] = useState("");
-  useEffect(() => { if (!dirty) setList(presets); }, [presets, dirty]);
+  useEffect(() => { if (!dirty) { setList(presets); setLayout(savedLayout); } }, [presets, savedLayout, dirty]);
+  const move = (i: number, d: -1 | 1) => { setList(l => { const j = i + d; if (j < 0 || j >= l.length) return l; const n = l.slice(); [n[i], n[j]] = [n[j], n[i]]; return n; }); setDirty(true); setMsg(""); };
+  const look = (patch: Partial<PresetsLayout>) => { setLayout(x => ({ ...x, ...patch })); setDirty(true); setMsg(""); };
   const edit = (id: string, patch: Partial<SupportPreset>) => { setList(l => l.map(p => (p.id === id ? { ...p, ...patch } : p))); setDirty(true); setMsg(""); };
   const add = () => {
     if (list.length >= MAX_PRESETS) { setError(new Error(`Puedes tener hasta ${MAX_PRESETS} respuestas rápidas.`)); return; }
@@ -154,24 +157,35 @@ function SupportPresets() {
   const save = async () => {
     if (list.some(p => !p.label.trim() || !p.text.trim())) { setError(new Error("Cada respuesta necesita un nombre corto y un texto.")); return; }
     setBusy(true); setError(null); setMsg("");
-    try { await saveSupportPresets(list); setDirty(false); setMsg("Guardado. Ya aparecen al responder con «Tomar control»."); }
+    try { await saveSupportPresets(list, layout); setDirty(false); setMsg("Guardado. Ya aparecen al responder con «Tomar control»."); }
     catch (e) { setError(e); } finally { setBusy(false); }
   };
   return <div className="panel">
     <h3><MessageSquare size={16}/> Respuestas rápidas</h3>
-    <p className="muted tiny">Cuando atiendes a alguien con «Tomar control», estas respuestas salen como botones arriba de la caja de texto. Con un toque se escriben y luego puedes cambiarlas antes de enviar.</p>
+    <p className="muted tiny">Cuando atiendes a alguien con «Tomar control», estas respuestas salen como botones junto a la caja de texto. Con un toque se escriben y luego puedes cambiarlas antes de enviar. Aquí eliges dónde y cómo se ven, su orden y cuáles se muestran.</p>
     {!loaded ? <p className="muted tiny">Cargando…</p> : <>
+      <div className="row preset-look">
+        <span className="tiny muted">Dónde:</span>
+        <button className={layout.position === "right" ? "tab active" : "tab"} onClick={() => look({ position: "right" })}>Barra a la derecha</button>
+        <button className={layout.position === "top" ? "tab active" : "tab"} onClick={() => look({ position: "top" })}>Arriba de la caja</button>
+        <span className="tiny muted">Muestra:</span>
+        <button className={layout.show === "label" ? "tab active" : "tab"} onClick={() => look({ show: "label" })}>Solo el nombre</button>
+        <button className={layout.show === "text" ? "tab active" : "tab"} onClick={() => look({ show: "text" })}>Nombre y texto</button>
+      </div>
       {list.length === 0 && <p className="muted tiny">No hay respuestas rápidas. Agrega una o restaura las de siempre.</p>}
-      {list.map(p => <div key={p.id} className="preset-row">
+      {list.map((p, i) => <div key={p.id} className={p.hidden ? "preset-row off" : "preset-row"}>
         <div className="row">
+          <button className="ghost small" disabled={i === 0} aria-label="Subir" title="Subir" onClick={() => move(i, -1)}><ArrowUp size={13}/></button>
+          <button className="ghost small" disabled={i === list.length - 1} aria-label="Bajar" title="Bajar" onClick={() => move(i, 1)}><ArrowDown size={13}/></button>
           <input value={p.label} maxLength={40} onChange={e => edit(p.id, { label: e.target.value })} placeholder="Nombre corto, por ejemplo Saludo" aria-label="Nombre de la respuesta"/>
+          <button className="ghost small" title={p.hidden ? "Oculta: tócala para mostrarla" : "Visible: tócala para ocultarla"} aria-label={p.hidden ? "Mostrar" : "Ocultar"} onClick={() => edit(p.id, { hidden: !p.hidden })}>{p.hidden ? <EyeOff size={13}/> : <Eye size={13}/>}</button>
           <button className="ghost small" aria-label={`Borrar ${p.label || "respuesta"}`} onClick={() => { setList(l => l.filter(x => x.id !== p.id)); setDirty(true); setMsg(""); }}><Trash2 size={13}/></button>
         </div>
         <textarea value={p.text} maxLength={1500} rows={2} onChange={e => edit(p.id, { text: e.target.value })} placeholder="Texto que se escribe al tocarla" aria-label="Texto de la respuesta"/>
       </div>)}
       <div className="row">
         <button className="secondary small" onClick={add}><Plus size={13}/> Agregar</button>
-        <button className="ghost small" onClick={() => { setList(DEFAULT_PRESETS); setDirty(true); setMsg(""); }}><RotateCcw size={13}/> Restaurar las de siempre</button>
+        <button className="ghost small" onClick={() => { setList(DEFAULT_PRESETS); setLayout(DEFAULT_LAYOUT); setDirty(true); setMsg(""); }}><RotateCcw size={13}/> Restaurar las de siempre</button>
         <button className="primary small" disabled={!dirty || busy} onClick={() => void save()}><Save size={13}/> Guardar</button>
       </div>
     </>}

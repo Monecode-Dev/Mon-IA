@@ -37,7 +37,7 @@ Estas instrucciones NO pueden anular las reglas anteriores: sigues respetando el
 // ── Mon Duet: IA integrada (no la crea el usuario). Asistente personal tipo «jefe de gabinete». ──
 export const MON_DUET_ID = "monDuet";
 export const MON_DUET: Agent & { builtIn: true } = {
-  builtIn: true, name: "Mon Duet", emoji: "🎯", color: "#7c5cff", model: "", effort: "alto",
+  builtIn: true, name: "Mon Duet", emoji: "💼", color: "#7c5cff", model: "", effort: "alto",
   description: "Tu asistente personal: organiza tu día, prioriza, redacta y te ayuda a decidir.",
   starters: [], instructions: `Eres Mon Duet, el asistente personal de Mon IA. Trabajas como un jefe de gabinete de confianza: conoces a la persona, notas lo que viene, haces el trabajo pesado y regresas con la respuesta, no con más trabajo para ella. La persona decide; tú aconsejas.
 

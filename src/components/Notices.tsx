@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bell, BellOff, BellRing, Check, Code2, ExternalLink, Image as ImageIcon, Info, Megaphone, MessageSquare, Sparkles, StickyNote, Trash2, X, LifeBuoy, Target } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, BellRing, Check, Code2, ExternalLink, Image as ImageIcon, Info, Megaphone, MessageSquare, Sparkles, StickyNote, Trash2, X, LifeBuoy, Briefcase } from "lucide-react";
 import { dismissNotice, dismissedNotices, markNoticesSeen, noticeKey, noticeLive, noticesEverSeen, seenNotices, type Notice } from "../lib/notices";
 import { clearNotifs, disableBrowserNotifications, dismissToast, enableBrowserNotifications, markAllRead, notify, useNotifs, type NotifKind } from "../lib/notify";
 
 const levelIcon = (l: Notice["level"]) => (l === "urgent" || l === "warn" ? <AlertTriangle size={16}/> : l === "ok" ? <Sparkles size={16}/> : <Megaphone size={16}/>);
-const kindIcon = (k: NotifKind) => k === "aviso" ? <Megaphone size={15}/> : k === "reply" ? <MessageSquare size={15}/> : k === "code" ? <Code2 size={15}/> : k === "pics" ? <ImageIcon size={15}/> : k === "stickys" ? <StickyNote size={15}/> : k === "support" ? <LifeBuoy size={15}/> : k === "duet" ? <Target size={15}/> : <Info size={15}/>;
+const kindIcon = (k: NotifKind) => k === "aviso" ? <Megaphone size={15}/> : k === "reply" ? <MessageSquare size={15}/> : k === "code" ? <Code2 size={15}/> : k === "pics" ? <ImageIcon size={15}/> : k === "stickys" ? <StickyNote size={15}/> : k === "support" ? <LifeBuoy size={15}/> : k === "duet" ? <Briefcase size={15}/> : <Info size={15}/>;
 const ago = (ms: number) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? "ahora" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : new Date(ms).toLocaleDateString("es-GT", { day: "numeric", month: "short" }); };
 
 /** Un aviso con su título, texto, botón y (si se puede) la X para cerrarlo. */

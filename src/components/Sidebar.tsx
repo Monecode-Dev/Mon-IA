@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Target, Trash2, X, Cpu } from "lucide-react";
+import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Trash2, X, Cpu } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
@@ -36,7 +36,7 @@ export default function Sidebar(p: Props) {
         {p.duetActive && p.tab === "chat" && p.onLeaveDuet
           ? <button className="nav" onClick={() => { p.onLeaveDuet!(); p.close(); }}><MessageSquare size={17}/><span>Chat</span></button>
           : nav("chat", <MessageSquare size={17}/>, "Chat")}
-        {p.onDuet && !p.localMode && <button className={p.duetActive && p.tab === "chat" ? "nav duet active" : "nav duet"} onClick={() => { p.onDuet!(); p.close(); }} title="Tu asistente personal"><Target size={17}/><span>Mon Duet</span>{p.duetLocked && <span className="nav-pro">Pro</span>}</button>}
+        {p.onDuet && !p.localMode && <button className={p.duetActive && p.tab === "chat" ? "nav duet active" : "nav duet"} onClick={() => { p.onDuet!(); p.close(); }} title="Tu asistente personal"><Mascot kind="duet" size={20} still/><span>Mon Duet</span>{p.duetLocked && <span className="nav-pro">Pro</span>}</button>}
         {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
         {nav("sandbox", <FlaskConical size={17}/>, "Sandbox de IA")}
