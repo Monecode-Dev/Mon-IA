@@ -22,6 +22,7 @@ import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkI
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { AGENT_LIMITS, agentInstruction, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
+import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
 // Con los emuladores locales basta el id del proyecto.
@@ -848,7 +849,7 @@ const CODE_SYSTEM = `Eres Mon Code, el agente de programación de Mon IA (Clan P
 Trabajas sobre PROYECTOS de varios archivos que se ejecutan en el navegador (HTML, CSS, JavaScript/TypeScript, juegos 2D con Canvas y 3D con WebGL, etc.).
 Formato de respuesta OBLIGATORIO:
 1. «## Plan»: de 2 a 6 pasos cortos de lo que vas a hacer.
-2. Cada archivo nuevo o modificado COMPLETO en su propio bloque \`\`\`lenguaje:ruta/archivo.ext (por ejemplo \`\`\`html:index.html, \`\`\`js:src/juego.js). Nunca entregues solo fragmentos de un archivo que cambias.
+2. Cada archivo nuevo COMPLETO en su propio bloque \`\`\`lenguaje:ruta/archivo.ext (por ejemplo \`\`\`html:index.html, \`\`\`js:src/juego.js). Un archivo que ya existe se entrega completo o con bloques \`\`\`editar:ruta (ver «Cómo trabajas»). Nunca entregues fragmentos sueltos sin uno de esos dos formatos.
 3. Para borrar un archivo, escribe una línea «ELIMINAR: ruta/archivo.ext».
 4. «## Cambios»: una lista corta de lo que cambió y cómo probarlo.
 Si piden una PWA o app instalable, NO crees manifest.webmanifest ni service worker: el botón «Publicar» de Mon Code ya genera la PWA con íconos propios (descargable o publicada); concéntrate en la app.
@@ -902,12 +903,20 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
   const projectText = files.length
     ? `Archivos actuales del proyecto (${files.length}):\n${files.map((f: { path: string; content: string }) => `\`\`\`${f.path.split(".").pop()}:${f.path}\n${f.content}\n\`\`\``).join("\n")}\n\n`
     : code.trim() ? `Código actual:\n\`\`\`html:index.html\n${code}\n\`\`\`\n\n` : "Proyecto vacío.\n\n";
-  const userText = `${projectText}${errors ? `Errores de la consola al ejecutar:\n${errors}\n\n` : ""}Petición: ${instruction}`;
-  response?.sendChunk({ status: "Analizando proyecto" });
+  // Fases (plan → pasos) e informe de la prueba automática que hace el navegador. Ver server/codeAgent.ts.
+  const task = readCodeTask(request.data);
+  const userText = `${projectText}${errors ? `Errores de la consola al ejecutar:\n${errors}\n\n` : ""}${codeTaskText(task, instruction)}`;
+  // Captura de la última prueba: solo la ven las rutas con visión verificada; las demás reciben el informe en texto.
+  const shot = task.phase === "plan" ? "" : (() => { try { return readImage(request.data?.screenshot); } catch { return ""; } })();
+  const system = [CODE_SYSTEM, aiNote, CODE_WORKFLOW, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort), task.phase === "plan" ? CODE_PLAN_PHASE : ""].filter(Boolean).join("\n\n");
+  const textOnly: ChatMsg[] = [{ role: "system", content: system }, { role: "user", content: userText }];
+  response?.sendChunk({ status: task.phase === "plan" ? "Planeando los pasos" : task.phase === "step" ? `Paso ${task.step} de ${task.total}` : "Analizando proyecto" });
   try {
     const r = await runRoutes({
-      model, maxTokens: Math.max(effortTokens(effort, access.limits.maxOutputTokens), 4096),
-      messages: [{ role: "system", content: [CODE_SYSTEM, aiNote, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort)].filter(Boolean).join("\n\n") }, { role: "user", content: userText }],
+      model, maxTokens: codeMaxTokens(task, effortTokens(effort, access.limits.maxOutputTokens)),
+      messages: shot ? [textOnly[0], { role: "user", content: [{ type: "text", text: `${userText}\n\n(Adjunto: captura de la vista previa en la última prueba.)` }, { type: "image_url", image_url: { url: shot } }] }] : textOnly,
+      ...(shot ? { textOnlyMessages: textOnly } : {}),
+      fallbackModels: modelsForPlan(access.plan),
       onDelta: delta => response?.sendChunk({ delta })
     });
     return { text: r.answer, provider: r.provider, model: r.modelId, usage };

@@ -1,22 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
-import { ArrowLeftRight, ArrowUp, Bot, Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
-  Maximize2, Minimize2, Monitor, Rocket, PanelBottom, PanelLeft, PanelRight, Pencil, Play, Plus, RefreshCw, Search, Smartphone, Sparkles, Square, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
+  Maximize2, Minimize2, Monitor, Rocket, PanelBottom, PanelLeft, PanelRight, Pencil, Play, Plus, RefreshCw, Search, Smartphone, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { db } from "../lib/firebase";
-import { call, streamCall } from "../lib/api";
-import { MONIA_BRIDGE, appAiModels, usesMonIA, wantsAppAi } from "../lib/appAi";
+import { call } from "../lib/api";
+import { MONIA_BRIDGE, appAiModels, usesMonIA } from "../lib/appAi";
 import { attachMonIA } from "../lib/appBridge";
-import { EFFORTS, effortsForPlan, hasMonCode, modelsForPlan, type EffortId } from "../lib/plans";
+import { hasMonCode, modelsForPlan } from "../lib/plans";
 import { downloadBlob, safePath, sizeLabel, unzipFiles, zipFiles } from "../lib/files";
-import { CONSOLE_BRIDGE, MAX_PROJECT_CHARS, createProject, deleteProject, listHistory, parseAgentReply, projectChars, saveProject, snapshot, type AgentChange, type CodeProject } from "../lib/codeProjects";
-import { FileCards, bundleHtml } from "./FileCards";
-import type { ProjectFile } from "../lib/files";
+import { CONSOLE_BRIDGE, MAX_PROJECT_CHARS, createProject, deleteProject, listHistory, projectChars, saveProject, snapshot, type CodeProject } from "../lib/codeProjects";
+import { bundleHtml } from "./FileCards";
 import CodeEditor from "./code/CodeEditor";
-import Markdown from "./Markdown";
+import CodeAgent from "./code/CodeAgent";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import PublishDialog from "./PublishDialog";
-import VoiceButton from "./VoiceButton";
 
 type Pos = "right" | "left" | "bottom" | "hidden";
 interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; side: boolean; /** ancho del panel de archivos/agente (px) */ sideW: number; /** panel a la derecha */ sideRight: boolean }
@@ -27,7 +25,6 @@ export const SIDE_MIN = 260;
 /** Ancho del panel lateral: entre 260 px y el 75 % de Mon Code (deja sitio al editor). */
 export const clampSide = (w: number, total: number) => Math.round(Math.max(SIDE_MIN, Math.min(w, Math.max(SIDE_MIN, total * 0.75))));
 interface Log { type: "error" | "warn" | "log"; msg: string; at: number }
-interface Turn { role: "user" | "assistant"; text: string; /** archivos que propuso la IA (se muestran como artefactos) */ files?: ProjectFile[]; project?: ProjectFile[] }
 
 export default function MonCode({ uid, plan, dark, onLogin, onPlans }: { uid: string | null; plan: string; dark: boolean; onLogin: () => void; onPlans: () => void }) {
   if (!uid) return <section className="content-view feature-locked"><Mascot kind="code" size={120} title="Conejito de Mon Code"/><h1>Mon Code</h1>
@@ -251,8 +248,8 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
           <button className="ghost small" onClick={wideSide} title={layout.sideW > 500 ? "Panel normal" : "Agrandar el panel (más sitio para escribir)"} aria-label="Cambiar el ancho del panel">{layout.sideW > 500 ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
           <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
         {side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
-          : hasMonCode(plan) ? <Agent uid={uid} plan={plan} projectId={current.id} files={files} logs={logs} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel} onApply={(next, note) => {
-              void snapshot(uid, current.id, files, note).catch(() => undefined);
+          : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel} onApply={(next, note, snap) => {
+              if (snap) void snapshot(uid, current.id, files, note).catch(() => undefined);
               setFiles(next); const changed = Object.keys(next).filter(p => next[p] !== files[p]); if (changed[0]) openFile(changed[0]); setLogs([]); setRunKey(k => k + 1);
             }}/>
           : <div className="mc-locked"><Mascot kind="code" size={70}/><p>El agente de Mon Code (crea y modifica proyectos completos contigo) está en los planes <b>Coding</b> y <b>Max</b>. El editor y la vista previa son gratis.</p><button className="primary small" onClick={onPlans}><Sparkles size={13}/> Ver planes</button></div>}
@@ -312,105 +309,5 @@ function Explorer(p: { files: Record<string, string>; folders: string[]; active:
       {p.clip && <button className="ghost small" title={`Pegar ${p.clip} en la raíz`} onClick={() => p.onPaste("")}>📋</button>}
     </div>
     <div className="mc-tree">{list.length ? render(root, 0) : <p className="muted tiny">Nada coincide.</p>}</div>
-  </div>;
-}
-
-function Agent({ plan, files, logs, onApply, aiModel, aiChoices, onAiModel }: { uid: string; plan: string; projectId: string; files: Record<string, string>; logs: Log[]; onApply: (next: Record<string, string>, note: string) => void;
-  aiModel: string; aiChoices: string[]; onAiModel: (m: string) => void }) {
-  const models = useMemo(() => modelsForPlan(plan), [plan]); const efforts = useMemo(() => effortsForPlan(plan), [plan]);
-  const [model, setModel] = useState(() => (models.includes("Mon-6.8-Code") ? "Mon-6.8-Code" : models[0])); const [effort, setEffort] = useState<EffortId>("medio");
-  const [mode, setMode] = useState<"automatico" | "crear" | "corregir" | "explicar" | "optimizar">("automatico");
-  const [text, setText] = useState(""); const [turns, setTurns] = useState<Turn[]>([]); const [busy, setBusy] = useState(false); const [status, setStatus] = useState("");
-  const [live, setLive] = useState(""); const [error, setError] = useState<unknown>(null); const [autoFix, setAutoFix] = useState(true);
-  const [review, setReview] = useState<{ notes: string; changes: AgentChange[]; accepted: string[]; instruction: string; fix: boolean } | null>(null);
-  const [checking, setChecking] = useState<{ since: number; fixTried: boolean } | null>(null);
-  /** Pedido que lleva IA dentro y espera a que se elija su modelo. */
-  const [askAi, setAskAi] = useState<string | null>(null);
-  const abort = useRef<AbortController | null>(null); const logRef = useRef<HTMLDivElement>(null);
-  const logsNow = useRef(logs); logsNow.current = logs; // la consola más reciente (no la del momento en que se programó la revisión)
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, askAi]);
-  /** ai: modelo de la IA del proyecto; "none" = seguir sin IA aunque el pedido la mencione. */
-  async function send(instruction = text.trim(), errors = "", fix = false, ai = aiModel) {
-    if (!instruction || busy) return;
-    // Si el pedido lleva IA dentro (un NPC que habla, un chatbot…), primero se elige el modelo entre los del plan.
-    if (!fix && !ai && wantsAppAi(instruction) && aiChoices.length) { setText(""); setAskAi(instruction); return; }
-    setAskAi(null);
-    setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setStatus("Analizando solicitud");
-    setTurns(t => [...t, { role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction }]);
-    abort.current = new AbortController(); let acc = "";
-    try {
-      const list = Object.entries(files).map(([path, content]) => ({ path, content }));
-      const r = await streamCall<{ text: string }>("monCode", { instruction, files: list, model, effort, errors, mode, ...(ai && ai !== "none" ? { aiModel: ai } : {}) }, d => {
-        acc += d; setLive(acc); setStatus(acc.includes("```") ? (Object.keys(files).some(p => acc.includes(`:${p}\n`)) ? "Modificando archivos" : "Escribiendo archivos") : "Planificando proyecto");
-      }, abort.current.signal, setStatus);
-      setStatus("Preparando cambios para revisar");
-      const { notes, changes } = parseAgentReply(r.text, files);
-      // Los programas llegan como artefactos: tarjetas de archivo y la app funcionando, antes de aplicarlos.
-      const proposed = changes.filter(c => c.kind !== "eliminado").map(c => ({ path: c.path, content: c.content, lang: c.path.split(".").pop() ?? "" }));
-      const merged = { ...files }; changes.forEach(c => { if (c.kind === "eliminado") delete merged[c.path]; else merged[c.path] = c.content; });
-      setTurns(t => [...t, { role: "assistant", text: notes || (changes.length ? "Listo. Revisa los cambios." : r.text), ...(proposed.length ? { files: proposed, project: Object.entries(merged).map(([path, content]) => ({ path, content, lang: path.split(".").pop() ?? "" })) } : {}) }]);
-      if (changes.length) setReview({ notes, changes, accepted: changes.map(c => c.path), instruction, fix }); else setStatus("Trabajo terminado");
-    } catch (e) { if ((e as Error).name !== "AbortError") { setError(e); setText(instruction); } setStatus(""); }
-    finally { setBusy(false); setLive(""); }
-  }
-  function apply() {
-    if (!review) return;
-    const next = { ...files };
-    for (const c of review.changes) if (review.accepted.includes(c.path)) { if (c.kind === "eliminado") delete next[c.path]; else next[c.path] = c.content; }
-    onApply(next, `Antes de: ${review.instruction.slice(0, 120)}`);
-    setStatus("Ejecutando y revisando errores"); setChecking({ since: Date.now(), fixTried: review.fix }); setReview(null);
-  }
-  // Después de aplicar: se mira la consola 2,5 s; si hay errores, se ofrece (o se pide solo una vez) corregirlos.
-  useEffect(() => {
-    if (!checking) return;
-    const t = setTimeout(() => {
-      const errs = logsNow.current.filter(l => l.type === "error" && l.at >= checking.since);
-      setChecking(null);
-      if (!errs.length) { setStatus("Trabajo terminado ✓ sin errores en la consola"); return; }
-      setStatus(`Se encontraron ${errs.length} error(es) en la consola`);
-      if (autoFix && !checking.fixTried) void send("Corrige los errores de la consola sin cambiar lo que ya funciona.", errs.map(e => e.msg).join("\n").slice(0, 3500), true);
-    }, 2500);
-    return () => clearTimeout(t);
-  }, [checking]); // eslint-disable-line react-hooks/exhaustive-deps
-  const recentErrors = logs.filter(l => l.type === "error");
-  return <div className="mc-agent">
-    <div className="mc-agent-log" ref={logRef}>
-      {!turns.length && !busy && <div className="code-empty"><p>Pídele al agente que cree o cambie tu proyecto. Hace un plan, escribe los archivos y tú revisas los cambios antes de aplicarlos.</p>
-        <div className="chips">{["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Añade sonidos y controles táctiles", "Haz que se vea moderno y que funcione en celular"].map(s => <button key={s} className="chip" onClick={() => void send(s)}>{s}</button>)}</div></div>}
-      {turns.map((t, i) => <div key={i} className={`code-turn ${t.role}`}>{t.role === "assistant" ? <><Markdown text={t.text}/>{t.files && <FileCards files={t.files} projectFiles={t.project} title="Propuesta del agente" autoOpen={i === turns.length - 1}/>}</> : t.text}</div>)}
-      {busy && <div className="code-turn assistant working"><Mascot kind="code" size={30} busy/> <span><b>{status || "Trabajando"}…</b>{live && <small className="muted"> · {Math.round(live.length / 1000)} mil caracteres</small>}</span></div>}
-      {askAi !== null && !busy && <div className="mc-review mc-ask-ai">
-        <b>Tu proyecto va a tener IA. ¿Qué modelo quieres que use?</b>
-        <p className="tiny muted">Puedes usar los modelos de tu plan. Cada respuesta de la IA gasta 1 mensaje de tu plan: en la vista previa, de quien la prueba; en la app publicada, del tuyo, con un tope diario que tú eliges al publicar.</p>
-        <div className="chips">{aiChoices.map(m => <button key={m} className="chip" onClick={() => { onAiModel(m); void send(askAi, "", false, m); }}>{m}</button>)}</div>
-        <div className="row"><button className="ghost small" onClick={() => void send(askAi, "", false, "none")}>Seguir sin IA</button>
-          <button className="ghost small" onClick={() => { setText(askAi); setAskAi(null); }}><X size={13}/> Cancelar</button></div>
-      </div>}
-      {review && <div className="mc-review">
-        <b>Cambios propuestos ({review.changes.length})</b><p className="tiny muted">Elige cuáles aplicar. Se guarda una copia en el historial antes de cambiar nada.</p>
-        {review.changes.map(c => <label key={c.path} className="mc-change">
-          <input type="checkbox" checked={review.accepted.includes(c.path)} onChange={e => setReview({ ...review, accepted: e.target.checked ? [...review.accepted, c.path] : review.accepted.filter(x => x !== c.path) })}/>
-          <span className={`mc-kind ${c.kind}`}>{c.kind}</span><code>{c.path}</code><span className="spacer"/><small><span className="add">+{c.added}</span> <span className="del">−{c.removed}</span></small></label>)}
-        <div className="row"><button className="primary small" disabled={!review.accepted.length} onClick={apply}><Check size={13}/> Aplicar {review.accepted.length}</button><button className="ghost small" onClick={() => { setReview(null); setStatus("Cambios descartados"); }}><X size={13}/> Descartar</button></div>
-      </div>}
-      {!busy && !review && status && <div className={`mc-state${/Se encontraron/.test(status) ? " bad" : ""}`}>{status}
-        {/Se encontraron/.test(status) && recentErrors.length > 0 && <button className="secondary small" onClick={() => void send("Corrige los errores de la consola sin cambiar lo que ya funciona.", recentErrors.map(e => e.msg).join("\n").slice(0, 3500), true)}>🔧 Corregir con la IA</button>}</div>}
-    </div>
-    <ErrorCard error={error} onClose={() => setError(null)} onRetry={() => void send()} compact/>
-    <div className="composer">
-      <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="¿Qué creamos o cambiamos?" aria-label="Instrucción para el agente"
-        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>
-      <div className="composer-bar">
-        <select className="mini-select" value={model} onChange={e => setModel(e.target.value)} aria-label="Modelo">{models.map(m => <option key={m}>{m}</option>)}</select>
-        <select className="mini-select" value={mode} onChange={e => setMode(e.target.value as typeof mode)} aria-label="Modo de trabajo"><option value="automatico">Automático</option><option value="crear">Crear</option><option value="corregir">Corregir</option><option value="explicar">Explicar</option><option value="optimizar">Optimizar</option></select>
-        <select className="mini-select" value={effort} onChange={e => setEffort(e.target.value as EffortId)} aria-label="Esfuerzo">{EFFORTS.filter(x => efforts.includes(x.id)).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-        <span className="spacer"/>
-        {!busy && <VoiceButton value={text} onChange={setText}/>}
-        {busy ? <button className="send" onClick={() => abort.current?.abort()} aria-label="Cancelar"><Square size={14}/></button>
-          : <button className="send" onClick={() => void send()} disabled={!text.trim()} aria-label="Enviar"><ArrowUp size={17}/></button>}
-      </div>
-    </div>
-    <label className="check tiny"><input type="checkbox" checked={autoFix} onChange={e => setAutoFix(e.target.checked)}/> Si aparecen errores al ejecutar, pedir una corrección automática (una vez)</label>
-    <p className="tiny muted"><Bot size={11}/> Tus archivos se envían a la IA solo cuando le pides algo.</p>
   </div>;
 }

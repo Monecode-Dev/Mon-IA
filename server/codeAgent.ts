@@ -1,0 +1,64 @@
+// Mon Code: cómo trabaja el agente (planear, construir por pasos, editar con poco texto, probar y corregir).
+// Separado de handlers.ts para poder probarlo y para no chocar con otros cambios del manejador.
+
+/** Forma de trabajar y calidad esperada en juegos, webs y apps. Se añade al mensaje del sistema de Mon Code. */
+export const CODE_WORKFLOW = `## Cómo trabajas (como un programador profesional)
+- Antes de escribir, LEE los archivos actuales y entiende cómo están hechos. Sigue su estilo y no rompas lo que ya funciona.
+- Para cambiar un archivo que YA EXISTE y es largo, usa bloques de edición en vez de reescribirlo entero (ahorra espacio y evita cortes):
+\`\`\`editar:ruta/archivo.js
+<<<<<<< BUSCAR
+(copia EXACTA de unas líneas que hoy están en el archivo, suficientes para que sean únicas)
+=======
+(cómo deben quedar esas líneas)
+>>>>>>> FIN
+\`\`\`
+  Puedes poner varios pares BUSCAR/FIN en el mismo bloque. Para archivos nuevos o cambios de más de la mitad del archivo, entrégalo COMPLETO con \`\`\`lenguaje:ruta.
+- Cuando te pasen un «Informe de la prueba automática», arregla primero los errores que muestra, explicando la causa en una línea.
+- La vista previa es un iframe aislado: localStorage y sessionStorage pueden fallar; úsalos siempre dentro de try/catch. No uses alert() para el juego (usa mensajes en la página).
+- Termina SIEMPRE con «## Comprobación»: 2 o 3 cosas concretas que la persona puede probar.
+
+## Calidad en juegos
+- Bucle con requestAnimationFrame y tiempo delta (misma velocidad a 60 y 120 Hz); estados claros: menú → jugando → pausa → fin, con botón para reiniciar.
+- Controles de teclado (flechas/WASD/Espacio) Y táctiles (botones en pantalla o toques) desde el principio; el lienzo se adapta al tamaño de la ventana y a celulares (devicePixelRatio).
+- Puntuación, vidas o meta visibles; récord guardado con try/catch; sonidos con Web Audio (sin archivos externos) que empiezan tras el primer toque.
+- Dibuja con formas y colores (sin imágenes externas) salvo que te den recursos. Colisiones sencillas y justas.
+
+## Calidad en webs y apps
+- HTML semántico, diseño adaptable (móvil primero), contraste suficiente, botones grandes, textos en español claro.
+- Variables CSS para los colores, estados vacíos y de error, y que nada se salga a lo ancho en celular.
+- Datos guardados en el navegador con try/catch; nada de claves ni servidores.`;
+
+/** Fase de planificación: solo el plan por pasos, sin código. */
+export const CODE_PLAN_PHASE = `AHORA SOLO PLANEA. No escribas código ni bloques de archivos.
+Responde exactamente con:
+## Idea
+Una o dos frases: qué vas a construir, cómo se juega o se usa, y su estilo visual.
+## Plan
+Una lista numerada de 2 a 5 pasos. Cada paso debe dejar el proyecto FUNCIONANDO y se pueda ver en la vista previa
+(paso 1: la base que ya se ve y se mueve; los siguientes: añadir mecánicas, pantallas, sonido y pulido). Cada paso en una línea.`;
+
+export interface CodeTask { phase: "plan" | "step" | "single"; plan: string; step: number; total: number; report: string }
+
+/** Lee y limpia los datos de la fase que manda el navegador. */
+export function readCodeTask(data: Record<string, unknown> | undefined): CodeTask {
+  const s = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const phase = data?.phase === "plan" || data?.phase === "step" ? data.phase : "single";
+  const total = Math.min(6, Math.max(1, Math.round(Number(data?.total) || 1)));
+  const step = Math.min(total, Math.max(1, Math.round(Number(data?.step) || 1)));
+  return { phase, plan: s(data?.plan, 3000), step, total, report: s(data?.report, 3500) };
+}
+
+/** Texto que acompaña a la petición según la fase. */
+export function codeTaskText(task: CodeTask, instruction: string): string {
+  if (task.phase === "plan") return `Petición: ${instruction}`;
+  const report = task.report ? `\n\n${task.report}` : "";
+  if (task.phase === "step") {
+    const last = task.step >= task.total;
+    return `Petición original: ${instruction}\n\nPlan acordado:\n${task.plan}\n\nAhora haz SOLO el paso ${task.step} de ${task.total}${last ? " (el último: deja todo terminado, pulido y sin errores)" : ""}. `
+      + `No adelantes pasos siguientes, pero el proyecto debe quedar funcionando al terminar este paso.${report}`;
+  }
+  return `Petición: ${instruction}${report}`;
+}
+
+/** Tokens de salida: el plan es corto; construir necesita espacio. */
+export const codeMaxTokens = (task: CodeTask, effortTokens: number) => (task.phase === "plan" ? 1200 : Math.max(effortTokens, 4096));

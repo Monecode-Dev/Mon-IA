@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
+
+describe("Mon Code por fases", () => {
+  it("lee y limita la fase", () => {
+    expect(readCodeTask(undefined)).toEqual({ phase: "single", plan: "", step: 1, total: 1, report: "" });
+    expect(readCodeTask({ phase: "step", step: 9, total: 20, plan: "x".repeat(5000), report: 3 })).toMatchObject({ phase: "step", step: 6, total: 6, report: "" });
+    expect(readCodeTask({ phase: "borrar" }).phase).toBe("single");
+    expect(readCodeTask({ phase: "step", plan: "x".repeat(5000) }).plan).toHaveLength(3000);
+  });
+  it("el paso dice cuál toca y lleva el informe", () => {
+    const t = codeTaskText({ phase: "step", plan: "1. a\n2. b", step: 2, total: 2, report: "Informe: 1 error" }, "Un juego");
+    expect(t).toContain("SOLO el paso 2 de 2"); expect(t).toContain("el último"); expect(t).toContain("Informe: 1 error"); expect(t).toContain("Petición original: Un juego");
+  });
+  it("el plan es corto y no pide código", () => {
+    expect(codeMaxTokens({ phase: "plan", plan: "", step: 1, total: 1, report: "" }, 8192)).toBe(1200);
+    expect(codeMaxTokens({ phase: "single", plan: "", step: 1, total: 1, report: "" }, 1024)).toBe(4096);
+    expect(CODE_PLAN_PHASE).toContain("No escribas código");
+    expect(CODE_WORKFLOW).toContain("<<<<<<< BUSCAR");
+  });
+});

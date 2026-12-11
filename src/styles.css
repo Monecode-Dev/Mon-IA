@@ -681,3 +681,16 @@ button.ghost{border-radius:9px}
 .pres-editor input[type=range]{display:block;width:100%;margin-top:6px}
 .pres-editor-sample{display:flex;align-items:center;gap:12px;margin-top:6px;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,var(--accent) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
 .badge.soft{background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted)}
+/* Mon Code: agente que trabaja por pasos, prueba y manda capturas */
+.mc-plan ol{margin:6px 0 0;padding-left:20px}.mc-plan li{margin:2px 0}.mc-plan p{margin:4px 0 0;color:var(--muted)}
+.mc-steps{display:grid;gap:4px;padding:8px 10px;border:1px dashed var(--line2);border-radius:12px;font-size:12.5px;color:var(--muted)}
+.mc-steps>div{display:flex;gap:6px;align-items:flex-start}.mc-steps>div svg{flex:none;margin-top:3px}.mc-steps .done{color:var(--text)}.mc-steps .done svg{color:#22c55e}.mc-steps .now{color:var(--text);font-weight:600}
+.mc-shots{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--panel) 85%,transparent);animation:rise .2s ease both}
+.mc-shots .ok{color:#16a34a}.mc-shots .bad{color:var(--warn)}
+.mc-shots-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.mc-shots-row button{display:grid;gap:3px;padding:0;border:0;background:none;cursor:zoom-in;text-align:left;color:var(--muted)}
+.mc-shots-row img{width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top;border-radius:10px;border:1px solid var(--line2);background:#fff}
+.mc-changed{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;font-size:12px}
+.mc-live{max-height:160px;overflow:auto;font-size:12px;color:var(--muted);margin-top:4px}.mc-live p{margin:2px 0}
+.mc-undo{display:flex;justify-content:flex-end}
+.mc-zoom{max-width:min(960px,96vw)}.mc-zoom img{display:block;width:100%;height:auto;border-radius:0 0 14px 14px;background:#fff}

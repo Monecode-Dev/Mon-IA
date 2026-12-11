@@ -1,0 +1,254 @@
+// Agente de Mon Code: trabaja como un programador (planea por pasos, escribe, ejecuta, mira la pantalla, prueba,
+// corrige) y te va mandando capturas de cómo va. También conserva el modo «revisar antes de aplicar».
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, Bot, Camera, Check, CircleDashed, Loader2, Play, RotateCcw, Square, X } from "lucide-react";
+import { streamCall } from "../../lib/api";
+import { EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
+import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
+import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } from "../../lib/codeEdits";
+import { runCheck } from "../../lib/codeCheck";
+import { wantsAppAi } from "../../lib/appAi";
+import { FileCards, bundleHtml } from "../FileCards";
+import type { ProjectFile } from "../../lib/files";
+import Markdown from "../Markdown";
+import Mascot from "../Mascot";
+import ErrorCard from "../ErrorCard";
+import VoiceButton from "../VoiceButton";
+
+type Mode = "automatico" | "crear" | "corregir" | "explicar" | "optimizar";
+interface Shot { src: string; caption: string }
+interface Turn {
+  role: "user" | "assistant" | "shots" | "plan"; text: string;
+  /** archivos que propuso la IA (modo revisar: artefactos antes de aplicar) */ files?: ProjectFile[]; project?: ProjectFile[];
+  /** cambios aplicados en modo «trabajar solo» */ changed?: { path: string; kind: string; added: number; removed: number }[];
+  shots?: Shot[]; problems?: number; steps?: string[]; undo?: Record<string, string>;
+}
+interface Build { steps: string[]; done: number; current: number; label: string }
+interface Log { type: "error" | "warn" | "log"; msg: string }
+const AUTO_KEY = "mon-code-auto";
+
+/** Lo que va diciendo la IA mientras escribe, con los bloques de código resumidos («📄 juego.js»). */
+export function narrate(acc: string): { text: string; writing: string } {
+  let writing = "";
+  let text = acc.replace(/```([^\n`]*)\n[\s\S]*?```/g, (_m, info: string) => `\n📄 *${fenceName(info)}*\n`);
+  const open = /```([^\n`]*)\n([\s\S]*)$/.exec(text);
+  if (open) {
+    const lines = open[2].split("\n").length; const name = fenceName(open[1]);
+    writing = /^(editar|edit|cambiar|parche|patch):/i.test(open[1]) ? `Editando ${name}` : `Escribiendo ${name} · ${lines} líneas`;
+    text = text.slice(0, open.index) + `\n✍️ *${name}…*`;
+  }
+  return { text: text.replace(/\n{3,}/g, "\n\n").trim().slice(-900), writing };
+}
+const fenceName = (info: string) => (info.includes(":") ? info.slice(info.indexOf(":") + 1).trim() : info.trim()) || "código";
+
+export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel, aiChoices, onAiModel }: {
+  plan: string; files: Record<string, string>; logs: Log[]; mobile: boolean;
+  /** IA dentro del proyecto (window.MonIA): modelo elegido, modelos del plan y cómo cambiarlo. */
+  aiModel: string; aiChoices: string[]; onAiModel: (m: string) => void;
+  /** Cambia los archivos del proyecto. snap: guardar antes una versión en el historial. */
+  onApply: (next: Record<string, string>, note: string, snap: boolean) => void;
+}) {
+  const models = useMemo(() => modelsForPlan(plan), [plan]); const efforts = useMemo(() => effortsForPlan(plan), [plan]);
+  const [model, setModel] = useState(() => (models.includes("Mon-6.8-Code") ? "Mon-6.8-Code" : models[0])); const [effort, setEffort] = useState<EffortId>("medio");
+  const [mode, setMode] = useState<Mode>("automatico");
+  const [auto, setAutoState] = useState(() => localStorage.getItem(AUTO_KEY) !== "0");
+  const setAuto = (v: boolean) => { setAutoState(v); localStorage.setItem(AUTO_KEY, v ? "1" : "0"); };
+  const [text, setText] = useState(""); const [turns, setTurns] = useState<Turn[]>([]); const [busy, setBusy] = useState(false); const [status, setStatus] = useState("");
+  const [live, setLive] = useState(""); const [error, setError] = useState<unknown>(null); const [autoFix, setAutoFix] = useState(true);
+  const [review, setReview] = useState<{ notes: string; changes: AgentChange[]; accepted: string[]; instruction: string; fix: boolean } | null>(null);
+  const [build, setBuild] = useState<Build | null>(null); const [zoom, setZoom] = useState<Shot | null>(null);
+  const [resume, setResume] = useState<{ instruction: string; steps: string[]; next: number; report: string; shot: string; start: Record<string, string> } | null>(null);
+  const abort = useRef<AbortController | null>(null); const logRef = useRef<HTMLDivElement>(null);
+  const filesNow = useRef(files); filesNow.current = files; const lastReport = useRef("");
+  /** Pedido que lleva IA dentro y espera a que se elija su modelo; aiNow: el modelo de ese trabajo ("none" = sin IA). */
+  const [askAi, setAskAi] = useState<string | null>(null); const aiNow = useRef("");
+  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, build, askAi]);
+  const add = (t: Turn) => setTurns(x => [...x, t]);
+
+  /** Una llamada al agente. phase: plan (solo pasos), step (un paso del plan) o single (todo de una vez). */
+  async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }) {
+    let acc = "";
+    const list = Object.entries(current).map(([path, content]) => ({ path, content }));
+    const r = await streamCall<{ text: string }>("monCode", { instruction, files: list, model, effort, mode, ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
+      acc += d; const n = narrate(acc); setLive(n.text); if (n.writing) setStatus(n.writing);
+      else if (extra.phase === "plan") setStatus("Planeando los pasos");
+    }, abort.current!.signal, setStatus);
+    return r.text;
+  }
+  /** Ejecuta el proyecto en un navegador oculto, lo prueba y saca capturas. */
+  async function check(current: Record<string, string>): Promise<CheckReport | null> {
+    const entry = "index.html" in current ? "index.html" : Object.keys(current).find(p => /\.html?$/.test(p));
+    if (!entry) return null;
+    setStatus("Probando: abro la vista previa, la toco y la miro");
+    const html = bundleHtml({ path: entry, content: current[entry] }, Object.entries(current).map(([path, content]) => ({ path, content })));
+    return runCheck(html, { mobile, signal: abort.current?.signal });
+  }
+  const errorsOf = (r: CheckReport | null) => (r ? [...new Set(r.logs.filter(l => l.type === "error").map(l => l.msg))] : []);
+  const lastShot = (r: CheckReport | null) => r?.shots[r.shots.length - 1]?.src ?? "";
+
+  async function send(instruction = text.trim(), errors = "", fix = false, ai = aiModel) {
+    if (!instruction || busy) return;
+    // Si el pedido lleva IA dentro (un NPC que habla, un chatbot…), primero se elige el modelo entre los del plan.
+    if (!fix && !ai && wantsAppAi(instruction) && aiChoices.length) { setText(""); setAskAi(instruction); return; }
+    setAskAi(null); aiNow.current = ai;
+    setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setResume(null); setStatus("Leyendo tu proyecto");
+    add({ role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction });
+    abort.current = new AbortController();
+    try {
+      if (auto && mode !== "explicar") await work(instruction, errors);
+      else await proposal(instruction, errors, fix);
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") { setError(e); if (!fix) setText(instruction); }
+      else setStatus("Cancelado. Lo que ya se aplicó sigue en el proyecto (puedes deshacerlo en el historial).");
+    } finally { setBusy(false); setLive(""); setBuild(null); }
+  }
+
+  // ── Modo «trabajar solo»: plan → pasos (aplicar, probar, capturar) → corregir lo que falle ──
+  async function work(instruction: string, errors: string, from?: NonNullable<typeof resume>) {
+    const start = from?.start ?? { ...filesNow.current };
+    let cur = { ...filesNow.current }; let snapped = !!from;
+    let steps = from?.steps ?? [];
+    if (!from && !errors && wantsSteps(mode, instruction, cur, STARTER)) {
+      setStatus("Planeando los pasos");
+      const planText = await callAgent(instruction, cur, { phase: "plan" });
+      steps = parsePlan(planText);
+      const idea = /##\s*Idea[^\n]*\n([\s\S]*?)(?=\n##|$)/i.exec(planText)?.[1]?.trim() ?? "";
+      if (steps.length >= 2) add({ role: "plan", text: idea, steps });
+      else steps = [];
+    }
+    const total = Math.max(1, steps.length);
+    let report = from?.report ?? ""; let shot = from?.shot ?? ""; let lastCheck = null as CheckReport | null;
+    const apply = (changes: AgentChange[], note: string) => {
+      const next = { ...cur };
+      for (const c of changes) { if (c.kind === "eliminado") delete next[c.path]; else next[c.path] = c.content; }
+      onApply(next, note, !snapped); snapped = true; cur = next;
+    };
+    const round = async (label: string, extra: Parameters<typeof callAgent>[2], i: number) => {
+      setBuild(b => (steps.length ? { steps, done: i, current: i, label } : b));
+      const reply = await callAgent(instruction, cur, extra);
+      const { notes, changes, failed } = parseAgentReply(reply, cur);
+      if (changes.length) apply(changes, `Antes de: ${instruction.slice(0, 120)}`);
+      lastCheck = changes.length || !lastCheck ? await check(cur) : lastCheck;
+      const errs = errorsOf(lastCheck);
+      add({ role: "assistant", text: notes || (changes.length ? "Listo." : reply), changed: changes.map(c => ({ path: c.path, kind: c.kind, added: c.added, removed: c.removed })) });
+      if (lastCheck?.shots.length) add({ role: "shots", text: label, shots: lastCheck.shots, problems: errs.length });
+      report = [lastCheck ? describeCheck(lastCheck) : "", failed.length ? `Cambios que NO se pudieron aplicar (el texto BUSCAR no coincidía; vuelve a hacerlos copiando el texto exacto o entrega el archivo completo):\n${failed.map(f => `· ${f}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+      shot = lastShot(lastCheck); lastReport.current = report;
+      return { changes, failed };
+    };
+    if (steps.length) {
+      for (let i = from?.next ?? 0; i < steps.length; i++) {
+        setStatus(`Paso ${i + 1} de ${total}: ${steps[i]}`);
+        try {
+          await round(`Paso ${i + 1} de ${total} · ${steps[i]}`, { phase: "step", plan: steps.map((s, k) => `${k + 1}. ${s}`).join("\n"), step: i + 1, total, report, screenshot: shot, errors: i === 0 ? errors : "" }, i);
+        } catch (e) {
+          if ((e as Error).name !== "AbortError") setResume({ instruction, steps, next: i, report, shot, start });
+          throw e;
+        }
+      }
+    } else await round("Resultado", { report: report || undefined, screenshot: shot || undefined, errors }, 0);
+    // Corrección automática: hasta 2 vueltas si la prueba encontró errores o la pantalla en blanco.
+    for (let fixes = 0; lastCheck && checkFailed(lastCheck) && fixes < 2; fixes++) {
+      setStatus(`Corrigiendo lo que encontró la prueba (vuelta ${fixes + 1} de 2)`);
+      const { changes } = await round(`Corrección ${fixes + 1}`, { report, screenshot: shot }, steps.length);
+      if (!changes.length) break;
+    }
+    setBuild(null);
+    const errs = errorsOf(lastCheck);
+    const ok = !lastCheck || !checkFailed(lastCheck);
+    setStatus(ok ? `Trabajo terminado ✓ ${lastCheck ? "probado sin errores" : "(sin index.html para probar)"}` : `Terminé, pero la prueba aún muestra ${errs.length ? `${errs.length} error(es)` : "problemas"}. Puedes pedirme que lo revise otra vez.`);
+    if (JSON.stringify(start) !== JSON.stringify(cur)) add({ role: "assistant", text: "", undo: start });
+  }
+
+  // ── Modo «revisar antes de aplicar» (el de siempre) ──
+  async function proposal(instruction: string, errors: string, fix: boolean) {
+    const cur = { ...filesNow.current };
+    const reply = await callAgent(instruction, cur, { errors });
+    setStatus("Preparando cambios para revisar");
+    const { notes, changes, failed } = parseAgentReply(reply, cur);
+    const proposed = changes.filter(c => c.kind !== "eliminado").map(c => ({ path: c.path, content: c.content, lang: c.path.split(".").pop() ?? "" }));
+    const merged = { ...cur }; changes.forEach(c => { if (c.kind === "eliminado") delete merged[c.path]; else merged[c.path] = c.content; });
+    const warn = failed.length ? `\n\n⚠️ No pude aplicar ${failed.length} cambio(s): ${failed.slice(0, 3).join("; ")}` : "";
+    add({ role: "assistant", text: (notes || (changes.length ? "Listo. Revisa los cambios." : reply)) + warn, ...(proposed.length ? { files: proposed, project: Object.entries(merged).map(([path, content]) => ({ path, content, lang: path.split(".").pop() ?? "" })) } : {}) });
+    if (changes.length) setReview({ notes, changes, accepted: changes.map(c => c.path), instruction, fix }); else setStatus("Trabajo terminado");
+  }
+  async function applyReview() {
+    if (!review) return;
+    const next = { ...filesNow.current };
+    for (const c of review.changes) if (review.accepted.includes(c.path)) { if (c.kind === "eliminado") delete next[c.path]; else next[c.path] = c.content; }
+    onApply(next, `Antes de: ${review.instruction.slice(0, 120)}`, true);
+    const wasFix = review.fix; setReview(null); setBusy(true); abort.current = new AbortController();
+    try {
+      const r = await check(next);
+      const errs = errorsOf(r); if (r) lastReport.current = describeCheck(r);
+      if (r?.shots.length) add({ role: "shots", text: "Así quedó", shots: r.shots, problems: errs.length });
+      if (!r || !checkFailed(r)) { setStatus("Trabajo terminado ✓ probado sin errores"); return; }
+      setStatus(`La prueba encontró ${errs.length ? `${errs.length} error(es)` : "la pantalla vacía"}`);
+      if (autoFix && !wasFix) { setBusy(false); void send("Corrige los problemas que encontró la prueba sin cambiar lo que ya funciona.", describeCheck(r), true); }
+    } finally { setBusy(false); }
+  }
+  async function continueBuild() {
+    if (!resume || busy) return;
+    const r = resume; setResume(null); setBusy(true); setError(null); abort.current = new AbortController();
+    try { await work(r.instruction, "", r); }
+    catch (e) { if ((e as Error).name !== "AbortError") setError(e); }
+    finally { setBusy(false); setLive(""); setBuild(null); }
+  }
+
+  const consoleErrors = logs.filter(l => l.type === "error");
+  const badState = /encontró|aún muestra/.test(status);
+  return <div className="mc-agent">
+    <div className="mc-agent-log" ref={logRef}>
+      {!turns.length && !busy && <div className="code-empty"><p>Pídele al agente que cree o cambie tu proyecto. Planea por pasos, escribe los archivos, los prueba en la vista previa y te manda capturas de cómo va.</p>
+        <div className="chips">{["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Una página para mi canal con mis juegos y un formulario de contacto", "Añade sonidos y controles táctiles"].map(s => <button key={s} className="chip" onClick={() => void send(s)}>{s}</button>)}</div></div>}
+      {turns.map((t, i) => t.role === "plan" ? <div key={i} className="code-turn assistant mc-plan"><b>Mi plan</b>{t.text && <p className="tiny">{t.text}</p>}<ol>{t.steps!.map(s => <li key={s}>{s}</li>)}</ol></div>
+        : t.role === "shots" ? <div key={i} className="mc-shots"><div className="tiny"><Camera size={12}/> <b>{t.text}</b>{t.problems ? <span className="bad"> · {t.problems} error(es)</span> : <span className="ok"> · sin errores</span>}</div>
+            <div className="mc-shots-row">{t.shots!.map((s, k) => <button key={k} onClick={() => setZoom(s)} title="Ver grande"><img src={s.src} alt={`Captura: ${s.caption}`}/><small>{s.caption}</small></button>)}</div></div>
+        : t.undo ? <div key={i} className="mc-undo"><button className="ghost small" disabled={busy} onClick={() => { if (confirm("¿Volver el proyecto a como estaba antes de este trabajo? La versión actual se guarda en el historial.")) onApply(t.undo!, "Antes de deshacer el trabajo del agente", true); }}><RotateCcw size={13}/> Deshacer todo este trabajo</button></div>
+        : <div key={i} className={`code-turn ${t.role}`}>{t.role === "assistant" ? <><Markdown text={t.text}/>
+            {t.changed && t.changed.length > 0 && <div className="mc-changed">{t.changed.map(c => <span key={c.path}><span className={`mc-kind ${c.kind}`}>{c.kind}</span> <code>{c.path}</code> <small><span className="add">+{c.added}</span> <span className="del">−{c.removed}</span></small></span>)}</div>}
+            {t.files && <FileCards files={t.files} projectFiles={t.project} title="Propuesta del agente" autoOpen={i === turns.length - 1}/>}</> : t.text}</div>)}
+      {build && <div className="mc-steps">{build.steps.map((s, k) => <div key={k} className={k < build.done ? "done" : k === build.current ? "now" : ""}>{k < build.done ? <Check size={13}/> : k === build.current ? <Loader2 size={13} className="spin"/> : <CircleDashed size={13}/>} {s}</div>)}</div>}
+      {busy && <div className="code-turn assistant working"><Mascot kind="code" size={30} busy/> <div><b>{status || "Trabajando"}…</b>{live && <div className="mc-live"><Markdown text={live}/></div>}</div></div>}
+      {askAi !== null && !busy && <div className="mc-review mc-ask-ai">
+        <b>Tu proyecto va a tener IA. ¿Qué modelo quieres que use?</b>
+        <p className="tiny muted">Puedes usar los modelos de tu plan. Cada respuesta de la IA gasta 1 mensaje de tu plan: en la vista previa, de quien la prueba; en la app publicada, del tuyo, con un tope diario que tú eliges al publicar.</p>
+        <div className="chips">{aiChoices.map(m => <button key={m} className="chip" onClick={() => { onAiModel(m); void send(askAi, "", false, m); }}>{m}</button>)}</div>
+        <div className="row"><button className="ghost small" onClick={() => void send(askAi, "", false, "none")}>Seguir sin IA</button>
+          <button className="ghost small" onClick={() => { setText(askAi); setAskAi(null); }}><X size={13}/> Cancelar</button></div>
+      </div>}
+      {review && <div className="mc-review">
+        <b>Cambios propuestos ({review.changes.length})</b><p className="tiny muted">Elige cuáles aplicar. Se guarda una copia en el historial antes de cambiar nada. Después lo pruebo y te mando una captura.</p>
+        {review.changes.map(c => <label key={c.path} className="mc-change">
+          <input type="checkbox" checked={review.accepted.includes(c.path)} onChange={e => setReview({ ...review, accepted: e.target.checked ? [...review.accepted, c.path] : review.accepted.filter(x => x !== c.path) })}/>
+          <span className={`mc-kind ${c.kind}`}>{c.kind}</span><code>{c.path}</code><span className="spacer"/><small><span className="add">+{c.added}</span> <span className="del">−{c.removed}</span></small></label>)}
+        <div className="row"><button className="primary small" disabled={!review.accepted.length} onClick={() => void applyReview()}><Check size={13}/> Aplicar {review.accepted.length}</button><button className="ghost small" onClick={() => { setReview(null); setStatus("Cambios descartados"); }}><X size={13}/> Descartar</button></div>
+      </div>}
+      {!busy && !review && status && <div className={`mc-state${badState ? " bad" : ""}`}>{status}
+        {badState && <button className="secondary small" onClick={() => void send("Revisa la última prueba y corrige lo que falla sin cambiar lo que ya funciona.", lastReport.current || "La última prueba encontró problemas.", true)}>🔧 Corregir con la IA</button>}</div>}
+      {!busy && resume && <div className="mc-state bad">Me detuve en el paso {resume.next + 1} de {resume.steps.length}. <button className="secondary small" onClick={() => void continueBuild()}><Play size={13}/> Continuar desde ahí</button></div>}
+      {!busy && !review && !status && consoleErrors.length > 0 && turns.length > 0 && <div className="mc-state bad">La consola muestra {consoleErrors.length} error(es).
+        <button className="secondary small" onClick={() => void send("Corrige los errores de la consola sin cambiar lo que ya funciona.", consoleErrors.map(e => e.msg).join("\n").slice(0, 3500), true)}>🔧 Corregir con la IA</button></div>}
+    </div>
+    <ErrorCard error={error} onClose={() => setError(null)} onRetry={resume ? () => void continueBuild() : () => void send()} compact/>
+    <div className="composer">
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="¿Qué creamos o cambiamos?" aria-label="Instrucción para el agente"
+        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>
+      <div className="composer-bar">
+        <select className="mini-select" value={model} onChange={e => setModel(e.target.value)} aria-label="Modelo">{models.map(m => <option key={m}>{m}</option>)}</select>
+        <select className="mini-select" value={mode} onChange={e => setMode(e.target.value as Mode)} aria-label="Modo de trabajo"><option value="automatico">Automático</option><option value="crear">Crear</option><option value="corregir">Corregir</option><option value="explicar">Explicar</option><option value="optimizar">Optimizar</option></select>
+        <select className="mini-select" value={effort} onChange={e => setEffort(e.target.value as EffortId)} aria-label="Esfuerzo">{EFFORTS.filter(x => efforts.includes(x.id)).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <span className="spacer"/>
+        {!busy && <VoiceButton value={text} onChange={setText}/>}
+        {busy ? <button className="send" onClick={() => abort.current?.abort()} aria-label="Cancelar"><Square size={14}/></button>
+          : <button className="send" onClick={() => void send()} disabled={!text.trim()} aria-label="Enviar"><ArrowUp size={17}/></button>}
+      </div>
+    </div>
+    <label className="check tiny"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)}/> Trabajar solo: aplicar, probar y corregir sin preguntarme (cada paso usa un mensaje de tu plan; puedes deshacerlo)</label>
+    {!auto && <label className="check tiny"><input type="checkbox" checked={autoFix} onChange={e => setAutoFix(e.target.checked)}/> Si la prueba encuentra errores, pedir una corrección automática (una vez)</label>}
+    <p className="tiny muted"><Bot size={11}/> Tus archivos se envían a la IA solo cuando le pides algo. Mientras trabaja, mejor no edites los archivos.</p>
+    {zoom && <div className="modal-wrap" onClick={() => setZoom(null)}><div className="modal mc-zoom" onClick={e => e.stopPropagation()} role="dialog" aria-label="Captura">
+      <div className="modal-head"><h2>{zoom.caption}</h2><button className="ghost" onClick={() => setZoom(null)} aria-label="Cerrar"><X size={18}/></button></div>
+      <img src={zoom.src} alt={zoom.caption}/></div></div>}
+  </div>;
+}

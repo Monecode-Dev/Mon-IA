@@ -2,6 +2,7 @@
 import { addDoc, collection, deleteDoc, doc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
 import { db } from "./firebase";
 import { extractFiles, safePath } from "./files";
+import { applyEdits, extractEdits } from "./codeEdits";
 
 export interface CodeProject { id: string; name: string; files: Record<string, string>; folders: string[]; kind: "web" | "general"; updatedAt?: Timestamp; createdAt?: Timestamp }
 export const MAX_PROJECT_CHARS = 750_000; // un documento de Firestore admite ~1 MB
@@ -39,10 +40,20 @@ export async function listHistory(uid: string, id: string) {
 }
 
 export interface AgentChange { path: string; kind: "nuevo" | "modificado" | "eliminado"; content: string; added: number; removed: number }
-/** Lee la respuesta del agente: plan, archivos completos y archivos a borrar. */
-export function parseAgentReply(text: string, current: Record<string, string>): { notes: string; changes: AgentChange[] } {
-  const changes: AgentChange[] = [];
-  for (const f of extractFiles(text)) {
+/** Lee la respuesta del agente: plan, archivos completos, ediciones parciales (BUSCAR/REEMPLAZAR) y archivos a borrar. */
+export function parseAgentReply(full: string, current: Record<string, string>): { notes: string; changes: AgentChange[]; failed: string[] } {
+  const changes: AgentChange[] = []; const failed: string[] = [];
+  const { edits, rest: text } = extractEdits(full, safePath);
+  const whole = extractFiles(text);
+  for (const e of edits) {
+    if (whole.some(f => f.path === e.path)) continue; // si también mandó el archivo completo, manda el completo
+    if (!(e.path in current)) { failed.push(`${e.path}: el archivo no existe (hay que crearlo completo)`); continue; }
+    const r = applyEdits(current[e.path], e.pairs);
+    r.failed.forEach(f => failed.push(`${e.path}: no encontré «${f}»`));
+    if (r.content === current[e.path]) continue;
+    changes.push({ path: e.path, kind: "modificado", content: r.content, ...lineDiff(current[e.path], r.content) });
+  }
+  for (const f of whole) {
     if (current[f.path] === f.content) continue;
     const d = lineDiff(current[f.path] ?? "", f.content);
     changes.push({ path: f.path, kind: f.path in current ? "modificado" : "nuevo", content: f.content, ...d });
@@ -52,7 +63,7 @@ export function parseAgentReply(text: string, current: Record<string, string>): 
     if (p && p in current && !changes.some(c => c.path === p)) changes.push({ path: p, kind: "eliminado", content: "", added: 0, removed: current[p].split("\n").length });
   }
   const notes = text.replace(/```[\s\S]*?(```|$)/g, "").replace(/^\s*ELIMINAR:.*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
-  return { notes, changes };
+  return { notes, changes, failed };
 }
 /** Líneas añadidas y quitadas (comparación por líneas, suficiente para revisar cambios). */
 export function lineDiff(a: string, b: string): { added: number; removed: number } {
