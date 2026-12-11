@@ -45,8 +45,13 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const abort = useRef<AbortController | null>(null);
 
+  // Al cambiar de cuenta o de modo se cierra la conversación abierta. No cuando alguien sin cuenta
+  // envía su primer mensaje y se crea su sesión de invitado: ahí la conversación nueva debe seguir a la vista.
+  const lastScope = useRef<{ uid: string | undefined; aiMode: AiMode } | null>(null);
   useEffect(() => {
-    setActiveId(null);
+    const prev = lastScope.current;
+    lastScope.current = { uid, aiMode };
+    if (prev && (prev.aiMode !== aiMode || (prev.uid !== undefined && prev.uid !== uid))) setActiveId(null);
     if (isLocal) {
       setUsage(null); setGuestLeft(null);
       const stored = readLocalChats(); setLocalChats(stored); setChats(stored.sort((a, b) => b.updatedAtMs - a.updatedAtMs).map(toMeta));
