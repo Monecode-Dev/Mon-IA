@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>stest2</title></head><body style="font-family:sans-serif;background:#111;color:#eee">
+<button id="m">Música</button> <button id="v">Video con sonido</button>
+<pre id="log"></pre><div id="out"></div><iframe id="f" sandbox="allow-scripts" style="width:320px;height:180px;border:0"></iframe>
+<script type="module">
+import { renderScore, renderSoundtrack, videoRecorderHtml, videoMimeWithAudio } from "./engine.mjs";
+const log=s=>{document.getElementById("log").textContent+=s+"\n"};
+const score={title:"t",bpm:100,bars:4,tracks:[
+ {instrument:"piano",volume:0.7,loop:0,notes:[[0,2,60,0.8],[0,2,64,0.7],[0,2,67,0.7],[2,2,65,0.8],[4,4,62,0.8],[8,4,60,0.8]]},
+ {instrument:"strings",volume:0.6,loop:0,notes:[[0,8,48,0.7],[8,8,53,0.7]]},
+ {instrument:"marimba",volume:0.6,loop:4,notes:[[0,0.5,72,0.8],[1,0.5,76,0.8],[2,0.5,79,0.8],[3,0.5,76,0.8]]},
+ {instrument:"bass",volume:0.8,loop:4,notes:[[0,1,36,0.9],[2,1,43,0.9]]},
+ {instrument:"drums",volume:0.8,loop:4,notes:[[0,0.25,36,0.9],[1,0.25,38,0.8],[2,0.25,36,0.9],[3,0.25,38,0.8],[0,0.25,42,0.5],[0.5,0.25,42,0.5],[1.5,0.25,42,0.5],[2.5,0.25,46,0.5]]},
+ {instrument:"accordion",volume:0.6,loop:0,notes:[[4,2,72,0.8],[6,2,74,0.8]]},
+ {instrument:"lead",volume:0.5,loop:0,notes:[[12,2,79,0.8]]}]};
+document.getElementById("m").onclick=async()=>{try{const t0=performance.now();const r=await renderScore(score);log("WAV "+r.blob.type+" size="+r.blob.size+" secs="+r.seconds.toFixed(1)+" ms="+Math.round(performance.now()-t0));
+ const a=document.createElement("audio");a.controls=true;a.src=URL.createObjectURL(r.blob);document.getElementById("out").append(a);
+ // check loudness
+ const ac=new AudioContext();const b=await ac.decodeAudioData(await r.blob.arrayBuffer());const d=b.getChannelData(0);let pk=0,rms=0;for(let i=0;i<d.length;i++){pk=Math.max(pk,Math.abs(d[i]));rms+=d[i]*d[i]}log("peak="+pk.toFixed(2)+" rms="+Math.sqrt(rms/d.length).toFixed(3)+" diffLR="+(b.getChannelData(0)[44100*2]-b.getChannelData(1)[44100*2]).toFixed(4));
+}catch(e){log("ERR "+e)}};
+document.getElementById("v").onclick=()=>{const ac=new AudioContext();ac.resume();(async()=>{try{
+ const st={music:{title:"",bpm:120,bars:4,tracks:[{instrument:"strings",volume:0.7,loop:0,notes:[[0,8,48,0.7],[8,8,53,0.7]]},{instrument:"timpani",volume:0.8,loop:4,notes:[[0,1,40,0.9]]},{instrument:"brass",volume:0.6,loop:0,notes:[[8,4,60,0.8],[12,4,67,0.9]]}]},sfx:[{t:0,d:8,type:"wind",vol:0.5},{t:2,d:1,type:"whoosh",vol:0.8},{t:4,d:2,type:"boom",vol:0.9},{t:5,d:2,type:"sparkle",vol:0.6},{t:6,d:1,type:"birds",vol:0.5}]};
+ const buf=await renderSoundtrack(st,8);log("soundtrack len="+buf.duration.toFixed(2)+" state="+ac.state);
+ const W=640,H=360;const code="ctx.fillStyle='#246';ctx.fillRect(0,0,W,H);ctx.fillStyle='#fc0';ctx.beginPath();ctx.arc(W*t/8,H/2,40,0,7);ctx.fill();";
+ const f=document.getElementById("f");const canvas=document.createElement("canvas");canvas.width=W;canvas.height=H;canvas.style.cssText="position:fixed;left:-9999px;top:0;width:4px;height:4px;opacity:0";document.body.append(canvas);const c2=canvas.getContext("2d");
+ let rec,src;window.addEventListener("message",e=>{if(e.source!==f.contentWindow)return;const d=e.data;
+  if(d.type==="frame"){c2.drawImage(d.bmp,0,0,W,H);d.bmp.close();}
+  else if(d.type==="ready"){const vs=canvas.captureStream(30);const dest=ac.createMediaStreamDestination();src=ac.createBufferSource();src.buffer=buf;src.connect(dest);
+   const mime=videoMimeWithAudio();log("mime="+mime);rec=new MediaRecorder(new MediaStream([...vs.getVideoTracks(),...dest.stream.getAudioTracks()]),{mimeType:mime,videoBitsPerSecond:6e6,audioBitsPerSecond:160000});const ch=[];
+   rec.ondataavailable=e=>{if(e.data.size)ch.push(e.data)};rec.onstop=async()=>{const blob=new Blob(ch,{type:rec.mimeType.split(";")[0]});log("VIDEO "+blob.type+" size="+blob.size);
+    const v=document.createElement("video");v.controls=true;v.src=URL.createObjectURL(blob);v.style.width="320px";document.getElementById("out").append(v);
+    v.onloadedmetadata=()=>log("dur="+v.duration+" audioTracks="+(v.audioTracks?v.audioTracks.length:"?")+" moz="+v.mozHasAudio+" webkitDecoded="+v.webkitAudioDecodedByteCount);
+    setTimeout(()=>log("webkitAudioDecodedByteCount(after play?)="+v.webkitAudioDecodedByteCount),3000);window.__v=v;};
+   rec.start(500);src.start();f.contentWindow.postMessage({monStudio:1,type:"go"},"*");}
+  else if(d.type==="end"){setTimeout(()=>rec.stop(),150);log("end bad="+d.bad)}
+  else if(d.type!=="progress")log("msg "+JSON.stringify(d));});
+ f.srcdoc=videoRecorderHtml(code,W,H,8,true);
+}catch(e){log("ERR "+e)}})()};
+</script></body></html>
