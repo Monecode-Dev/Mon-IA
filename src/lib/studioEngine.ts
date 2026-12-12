@@ -247,7 +247,7 @@ function wavBlob(buf: AudioBuffer) {
   w(36, "data"); data.setUint32(40, len * ch * 2, true);
   const chans = Array.from({ length: ch }, (_, i) => buf.getChannelData(i));
   let peak = 0; for (const c of chans) for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(c[i]));
-  const k = peak > 0.98 ? 0.98 / peak : 1;
+  const k = peak > 0.01 ? 0.9 / peak : 1;
   let o = 44; for (let i = 0; i < len; i++) for (let c = 0; c < ch; c++) { const v = Math.max(-1, Math.min(1, chans[c][i] * k)); data.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true); o += 2; }
   return new Blob([data], { type: "audio/wav" });
 }
