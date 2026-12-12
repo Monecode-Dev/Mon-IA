@@ -64,17 +64,17 @@ export function normalizeConfig(raw: unknown, env: Partial<Record<string, string
 }
 
 /** Claves que se pueden guardar desde el panel (además de en Vercel). Las de Firebase y el UID de creador NO: son la raíz de la seguridad. */
-export const PANEL_SECRETS: { name: string; label: string; help: string; url: string }[] = [
-  { name: "GEMINI_API_KEY", label: "Google Gemini", help: "La IA principal (texto e imágenes que se analizan).", url: "https://aistudio.google.com/apikey" },
-  { name: "MISTRAL_API_KEY", label: "Mistral AI", help: "API de modelos de Mistral AI; revisa sus cuotas y condiciones antes de activarla.", url: "https://console.mistral.ai/api-keys" },
-  { name: "GROQ_API_KEY", label: "Groq", help: "Proveedor extra gratuito, muy rápido.", url: "https://console.groq.com/keys" },
-  { name: "CEREBRAS_API_KEY", label: "Cerebras", help: "Proveedor extra gratuito.", url: "https://cloud.cerebras.ai" },
-  { name: "SAMBANOVA_API_KEY", label: "SambaNova", help: "Proveedor extra gratuito.", url: "https://cloud.sambanova.ai" },
-  { name: "OPENROUTER_API_KEY", label: "OpenRouter", help: "Solo se usan sus modelos «:free».", url: "https://openrouter.ai/keys" },
-  { name: "FAL_KEY", label: "fal.ai", help: "Para Mon Videos y Mon Música (Veo 3, Kling, Lyria y más).", url: "https://fal.ai/dashboard/keys" },
-  { name: "RUNWAY_API_KEY", label: "Runway", help: "Para Mon Videos con modelos de Runway.", url: "https://dev.runwayml.com" },
-  { name: "CLOUDFLARE_ACCOUNT_ID", label: "Cloudflare: Account ID", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com" },
-  { name: "CLOUDFLARE_AI_TOKEN", label: "Cloudflare: token de Workers AI", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com/profile/api-tokens" }
+export const PANEL_SECRETS: { name: string; label: string; help: string; url: string; steps?: string[] }[] = [
+  { name: "GEMINI_API_KEY", label: "Google Gemini", help: "La IA principal (texto e imágenes que se analizan).", url: "https://aistudio.google.com/apikey", steps: ["Entra a Google AI Studio con tu cuenta de Google.", "Pulsa «Create API key» (Crear clave de API) y elige un proyecto o crea uno nuevo.", "Copia la clave (empieza con «AIza») y pégala aquí. Tiene nivel gratuito; también hace que el chat vea videos, audios y PDF."] },
+  { name: "MISTRAL_API_KEY", label: "Mistral AI", help: "API de modelos de Mistral AI; revisa sus cuotas y condiciones antes de activarla.", url: "https://console.mistral.ai/api-keys", steps: ["Crea tu cuenta en la consola de Mistral AI.", "En «API Keys» pulsa «Create new key».", "Copia la clave y pégala aquí (solo se muestra una vez)."] },
+  { name: "GROQ_API_KEY", label: "Groq", help: "Proveedor extra gratuito, muy rápido.", url: "https://console.groq.com/keys", steps: ["Entra a la consola de Groq con Google o tu correo.", "Ve a «API Keys» y pulsa «Create API Key».", "Ponle un nombre, copia la clave (empieza con «gsk_») y pégala aquí. También activa el dictado por voz."] },
+  { name: "CEREBRAS_API_KEY", label: "Cerebras", help: "Proveedor extra gratuito.", url: "https://cloud.cerebras.ai", steps: ["Crea tu cuenta en Cerebras Cloud.", "Abre «API Keys» en el menú y genera una clave.", "Cópiala y pégala aquí."] },
+  { name: "SAMBANOVA_API_KEY", label: "SambaNova", help: "Proveedor extra gratuito.", url: "https://cloud.sambanova.ai", steps: ["Crea tu cuenta en SambaNova Cloud.", "Abre «APIs» o «API Keys» y genera una clave.", "Cópiala y pégala aquí."] },
+  { name: "OPENROUTER_API_KEY", label: "OpenRouter", help: "Solo se usan sus modelos «:free».", url: "https://openrouter.ai/keys", steps: ["Crea tu cuenta en OpenRouter.", "Ve a «Keys» y pulsa «Create Key».", "Copia la clave (empieza con «sk-or-») y pégala aquí. Mon IA solo usa sus modelos gratuitos."] },
+  { name: "FAL_KEY", label: "fal.ai", help: "Para Mon Videos y Mon Música (Veo 3, Kling, Lyria y más).", url: "https://fal.ai/dashboard/keys", steps: ["Crea tu cuenta en fal.ai.", "En «Billing» recarga saldo: Mon Videos y Mon Música cobran por cada video o canción. Sin saldo, fal.ai rechaza todo.", "Ve a «Keys», pulsa «Add key» con permiso «API», copia la clave y pégala aquí."] },
+  { name: "RUNWAY_API_KEY", label: "Runway", help: "Para Mon Videos con modelos de Runway.", url: "https://dev.runwayml.com", steps: ["Crea tu cuenta de desarrollador en Runway.", "Compra créditos en «Billing» (es de pago).", "En «API Keys» crea una clave, cópiala y pégala aquí."] },
+  { name: "CLOUDFLARE_ACCOUNT_ID", label: "Cloudflare: Account ID", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com", steps: ["Entra al panel de Cloudflare.", "Abre «Workers AI» o cualquier dominio: el «Account ID» aparece en la columna derecha.", "Cópialo y pégalo aquí."] },
+  { name: "CLOUDFLARE_AI_TOKEN", label: "Cloudflare: token de Workers AI", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com/profile/api-tokens", steps: ["En Cloudflare ve a «My Profile» → «API Tokens» → «Create Token».", "Usa la plantilla «Workers AI» (permiso de lectura y edición de Workers AI).", "Crea el token, cópialo y pégalo aquí (solo se muestra una vez)."] }
 ];
 export const isPanelSecret = (n: unknown): n is string => typeof n === "string" && PANEL_SECRETS.some(s => s.name === n);
 /** «AIzaSy…» → «••••••••3f9K»: nunca se devuelve una clave completa al navegador. */

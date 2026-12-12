@@ -14,6 +14,8 @@ export interface MediaSettings {
   /** Editar videos (fal.ai): principal y respaldos. */
   editChain: string[]; editEnabled: boolean;
   musicChain: string[];
+  /** Video a partir de una foto de referencia, y música a partir de una canción (referencia o editar). */
+  imageChain: string[]; remixChain: string[];
   /** Modelos Mon para Mon 3D y /judge, y modelos de Gemini para /investigar (el primero es el principal). */
   tools: { model3d: string[]; judge: string[]; research: string[] };
 }
@@ -25,6 +27,7 @@ export const DEFAULT_MEDIA: MediaSettings = {
   videoChain: [{ provider: "fal", model: "fal-ai/veo3/fast" }],
   editChain: ["google/gemini-omni-flash/edit"], editEnabled: true,
   musicChain: ["fal-ai/lyria2"],
+  imageChain: ["fal-ai/veo3.1/fast/image-to-video"], remixChain: ["fal-ai/ace-step/audio-to-audio"],
   tools: { model3d: [], judge: [], research: [] }
 };
 export const MAX_CHAIN = 5;
@@ -60,6 +63,8 @@ export function normalizeMedia(raw: unknown): MediaSettings {
     editChain: Array.isArray(r.editChain) ? edit : DEFAULT_MEDIA.editChain,
     editEnabled: r.editEnabled !== false,
     musicChain: music.length ? music : [base.music.falModel],
+    imageChain: Array.isArray(r.imageChain) ? modelList(r.imageChain) : DEFAULT_MEDIA.imageChain,
+    remixChain: Array.isArray(r.remixChain) ? modelList(r.remixChain) : DEFAULT_MEDIA.remixChain,
     tools: { model3d: modelList(t.model3d), judge: modelList(t.judge), research: modelList(t.research) }
   };
 }
@@ -125,6 +130,21 @@ export function cleanVideoSource(v: unknown): string | null {
   if (typeof v !== "string") return null;
   if (/^data:video\/(mp4|webm|quicktime);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 4_300_000) return v;
   try { const u = new URL(v); return u.protocol === "https:" && v.length <= 2000 && !/^(localhost|127\.|10\.|192\.168\.)/.test(u.hostname) ? u.toString() : null; } catch { return null; }
+}
+/** Foto o canción de referencia: https público o archivo subido como data URI (máx. ~3 MB). */
+export function cleanUpload(v: unknown, type: "image" | "audio"): string | null {
+  if (typeof v !== "string") return null;
+  const re = type === "image" ? /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/ : /^data:audio\/(mpeg|mp3|wav|x-wav|wave|ogg|mp4|x-m4a|aac|webm|flac);base64,[A-Za-z0-9+/=]+$/;
+  if (re.test(v) && v.length <= 4_300_000) return v;
+  try { const u = new URL(v); return u.protocol === "https:" && v.length <= 2000 && !/^(localhost|127\.|10\.|192\.168\.)/.test(u.hostname) ? u.toString() : null; } catch { return null; }
+}
+/** Video que parte de una foto (Veo 3.1 image-to-video en fal.ai y parecidos). */
+export function imageRequest(modelId: string, prompt: string, imageUrl: string, vertical: boolean) {
+  return { url: `https://queue.fal.run/${modelId}`, body: { prompt, image_url: imageUrl, aspect_ratio: vertical ? "9:16" : "auto" } };
+}
+/** Canción nueva a partir de otra (ACE-Step audio-to-audio en fal.ai): la descripción pasa como estilo. */
+export function remixRequest(modelId: string, prompt: string, audioUrl: string) {
+  return { url: `https://queue.fal.run/${modelId}`, body: { audio_url: audioUrl, tags: prompt.slice(0, 300), prompt: prompt.slice(0, 300), original_tags: "song, music", edit_mode: "remix" } };
 }
 export function musicRequest(modelId: string, prompt: string) {
   return { url: `https://queue.fal.run/${modelId}`, body: { prompt } };

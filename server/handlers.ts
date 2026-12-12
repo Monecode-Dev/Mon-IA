@@ -26,7 +26,7 @@ import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cl
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
-import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanVideoSource, editRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
+import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -189,9 +189,9 @@ function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): Provid
 async function buildHistory(chatRef: FirebaseFirestore.DocumentReference): Promise<ChatMsg[]> {
   const snap = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(30).get();
   const msgs = snap.docs.map(d => {
-    const x = d.data() as { role: "user" | "assistant"; content?: string; image?: string; attachments?: unknown };
-    // Los adjuntos del equipo no se envían a la IA, pero sí sabe que existen.
-    const note = describeAttachments(x.attachments);
+    const x = d.data() as { role: "user" | "assistant"; content?: string; image?: string; attachments?: unknown; seen?: string; seenWhat?: string };
+    // Los adjuntos del equipo no se envían a la IA, pero sí sabe que existen. Lo que Mon IA vio de un audio, video o PDF sí.
+    const note = [describeAttachments(x.attachments), x.seen ? `[Mon IA ya revisó ${x.seenWhat ?? "el archivo"} que mandó la persona. Esto es lo que contiene:]\n${x.seen}` : ""].filter(Boolean).join("\n\n");
     return { role: x.role, image: x.image, content: [typeof x.content === "string" ? x.content : "", note].filter(Boolean).join("\n\n") };
   }).reverse();
   let budget = 24000;
@@ -279,6 +279,47 @@ function readImage(v: unknown): string {
 }
 
 interface ReplyResult { messageId: string; provider: string; model: string }
+
+// ───────────── Multimodal: audio, video, PDF y videos por enlace ─────────────
+// El modelo de visión de Mon IA mira el archivo o el video y deja una descripción fiel para el modelo del chat.
+const MAX_MEDIA_CHARS = 4_200_000; // ~3 MB
+const MEDIA_RE = /^data:(audio\/(mpeg|mp3|wav|x-wav|wave|ogg|mp4|x-m4a|aac|webm|flac)|video\/(mp4|webm|quicktime|mpeg)|application\/pdf);base64,[A-Za-z0-9+/=]+$/i;
+export const VIDEO_LINK_RE = /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s)]*v=|shorts\/|live\/)[\w-]{6,}[^\s)]*|youtu\.be\/[\w-]{6,}[^\s)]*)/i;
+function readMedia(v: unknown): { mime: string; data: string } | null {
+  if (typeof v !== "string" || !MEDIA_RE.test(v)) return null;
+  if (v.length > MAX_MEDIA_CHARS) throw new HttpsError("invalid-argument", "El archivo pesa más de 3 MB. Usa uno más corto o de menor calidad.");
+  const i = v.indexOf(","); const mime = v.slice(5, v.indexOf(";")).toLowerCase().replace("audio/mp3", "audio/mpeg");
+  return { mime, data: v.slice(i + 1) };
+}
+const mediaLabel = (mime: string) => mime.startsWith("audio/") ? "el audio" : mime.startsWith("video/") ? "el video" : mime.startsWith("image/") ? "la imagen" : "el documento PDF";
+async function analyzeMedia(question: string, media: { mime: string; data: string } | null, link: string | null): Promise<string> {
+  const key = await apiKeyFor("gemini");
+  if (!key) return "";
+  const routes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
+  const fromMap = Object.values(routes).flat().filter(r => r?.providerId === "gemini" && typeof r.modelId === "string").map(r => r.modelId.replace(/^models\//, "")).filter(m => /flash/i.test(m) && !/image|tts|live/i.test(m));
+  const candidates = [...new Set([...fromMap, "gemini-2.5-flash", "gemini-2.0-flash"])].slice(0, 4);
+  const what = media ? mediaLabel(media.mime) : "el video del enlace";
+  const prompt = `Analiza ${what} con mucho cuidado para que otro asistente pueda responder sin verlo. Escribe en español:
+1) Qué es y de qué trata (2 a 4 líneas).
+2) Contenido detallado en orden: lo que se ve, lo que se dice (transcribe las frases importantes con marcas de tiempo si es audio o video), textos, cifras, nombres y datos clave.
+3) Lo que responda a esta petición de la persona: «${question.slice(0, 600) || "Resúmelo"}».
+No inventes nada: si algo no se distingue, dilo.`;
+  const part = media ? { inline_data: { mime_type: media.mime, data: media.data } } : { file_data: { file_uri: link, mime_type: "video/*" } };
+  for (const m of candidates) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [part, { text: prompt }] }], generationConfig: { maxOutputTokens: 3000, temperature: 0.2 } }),
+        signal: AbortSignal.timeout(110_000)
+      });
+      const j = await r.json().catch(() => ({})) as { candidates?: { content?: { parts?: { text?: string }[] } }[]; error?: { message?: string } };
+      if (!r.ok) { console.warn("analyzeMedia", m, r.status, String(j.error?.message ?? "").slice(0, 200)); continue; }
+      const text = (j.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? "").join("").trim();
+      if (text) return text.slice(0, 12000);
+    } catch (e) { console.warn("analyzeMedia", m, (e as Error).message); }
+  }
+  return "";
+}
 
 const PICTURE_MODEL = "Mon-2.4-Picture";
 const PICTURE_EDIT_MODEL = "Mon-2.4-Picture-Edit";
@@ -504,10 +545,11 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const messages = chatRef.collection("messages");
 
   let text = "";
-  const image = action === "send" ? readImage(data.image) : "";
+  const media = action === "send" ? readMedia(data.image) : null;
+  const image = action === "send" && !media ? readImage(data.image) : "";
   if (action === "send" || action === "edit") {
     text = str(data.text, limits.maxInputChars + 1);
-    if (!text && !image) throw new HttpsError("invalid-argument", "El mensaje está vacío.");
+    if (!text && !image && !media) throw new HttpsError("invalid-argument", "El mensaje está vacío.");
     if (text.length > limits.maxInputChars) throw new HttpsError("invalid-argument", `El mensaje supera el máximo de ${limits.maxInputChars} caracteres de tu plan.`);
   }
 
@@ -573,7 +615,17 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       if (last.docs[0].data().role === "assistant") await last.docs[0].ref.delete();
     }
     if (action === "send" || action === "edit") {
-      await messages.add({ role: "user", content: text, ...(image ? { image } : {}), createdAt: Timestamp.now() });
+      // Audio, video, PDF o enlace de YouTube: primero se revisa y lo visto queda guardado con el mensaje.
+      const link = !media ? VIDEO_LINK_RE.exec(text)?.[0] ?? null : null;
+      let seen = ""; let seenWhat = "";
+      if (media || link) {
+        seenWhat = media ? mediaLabel(media.mime) : `el video ${link}`;
+        response?.sendChunk({ status: media?.mime.startsWith("audio/") ? "Escuchando el audio" : media?.mime === "application/pdf" ? "Leyendo el documento" : "Viendo el video" });
+        seen = await analyzeMedia(text, media, link);
+        if (!seen) seen = "(No se pudo revisar el contenido ahora. Dile a la persona con amabilidad que no pudiste verlo esta vez y pídele que lo intente de nuevo o te cuente de qué trata.)";
+      }
+      const shown = media && !text ? `(${mediaLabel(media.mime).replace(/^el /, "")} adjunto)` : text;
+      await messages.add({ role: "user", content: media && text ? `${text}` : shown, ...(image ? { image } : {}), ...(seen ? { seen, seenWhat } : {}), ...(media ? { mediaKind: media.mime.split("/")[0] } : {}), createdAt: Timestamp.now() });
     }
     if (learn !== null) {
       const owner = isOwner(uid);
@@ -800,17 +852,20 @@ async function providerFetch(provider: VideoProvider, key: string, url: string, 
     const e = data.error as { message?: string } | string | undefined;
     const msg = typeof e === "string" ? e : e?.message ?? (typeof data.detail === "string" ? data.detail : "") ?? "";
     console.error("media provider", provider, r.status, String(msg).slice(0, 300));
-    if (r.status === 401 || r.status === 403) throw new HttpsError("failed-precondition", "La clave del proveedor no es válida o no tiene permiso. Revísala en el panel.");
+    if (/balance|saldo|billing|credits?/i.test(String(msg))) throw new HttpsError("failed-precondition", `La cuenta de ${provider === "fal" ? "fal.ai" : provider === "runway" ? "Runway" : "Google"} se quedó sin saldo. Recárgala en su página de facturación (fal.ai → Billing) y vuelve a intentar.`, { kind: "media_balance" });
+    if (r.status === 401 || r.status === 403) throw new HttpsError("failed-precondition", "La clave del proveedor no es válida o no tiene permiso. Revísala en el panel.", { kind: "media_key" });
     if (r.status === 402 || r.status === 429) throw new HttpsError("resource-exhausted", "El proveedor no tiene saldo o está saturado ahora mismo. Inténtalo más tarde.");
     throw new HttpsError("unavailable", `El proveedor rechazó la solicitud${msg ? `: ${String(msg).slice(0, 160)}` : "."}`);
   }
   return data;
 }
-type MediaMode = "create" | "edit";
+type MediaMode = "create" | "edit" | "image" | "remix";
 /** Pasos (principal y respaldos) para cada tipo de trabajo, en el orden que eligió el administrador. */
 function mediaSteps(s: MediaSettings, kind: MediaKind, mode: MediaMode): MediaStep[] {
-  if (kind === "music") return s.musicChain.map(model => ({ provider: "fal" as const, model }));
-  if (mode === "edit") return s.editChain.map(model => ({ provider: "fal" as const, model }));
+  const fal = (l: string[]) => l.map(model => ({ provider: "fal" as const, model }));
+  if (kind === "music") return fal(mode === "remix" ? s.remixChain : s.musicChain);
+  if (mode === "edit") return fal(s.editChain);
+  if (mode === "image") return fal(s.imageChain);
   return s.videoChain;
 }
 /** Envía el trabajo al primer paso que funcione desde «from». Devuelve los campos del trabajo o lanza el último error. */
@@ -821,7 +876,8 @@ async function startOnChain(steps: MediaStep[], from: number, kind: MediaKind, m
     const key = await mediaKeyFor(provider);
     if (!key) { missing.push(MEDIA_KEYS[provider]); continue; }
     try {
-      const req = kind === "music" ? musicRequest(modelId, prompt) : mode === "edit" && videoUrl ? editRequest(modelId, prompt, videoUrl) : videoRequest(provider, modelId, prompt, vertical);
+      const req = mode === "remix" && videoUrl ? remixRequest(modelId, prompt, videoUrl) : kind === "music" ? musicRequest(modelId, prompt)
+        : mode === "edit" && videoUrl ? editRequest(modelId, prompt, videoUrl) : mode === "image" && videoUrl ? imageRequest(modelId, prompt, videoUrl, vertical) : videoRequest(provider, modelId, prompt, vertical);
       const res = await providerFetch(provider, key, req.url, req.body);
       const job: Record<string, unknown> = { provider, model: modelId, step: i };
       if (provider === "fal") { job.statusUrl = safeProviderUrl(res.status_url); job.responseUrl = safeProviderUrl(res.response_url); }
@@ -842,7 +898,11 @@ const PUBLIC_ORIGIN = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL
 export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   const uid = requireAuth(request);
   const kind: MediaKind = request.data?.kind === "music" ? "music" : "video";
-  const mode: MediaMode = kind === "video" && request.data?.mode === "edit" ? "edit" : "create";
+  // Referencias: en video, una foto (video desde la foto) o un video (se transforma); en música, una canción (remezcla o edición).
+  const rawMode = request.data?.mode;
+  const mode: MediaMode = kind === "video"
+    ? (rawMode === "edit" || (rawMode !== "image" && typeof request.data?.video === "string" && request.data.video) ? "edit" : rawMode === "image" || request.data?.image ? "image" : "create")
+    : (rawMode === "remix" || request.data?.audio || request.data?.sourceId ? "remix" : "create");
   const demo = await demoFor(request);
   if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear videos y música.", { kind: "login_required" });
   const prompt = cleanMediaPrompt(request.data?.prompt);
@@ -850,6 +910,7 @@ export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   const s = await mediaSettings();
   const isAdmin = request.auth?.token.admin === true;
   if (kind === "video" ? !s.video.enabled || (mode === "edit" && !s.editEnabled) : !s.music.enabled) throw new HttpsError("unavailable", "Esta sección está apagada por ahora.");
+  if ((mode === "image" && !s.imageChain.length) || (mode === "remix" && !s.remixChain.length)) throw new HttpsError("failed-precondition", isAdmin ? "Elige un modelo para esto en «Modelos por función»." : "Esta opción todavía no está lista. Prueba sin referencia.");
   // Video a editar: uno de los tuyos de Mon Videos, un enlace https o un archivo subido (data URI, máx. ~3 MB).
   let videoUrl: string | null = null; let sourceJob: string | null = null;
   if (mode === "edit") {
@@ -861,6 +922,17 @@ export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
       sourceJob = fromJob;
     } else videoUrl = cleanVideoSource(request.data?.video);
     if (!videoUrl) throw new HttpsError("invalid-argument", "Elige un video tuyo o sube uno (MP4 de máximo 10 segundos y 3 MB).");
+  } else if (mode === "image") {
+    videoUrl = cleanUpload(request.data?.image, "image");
+    if (!videoUrl) throw new HttpsError("invalid-argument", "Sube una foto JPG, PNG o WebP de máximo 3 MB.");
+  } else if (mode === "remix") {
+    const fromJob = str(request.data?.sourceId, 40).replace(/[^a-zA-Z0-9]/g, "");
+    if (fromJob) {
+      const src = (await db.doc(`mediaJobs/${fromJob}`).get()).data();
+      if (!src || src.uid !== uid || src.status !== "done" || src.kind !== "music" || typeof src.url !== "string") throw new HttpsError("not-found", "No encontré esa canción.");
+      videoUrl = cleanUpload(src.url, "audio"); sourceJob = fromJob;
+    } else videoUrl = cleanUpload(request.data?.audio, "audio");
+    if (!videoUrl) throw new HttpsError("invalid-argument", "Elige una canción tuya o sube un MP3 de máximo 3 MB.");
   }
   const steps = mediaSteps(s, kind, mode);
   const nowMs = Date.now();
@@ -903,24 +975,24 @@ export const mediaStatus = onCall({ timeoutSeconds: 60 }, async request => {
   if (provider === "fal") {
     const st = await providerFetch("fal", key, String(j.statusUrl));
     if (st.status === "COMPLETED") url = findMediaUrl(await providerFetch("fal", key, String(j.responseUrl)), j.kind as MediaKind) ?? (failed = "El modelo terminó pero no devolvió el archivo.", null);
-    else if (st.status !== "IN_QUEUE" && st.status !== "IN_PROGRESS") failed = "El proveedor no pudo completar el trabajo.";
+    else if (st.status !== "IN_QUEUE" && st.status !== "IN_PROGRESS") failed = "El modelo no pudo completar el trabajo.";
   } else if (provider === "runway") {
     const st = await providerFetch("runway", key, `https://api.dev.runwayml.com/v1/tasks/${j.taskId}`);
     if (st.status === "SUCCEEDED") url = findMediaUrl(st.output, "video") ?? (Array.isArray(st.output) && typeof st.output[0] === "string" ? st.output[0] : null);
-    else if (st.status === "FAILED" || st.status === "CANCELLED") failed = typeof st.failure === "string" ? st.failure.slice(0, 200) : "Runway no pudo crear el video.";
+    else if (st.status === "FAILED" || st.status === "CANCELLED") { if (typeof st.failure === "string") console.warn("media failure", st.failure.slice(0, 200)); failed = "El modelo no pudo crear el video."; }
   } else {
     const st = await providerFetch("veo", key, String(j.operation));
     if (st.done === true) {
-      if (st.error) failed = "Google Veo no pudo crear el video.";
+      if (st.error) failed = "El modelo no pudo crear el video.";
       else if (findMediaUrl(st.response, "video") || JSON.stringify(st.response ?? {}).includes("uri")) url = `/api/mediaFile?id=${id}`;
-      else failed = "Google Veo terminó sin video (puede haberlo bloqueado su filtro).";
+      else failed = "El modelo terminó sin video (puede que la descripción no se permita). Prueba describiéndolo de otra forma.";
       if (!failed) await ref.update({ veoResponse: JSON.stringify(st.response ?? {}).slice(0, 4000) });
     }
   }
   if (url) { await ref.update({ status: "done", url, doneAt: FieldValue.serverTimestamp() }); return out({ ...j, status: "done", url }); }
   if (failed) {
     // Respaldo: si el modelo principal falló, el mismo trabajo pasa al siguiente modelo configurado.
-    const mode: MediaMode = j.mode === "edit" ? "edit" : "create";
+    const mode: MediaMode = j.mode === "edit" || j.mode === "image" || j.mode === "remix" ? j.mode : "create";
     const canRetry = mode === "create" || typeof j.videoUrl === "string";
     if (canRetry && typeof j.step === "number") {
       try {
@@ -939,7 +1011,7 @@ export const mediaStatus = onCall({ timeoutSeconds: 60 }, async request => {
 export const myMedia = onCall(async request => {
   const uid = requireAuth(request);
   const snap = await db.collection("mediaJobs").where("uid", "==", uid).limit(60).get();
-  return { items: snap.docs.map(d => ({ id: d.id, kind: d.get("kind"), mode: d.get("mode") === "edit" ? "edit" : "create", status: d.get("status"), url: d.get("url") ?? null, error: d.get("error") ?? null, prompt: d.get("prompt") ?? "", createdAtMs: tsMs(d.get("createdAt")) ?? 0 }))
+  return { items: snap.docs.map(d => ({ id: d.id, kind: d.get("kind"), mode: ["edit", "image", "remix"].includes(d.get("mode")) ? d.get("mode") : "create", status: d.get("status"), url: d.get("url") ?? null, error: d.get("error") ?? null, prompt: d.get("prompt") ?? "", createdAtMs: tsMs(d.get("createdAt")) ?? 0 }))
     .sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 30) };
 });
 /** Descarga del video de Veo a través del servidor (la URL de Google pide la clave). Solo GET /api/mediaFile. */
@@ -989,8 +1061,15 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
   const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
   if (!r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
   const previous = str(request.data?.previous, 12000);
+  const refImage = readImage(request.data?.image);
   try {
-    const messages: ChatMsg[] = [{ role: "system", content: MODEL3D_SYSTEM }, { role: "user", content: previous ? `Este es el código actual:\n${previous}\n\nCámbialo así: ${prompt}` : `Crea en 3D: ${prompt}` }];
+    // Foto de referencia: se describe la forma, las partes, las proporciones y los colores para armarlo en 3D.
+    let refNote = "";
+    if (refImage) {
+      const seen = await analyzeMedia(`Quiero un modelo 3D basado en esta imagen: ${prompt}. Describe el objeto principal: forma general, partes, proporciones aproximadas y colores (en hexadecimal).`, { mime: refImage.slice(5, refImage.indexOf(";")), data: refImage.slice(refImage.indexOf(",") + 1) }, null);
+      if (seen) refNote = `\n\nReferencia (foto que mandó la persona, ya descrita):\n${seen.slice(0, 4000)}`;
+    }
+    const messages: ChatMsg[] = [{ role: "system", content: MODEL3D_SYSTEM }, { role: "user", content: (previous ? `Este es el código actual:\n${previous}\n\nCámbialo así: ${prompt}` : `Crea en 3D: ${prompt}`) + refNote }];
     const tools3d = (await mediaSettings()).tools.model3d;
     const { answer } = await runRoutes({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens: Math.min(6000, Math.max(2500, access.limits.maxOutputTokens)), messages, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
     const code = answer.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();

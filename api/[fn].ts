@@ -7,7 +7,7 @@ import * as handlers from "../server/handlers.js";
 import { HttpsError, type CallableRequest, type Handler } from "../server/shim.js";
 
 const table = handlers as unknown as Record<string, Handler>;
-const MAX_BODY = 1536 * 1024; // permite una imagen comprimida en el chat
+const MAX_BODY = 4400 * 1024; // permite un video, una foto o una canción de referencia (~3 MB) en Mon Videos y Mon Música
 
 async function readJson(req: IncomingMessage & { body?: unknown }): Promise<Record<string, unknown>> {
   if (req.body !== undefined) return typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body as Record<string, unknown>) ?? {};
@@ -23,6 +23,25 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 const errorBody = (e: HttpsError) => ({ error: { code: e.code, message: e.message, details: e.details ?? null } });
+
+// Quien no es administrador nunca ve nombres de proveedores ni de claves: para el público todo es «modelos Mon».
+const VENDOR = /\b(google veo|veo ?\d|runway|fal(\.ai)?|gemini|omni flash|lyria|openai|chatgpt|gpt-?\d|anthropic|claude|groq|whisper|cerebras|openrouter|mistral|cloudflare|workers ai|hugging ?face|pollinations|llama|qwen|deepseek|flux|stable diffusion|sdxl|kling|minimax|elevenlabs|suno|nvidia|together|proveedor(es)?|api)\b|clave del |clave de la |\b[A-Z][A-Z0-9_]{2,}_(KEY|TOKEN|ID|SECRET)\b/i;
+const GENERIC: Partial<Record<string, string>> = {
+  "failed-precondition": "Esta función no está disponible en este momento. El equipo de Mon IA ya lo está revisando.",
+  "resource-exhausted": "Los modelos Mon están muy ocupados ahora. Inténtalo de nuevo en un momento.",
+  unavailable: "Los modelos Mon no respondieron ahora. Inténtalo de nuevo en un momento."
+};
+function publicError(e: HttpsError, admin: boolean): HttpsError {
+  if (admin) return e;
+  const d = e.details && typeof e.details === "object" ? { ...(e.details as Record<string, unknown>) } : e.details;
+  if (d && typeof d === "object") {
+    const rec = d as Record<string, unknown>;
+    if (Array.isArray(rec.skipped)) { if (rec.skipped.some(x => /^cloudflare/i.test(String(x)))) rec.area = "pics"; delete rec.skipped; }
+    for (const k of ["model", "provider", "detail", "error"]) if (typeof rec[k] === "string" && VENDOR.test(rec[k] as string)) delete rec[k];
+  }
+  const message = VENDOR.test(e.message) ? GENERIC[e.code] ?? "No se pudo completar. Inténtalo de nuevo en un momento." : e.message;
+  return new HttpsError(e.code, message, d);
+}
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   const name = new URL(req.url ?? "/", "http://localhost").pathname.split("/").filter(Boolean).pop() ?? "";
@@ -98,8 +117,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (streaming) { res.end(JSON.stringify({ result: result ?? null }) + "\n"); return; }
     send(res, 200, { result: result ?? null });
   } catch (e) {
-    const err = e instanceof HttpsError ? e : new HttpsError("internal", "Ocurrió un error interno. Inténtalo de nuevo.");
     if (!(e instanceof HttpsError)) console.error(`Error en ${name}`, e);
+    const err = publicError(e instanceof HttpsError ? e : new HttpsError("internal", "Ocurrió un error interno. Inténtalo de nuevo."), request.auth?.token.admin === true);
     if (streaming) { res.end(JSON.stringify(errorBody(err)) + "\n"); return; }
     send(res, err.httpStatus, errorBody(err));
   }

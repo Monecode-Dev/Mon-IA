@@ -5,8 +5,27 @@ import { ALL_MODELS } from "../../lib/plans";
 import type { AdminTab } from "../AdminPanel";
 
 const PROVIDERS: [VideoProvider, string][] = [["fal", "fal.ai"], ["runway", "Runway"], ["veo", "Google Veo (Gemini)"]];
-const VIDEO_HINT: Record<VideoProvider, string> = { fal: "fal-ai/veo3/fast", runway: "gen4.5", veo: "veo-3.1-fast-generate-preview" };
 const MAX = 5;
+/** Modelos sugeridos (se pueden escribir otros). El primero de cada lista es el recomendado. */
+const SUGGEST: Record<string, [string, string][]> = {
+  fal: [["fal-ai/veo3.1/fast", "Veo 3.1 rápido (con sonido)"], ["fal-ai/veo3.1", "Veo 3.1 (mejor calidad)"], ["fal-ai/veo3/fast", "Veo 3 rápido"], ["fal-ai/kling-video/v2.1/standard/text-to-video", "Kling 2.1"], ["fal-ai/minimax/hailuo-02/standard/text-to-video", "Hailuo 02"]],
+  runway: [["gen4.5", "Gen-4.5"], ["gen4_turbo", "Gen-4 Turbo"]],
+  veo: [["veo-3.1-fast-generate-preview", "Veo 3.1 rápido"], ["veo-3.1-generate-preview", "Veo 3.1"], ["veo-3.0-fast-generate-001", "Veo 3 rápido"]],
+  edit: [["google/gemini-omni-flash/edit", "Gemini Omni Flash (editar video)"]],
+  image: [["fal-ai/veo3.1/fast/image-to-video", "Veo 3.1 rápido: foto a video"], ["fal-ai/veo3.1/image-to-video", "Veo 3.1: foto a video"], ["fal-ai/kling-video/v2.1/standard/image-to-video", "Kling 2.1: foto a video"]],
+  music: [["fal-ai/lyria2", "Lyria 2"], ["fal-ai/stable-audio-25/text-to-audio", "Stable Audio 2.5"], ["fal-ai/ace-step", "ACE-Step (con letra)"]],
+  remix: [["fal-ai/ace-step/audio-to-audio", "ACE-Step: remezclar o editar canción"]],
+  research: [["gemini-2.5-flash", "Gemini 2.5 Flash"], ["gemini-2.5-pro", "Gemini 2.5 Pro"], ["gemini-2.0-flash", "Gemini 2.0 Flash"]]
+};
+/** Campo con lista para elegir (o escribir otro modelo). */
+function Pick({ list, value, onChange }: { list: string; value: string; onChange: (v: string) => void }) {
+  const opts = SUGGEST[list] ?? [];
+  const id = `sug-${list}`;
+  return <>
+    <input list={id} value={value} onChange={e => onChange(e.target.value)} placeholder={opts[0]?.[0] ?? "id del modelo"} title="Elige de la lista o escribe otro"/>
+    <datalist id={id}>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</datalist>
+  </>;
+}
 const IMAGE_TASK: Record<string, string> = { create: "Crear imágenes", edit: "Editar fotos", inpaint: "Cambiar una parte" };
 
 /** Lista ordenada: el primero es el principal y los demás son respaldos, en ese orden. */
@@ -40,16 +59,21 @@ export default function MediaAdmin({ onGo }: { onGo?: (t: AdminTab) => void }) {
   const save = async () => {
     setBusy(true); setMsg("");
     const clean = (l: string[]) => l.map(x => x.trim()).filter(Boolean);
-    const body: MediaSettings = { ...s, videoChain: s.videoChain.map(x => ({ ...x, model: x.model.trim() })).filter(x => x.model), editChain: clean(s.editChain), musicChain: clean(s.musicChain),
+    const body: MediaSettings = { ...s, videoChain: s.videoChain.map(x => ({ ...x, model: x.model.trim() })).filter(x => x.model), editChain: clean(s.editChain), musicChain: clean(s.musicChain), imageChain: clean(s.imageChain ?? []), remixChain: clean(s.remixChain ?? []),
       music: { ...s.music, falModel: clean(s.musicChain)[0] ?? s.music.falModel } };
     try { setS((await call.adminSetMedia(body)).settings); setMsg("Guardado. Ya se usa en Mon IA."); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
   };
   const keyLine = (p: VideoProvider) => { const k = keys[p]; return k ? <span className={k.set ? "ok-text" : "warn"}>{k.set ? `Clave ${k.name} lista` : `Falta ${k.name}`}</span> : null; };
   const usedProviders = [...new Set(s.videoChain.map(x => x.provider))];
-  const text = (placeholder: string) => (x: string, set: (v: string) => void) => <input value={x} onChange={e => set(e.target.value)} placeholder={placeholder}/>;
+  const pick = (list: string) => (x: string, set: (v: string) => void) => <Pick list={list} value={x} onChange={set}/>;
+  const recommended = () => setS({ ...s, videoChain: [{ provider: "fal", model: "fal-ai/veo3.1/fast" }, { provider: "fal", model: "fal-ai/veo3/fast" }, ...(keys.veo?.set ? [{ provider: "veo" as const, model: "veo-3.1-fast-generate-preview" }] : [])],
+    editChain: ["google/gemini-omni-flash/edit"], imageChain: ["fal-ai/veo3.1/fast/image-to-video", "fal-ai/kling-video/v2.1/standard/image-to-video"], musicChain: ["fal-ai/lyria2", "fal-ai/stable-audio-25/text-to-audio"],
+    remixChain: ["fal-ai/ace-step/audio-to-audio"], tools: { ...s.tools, research: s.tools.research.length ? s.tools.research : ["gemini-2.5-flash", "gemini-2.0-flash"] } });
   const tools = (k: keyof MediaSettings["tools"], v: string[]) => setS({ ...s, tools: { ...s.tools, [k]: v } });
 
   return <div className="media-admin">
+    <div className="row between"><b>¿Sin ganas de configurar?</b><button className="secondary small" onClick={recommended}>Poner los recomendados</button></div>
+    <p className="muted tiny">Pone modelos ya probados en cada función, con respaldos. Revisa y pulsa «Guardar». Mon Videos y Mon Música cobran en tu cuenta de fal.ai: necesita saldo.</p>
     <p className="muted tiny">Aquí eliges el modelo real de cada función. El primero es el principal; si falla, se queda sin saldo o le falta la clave, Mon IA usa el siguiente respaldo sin que la persona lo note. Las claves (FAL_KEY, RUNWAY_API_KEY y GEMINI_API_KEY) se guardan en «Manual y instalación».</p>
 
     <div className="panel">
@@ -68,22 +92,34 @@ export default function MediaAdmin({ onGo }: { onGo?: (t: AdminTab) => void }) {
       <label className="studio-toggle"><input type="checkbox" checked={s.video.enabled} onChange={e => setS({ ...s, video: { ...s.video, enabled: e.target.checked } })}/> Activado</label>
       <ChainList<MediaStep> items={s.videoChain} onChange={v => setS({ ...s, videoChain: v })} label="Añadir modelo" blank={() => ({ provider: "fal", model: "" })}
         render={(x, set) => <><select value={x.provider} onChange={e => set({ provider: e.target.value as VideoProvider, model: "" })}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          <input value={x.model} onChange={e => set({ ...x, model: e.target.value })} placeholder={VIDEO_HINT[x.provider]}/></>}/>
+          <Pick list={x.provider} value={x.model} onChange={m => set({ ...x, model: m })}/></>}/>
       <p className="tiny">{usedProviders.map(p => <span key={p}>{keyLine(p)} </span>)}</p>
     </div>
 
     <div className="panel">
       <h3>Mon Videos · editar</h3>
       <label className="studio-toggle"><input type="checkbox" checked={s.editEnabled} onChange={e => setS({ ...s, editEnabled: e.target.checked })}/> Activado</label>
-      <ChainList<string> items={s.editChain} onChange={v => setS({ ...s, editChain: v })} label="Añadir modelo" blank={() => ""} render={text("google/gemini-omni-flash/edit")}/>
+      <ChainList<string> items={s.editChain} onChange={v => setS({ ...s, editChain: v })} label="Añadir modelo" blank={() => ""} render={pick("edit")}/>
       <p className="tiny muted">Modelos de fal.ai que cambian un video con una instrucción, como Gemini Omni Flash (google/gemini-omni-flash/edit, unos US$0.13 por segundo a 720p). Videos de hasta 10 segundos. {keyLine("fal")}</p>
     </div>
 
     <div className="panel">
       <h3>Mon Música</h3>
       <label className="studio-toggle"><input type="checkbox" checked={s.music.enabled} onChange={e => setS({ ...s, music: { ...s.music, enabled: e.target.checked } })}/> Activado</label>
-      <ChainList<string> items={s.musicChain} onChange={v => setS({ ...s, musicChain: v })} label="Añadir modelo" blank={() => ""} render={text("fal-ai/lyria2")}/>
+      <ChainList<string> items={s.musicChain} onChange={v => setS({ ...s, musicChain: v })} label="Añadir modelo" blank={() => ""} render={pick("music")}/>
       <p className="tiny">{keyLine("fal")}</p>
+    </div>
+
+    <div className="panel">
+      <h3>Mon Videos · desde una foto de referencia</h3>
+      <ChainList<string> items={s.imageChain} onChange={v => setS({ ...s, imageChain: v })} label="Añadir modelo" blank={() => ""} render={pick("image")}/>
+      <p className="tiny muted">Cuando la persona sube una foto al crear, el video empieza desde ella. {keyLine("fal")}</p>
+    </div>
+
+    <div className="panel">
+      <h3>Mon Música · con canción de referencia o editar</h3>
+      <ChainList<string> items={s.remixChain} onChange={v => setS({ ...s, remixChain: v })} label="Añadir modelo" blank={() => ""} render={pick("remix")}/>
+      <p className="tiny muted">Para «Editar canción» y para crear a partir de un MP3 subido. {keyLine("fal")}</p>
     </div>
 
     <div className="panel">
@@ -101,7 +137,7 @@ export default function MediaAdmin({ onGo }: { onGo?: (t: AdminTab) => void }) {
     <div className="panel">
       <h3>/investigar (búsqueda en internet)</h3>
       <p className="tiny muted">Modelos de Gemini con Búsqueda de Google (usa GEMINI_API_KEY). Sin elegir, usa el Gemini de «Modelos Mon» y luego gemini-2.5-flash.</p>
-      <ChainList<string> items={s.tools.research} onChange={v => tools("research", v)} label="Añadir modelo" blank={() => ""} render={text("gemini-2.5-flash")}/>
+      <ChainList<string> items={s.tools.research} onChange={v => tools("research", v)} label="Añadir modelo" blank={() => ""} render={pick("research")}/>
     </div>
 
     <div className="panel">

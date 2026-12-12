@@ -37,22 +37,22 @@ function fn<I, O>(name: string) {
 export interface AdItem { id: string; title: string; text: string; imageUrl: string; url: string; cta: string; status?: "pending" | "approved" | "rejected" | "suspended"; createdAtMs?: number; reviewNote?: string; uid?: string; ownerName?: string; ownerEmail?: string; views?: number; clicks?: number }
 export interface JudgeResult { opinions: { id: string; name: string; text: string; score: number | null }[]; verdict: string; cost: number; usage?: UsageSummary }
 export type MediaKind = "video" | "music";
-export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
+export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit" | "image" | "remix"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
 export type VideoProvider = "veo" | "fal" | "runway";
 export interface MediaStep { provider: VideoProvider; model: string }
 export interface MediaSettings { video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string }; music: { enabled: boolean; falModel: string }; perDay: { guest: number; free: number; paid: number };
-  videoChain: MediaStep[]; editChain: string[]; editEnabled: boolean; musicChain: string[]; tools: { model3d: string[]; judge: string[]; research: string[] } }
+  videoChain: MediaStep[]; editChain: string[]; editEnabled: boolean; musicChain: string[]; imageChain: string[]; remixChain: string[]; tools: { model3d: string[]; judge: string[]; research: string[] } }
 export const call = {
   updateProfile: (d: { displayName?: string; username?: string }) => fn<typeof d, { ok: true }>("updateProfile")(d),
   deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
   redeemPromoCode: (code: string) => fn<{ code: string }, { ok: true }>("redeemPromoCode")({ code }),
   getMyUsage: async () => (await fn<Record<string, never>, MyUsage>("getMyUsage")({})).data,
-  mediaStart: (kind: MediaKind, prompt: string, vertical = false, edit?: { sourceId?: string; video?: string }) => post<{ id: string; kind: MediaKind }>("mediaStart", { kind, prompt, vertical, ...(edit ? { mode: "edit", ...edit } : {}) }),
+  mediaStart: (kind: MediaKind, prompt: string, vertical = false, extra?: { mode?: "edit" | "image" | "remix"; sourceId?: string; video?: string; image?: string; audio?: string }) => post<{ id: string; kind: MediaKind }>("mediaStart", { kind, prompt, vertical, ...(extra ?? {}) }),
   mediaStatus: (id: string) => post<MediaJob>("mediaStatus", { id }),
   myMedia: () => post<{ items: MediaJob[] }>("myMedia", {}),
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
-  model3d: (prompt: string, previous?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous }),
+  model3d: (prompt: string, previous?: string, image?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous, ...(image ? { image } : {}) }),
   judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),
   research: (question: string) => post<ResearchResult>("research", { question }),
   requestAd: (d: { title: string; text: string; imageUrl: string; url: string; cta: string }) => post<{ id: string }>("requestAd", d),
@@ -215,7 +215,7 @@ export async function streamCall<Final>(name: string, req: unknown, onDelta: (d:
 export interface AdminStatus {
   isOwner: boolean; time: string;
   env: { FIREBASE_SERVICE_ACCOUNT: boolean; MON_ADMIN_BOOTSTRAP_UID: number; MON_ADMIN_PHRASE: "vercel" | "panel" | "none" };
-  secrets: { name: string; label: string; help: string; url: string; source: "vercel" | "panel" | "none"; masked: string }[];
+  secrets: { name: string; label: string; help: string; url: string; steps?: string[]; source: "vercel" | "panel" | "none"; masked: string }[];
   providers: { id: string; name: string; enabled: boolean; status: string; models: number; hasKey: boolean }[];
   models: { total: number; missing: string[] }; images: boolean; counts: { users: number; apps: number };
 }
@@ -226,27 +226,33 @@ export interface ErrorInfo { title: string; message: string; detail: string; act
  * Error para mostrar a clientes: título y mensaje sencillos, y los datos técnicos aparte (en letra pequeña).
  * Acepta también un texto simple.
  */
+let adminView = false;
+/** El administrador ve los datos técnicos completos (proveedores y modelos reales); el público solo «modelos Mon». */
+export function setAdminView(v: boolean) { adminView = v; }
+const VENDOR_TXT = /\b(google veo|veo ?\d|runway|fal(\.ai)?|gemini|omni flash|lyria|openai|chatgpt|anthropic|claude|groq|whisper|cerebras|openrouter|mistral|cloudflare|workers ai|hugging ?face|pollinations|llama|qwen|deepseek|flux)\b|\b[A-Z][A-Z0-9_]{2,}_(KEY|TOKEN|ID|SECRET)\b/i;
+
 export function describeError(e: unknown): ErrorInfo {
   if (typeof e === "string") return { title: "Algo no salió bien", message: e, detail: "", tone: "error" };
   const err = (e ?? {}) as Partial<ApiError> & { message?: string; code?: string };
   const code = err.code ?? "desconocido";
-  const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null; skipped?: string[]; model?: string; status?: number };
+  const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null; skipped?: string[]; model?: string; status?: number; area?: string };
+  const pub = !adminView;
   const at = d.retryAtMs ? new Date(d.retryAtMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" }) : "";
-  const tech = [`Código: ${code.replace(/^functions\//, "")}`, d.kind && `tipo: ${d.kind}`, d.model && `modelo: ${d.model}`,
-    d.skipped?.length && `proveedores: ${d.skipped.join("; ")}`, at && `reintento: ${at}`, err.message && `mensaje: ${err.message}`,
+  const tech = [`Código: ${code.replace(/^functions\//, "")}`, d.kind && `tipo: ${d.kind}`, !pub && d.model && `modelo: ${d.model}`,
+    !pub && d.skipped?.length && `proveedores: ${d.skipped.join("; ")}`, at && `reintento: ${at}`, err.message && !(pub && VENDOR_TXT.test(err.message)) && `mensaje: ${err.message}`,
     new Date().toLocaleTimeString("es-GT")].filter(Boolean).join(" · ");
   const r = (title: string, message: string, tone: ErrorInfo["tone"] = "error", action?: ErrorAction): ErrorInfo => ({ title, message, detail: tech, action, tone });
   switch (d.kind) {
     case "user_limit": return r("Llegaste a tu límite de mensajes", `${at ? `Podrás seguir a partir de ${at}. ` : ""}Con un plan mayor tienes muchos más mensajes.`, "warn", "plans");
     case "guest_limit": return r("Se acabaron tus mensajes gratis", "Inicia sesión con Google (es gratis) para seguir chateando y guardar tus conversaciones.", "info", "login");
     case "image_limit": return r("Ya creaste tus imágenes de hoy", `${at ? `Se renuevan ${at}. ` : ""}Con un plan mayor puedes crear más imágenes al día.`, "warn", "plans");
-    case "providers": return d.skipped?.some(x => x.startsWith("cloudflare"))
+    case "providers": return d.area === "pics" || d.skipped?.some(x => x.startsWith("cloudflare"))
       ? r("Mon Pics no pudo crear la imagen", `Los modelos de imagen no respondieron ahora. Inténtalo de nuevo ${at ? `después de ${at}` : "en un momento"}.`, "warn", "retry")
       : r("Los modelos gratuitos están al límite", `Ya se probaron todos los modelos de tu plan y ninguno respondió. Inténtalo de nuevo ${at ? `después de ${at}` : "en un minuto"}, o usa el modo Local (Configuración → Modos de IA), que no depende de Internet.`, "warn", "retry");
-    case "providers_unconfigured": return r("Este modelo no está disponible ahora", "Sus proveedores no están bien configurados. Elige otro modelo en el selector. (Administrador: revisa la pestaña «Proveedores IA» y «Modelos Mon»; abajo verás el motivo.)", "warn");
-    case "images_retired": return r("La edición de fotos no está disponible ahora", "Cloudflare retiró los modelos de imagen que tiene configurados Mon Pics. (Administrador: en la pestaña de Mon Pics pulsa «Restaurar modelos normales» o elige FLUX.2 klein.)", "warn");
-    case "images_paid_plan": return r("La edición de fotos no está disponible ahora", "Los modelos de imagen elegidos necesitan el plan de pago de Cloudflare. (Administrador: elige otro modelo en la pestaña de Mon Pics.)", "warn");
-    case "images_forbidden": return r("Mon Pics no está disponible ahora", "La clave de imágenes no tiene permiso. (Administrador: en Cloudflare la clave debe tener el permiso «Workers AI» y el ID de cuenta debe ser el correcto.)", "warn");
+    case "providers_unconfigured": return r("Este modelo no está disponible ahora", pub ? "Elige otro modelo en el selector y vuelve a intentarlo." : "Sus proveedores no están bien configurados. Elige otro modelo en el selector. (Administrador: revisa la pestaña «Proveedores IA» y «Modelos Mon»; abajo verás el motivo.)", "warn");
+    case "images_retired": return r("La edición de fotos no está disponible ahora", pub ? "Estamos actualizando los modelos de Mon Pics. Vuelve a intentarlo más tarde." : "Cloudflare retiró los modelos de imagen que tiene configurados Mon Pics. (Administrador: en la pestaña de Mon Pics pulsa «Restaurar modelos normales» o elige FLUX.2 klein.)", "warn");
+    case "images_paid_plan": return r("La edición de fotos no está disponible ahora", pub ? "Estamos actualizando los modelos de Mon Pics. Vuelve a intentarlo más tarde." : "Los modelos de imagen elegidos necesitan el plan de pago de Cloudflare. (Administrador: elige otro modelo en la pestaña de Mon Pics.)", "warn");
+    case "images_forbidden": return r("Mon Pics no está disponible ahora", pub ? "Estamos preparando la creación de imágenes. Vuelve a intentarlo más tarde." : "La clave de imágenes no tiene permiso. (Administrador: en Cloudflare la clave debe tener el permiso «Workers AI» y el ID de cuenta debe ser el correcto.)", "warn");
     case "image_too_big": return r("La imagen salió demasiado grande", err.message ?? "Prueba otra vez o con otro modelo.", "warn", "retry");
     case "model_unconfigured": return r("Este modelo no está disponible ahora", "Elige otro modelo en el selector y vuelve a intentarlo.", "warn");
     case "images_unconfigured": return r("Mon Pics no está disponible ahora", "Estamos preparando la creación de imágenes. Vuelve a intentarlo más tarde.", "info");
@@ -256,6 +262,7 @@ export function describeError(e: unknown): ErrorInfo {
     case "maintenance": return r("Mon IA está en mantenimiento", err.message ?? "Vuelve en unos minutos.", "info");
     case "feature_off": return r("Esta función está pausada", err.message ?? "El administrador la desactivó por ahora.", "info");
     case "owner_only": return r("Solo el propietario", err.message ?? "Esto solo lo puede hacer el creador de Mon IA.", "info");
+    case "media_balance": case "media_key": return r(pub ? "Esta sección no está disponible ahora" : "Falta saldo o la clave falló", pub ? "Estamos preparando la creación de videos y música. Vuelve a intentarlo más tarde. No se gastó tu intento." : err.message ?? "", "warn");
     case "image_rejected": return r("No se pudo crear esa imagen", err.message ?? "Prueba describiéndola de otra forma.", "warn");
   }
   if (code.startsWith("auth/")) {

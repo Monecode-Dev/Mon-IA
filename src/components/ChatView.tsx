@@ -93,10 +93,20 @@ export default function ChatView(p: Props) {
   const [copied, setCopied] = useState("");
   const [image, setImage] = useState(""); const [imgErr, setImgErr] = useState(""); const [generatingImage, setGeneratingImage] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [mediaName, setMediaName] = useState("");
   async function pick(f?: File | null) {
     setImgErr(""); if (!f) return;
     try {
-      if (f.type.startsWith("image/")) { setImage(await compressImage(f)); return; }
+      if (f.type.startsWith("image/")) { setImage(await compressImage(f)); setMediaName(""); return; }
+      // Audio, video y PDF: Mon IA los revisa (máx. 3 MB).
+      const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+      const mime = f.type || ({ mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", ogg: "audio/ogg", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", pdf: "application/pdf" } as Record<string, string>)[ext] || "";
+      if (/^(audio|video)\//.test(mime) || mime === "application/pdf") {
+        if (f.size > 3 * 1024 * 1024) throw new Error("El archivo pesa más de 3 MB. Usa uno más corto o de menor calidad.");
+        const data = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error("No pude leer el archivo.")); r.readAsDataURL(f); });
+        setImage(data.replace(/^data:[^;]*;/, `data:${mime === "audio/mp3" ? "audio/mpeg" : mime};`)); setMediaName(f.name);
+        setTimeout(() => inputRef.current?.focus(), 0); return;
+      }
       const data = await readTableFile(f, 3200);
       setText(t => `${data}\n\n${t || "Analiza este archivo: dame un resumen, las tendencias más importantes, una gráfica y un informe breve con recomendaciones."}`);
       setTimeout(() => inputRef.current?.focus(), 0);
@@ -170,7 +180,7 @@ export default function ChatView(p: Props) {
     if (runCommand(text)) return;
     const value = text.trim(); const img = image;
     if (!value && !img || p.sending) return;
-    setText(""); setImage("");
+    setText(""); setImage(""); setMediaName("");
     const ok = await p.onSend(value, false, img || undefined);
     if (!ok) { setText(value); setImage(img); } // no perder lo escrito si falló
   }
@@ -186,8 +196,8 @@ export default function ChatView(p: Props) {
   const empty = p.messages.length === 0 && !p.streaming;
 
   const composer = p.canChat ? <div className={`composer${image ? " has-image" : ""}`}>
-      {image && <div className="attach-preview"><img src={image} alt="Imagen para enviar"/><button className="ghost small" onClick={() => setImage("")} aria-label="Quitar imagen"><X size={14}/></button></div>}
-      {!p.localMode && <input ref={fileRef} type="file" accept="image/*,.csv,.tsv,.xlsx,.txt,.json,.md" hidden onChange={e => { void pick(e.target.files?.[0]); e.target.value = ""; }}/>} 
+      {image && <div className="attach-preview">{image.startsWith("data:image/") ? <img src={image} alt="Imagen para enviar"/> : <span className="attach-file">{image.startsWith("data:audio/") ? "🎵" : image.startsWith("data:video/") ? "🎬" : "📄"} {mediaName || "Archivo"}</span>}<button className="ghost small" onClick={() => { setImage(""); setMediaName(""); }} aria-label="Quitar archivo"><X size={14}/></button></div>}
+      {!p.localMode && <input ref={fileRef} type="file" accept="image/*,audio/*,video/mp4,video/webm,video/quicktime,.pdf,.mp3,.wav,.m4a,.csv,.tsv,.xlsx,.txt,.json,.md" hidden onChange={e => { void pick(e.target.files?.[0]); e.target.value = ""; }}/>} 
       <textarea onPaste={e => { if (p.localMode) return; const f = [...e.clipboardData.files].find(x => x.type.startsWith("image/")); if (f) { e.preventDefault(); void pick(f); } }} ref={inputRef} value={text} onChange={e => setText(e.target.value)} rows={1}
         placeholder={empty ? (narrowScreen() ? "¿En qué te ayudo hoy?" : "¿En qué te ayudo hoy? (escribe / para ver comandos)") : "Responde a Mon IA…"} aria-label="Mensaje"
         onKeyDown={e => {
@@ -265,7 +275,7 @@ export default function ChatView(p: Props) {
             <div className="row"><button className="primary small" onClick={() => { p.onEdit(m.id, editing.text); setEditing(null); }}>Guardar y reenviar</button>
               <button className="ghost small" onClick={() => setEditing(null)}>Cancelar</button></div>
           </div> : m.role === "assistant" ? <>{m.images?.map((src, i) => <img key={`${m.id}-img-${i}`} className="msg-img" src={src} alt={`Imagen de la enciclopedia ${i + 1}`} loading="lazy"/>)}{m.generatedPicId && <GeneratedPic uid={p.uid} picId={m.generatedPicId}/>}<Attachments items={m.attachments}/><Markdown text={m.content} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/>{m.kbImages?.filter(k => /^\/api\/knowledgeImage\?id=[A-Za-z0-9_-]+$/.test(k.url)).map(k => <figure key={`${m.id}-${k.url}`} className="kb-figure"><img className="md-image" src={k.url} alt={k.name} loading="lazy"/><figcaption>{k.name}{k.caption ? ` — ${k.caption}` : ""}</figcaption></figure>)}{!m.partial && <FileCards content={m.content} autoOpen={m.id === lastAssistant} title={(p.messages.find(x => x.role === "user")?.content ?? "Mi app").replace(/[`#*_]/g, "").split("\n")[0].slice(0, 40)}
-            actions={{ signedIn: p.signedIn, onLogin: p.onLogin, onOpenInCode: p.onOpenInCode, onPlans: p.onUpgrade }}/>}{m.kind === "learn" && m.proposalId && <LearnCard proposalId={m.proposalId} canDecide={p.isAdmin}/>}</> : <>{m.image && <img className="msg-img" src={m.image} alt="Imagen enviada"/>}{m.content && <p className="plain">{m.content}</p>}</>}
+            actions={{ signedIn: p.signedIn, onLogin: p.onLogin, onOpenInCode: p.onOpenInCode, onPlans: p.onUpgrade }}/>}{m.kind === "learn" && m.proposalId && <LearnCard proposalId={m.proposalId} canDecide={p.isAdmin}/>}</> : <>{m.image && m.image.startsWith("data:image") && <img className="msg-img" src={m.image} alt="Imagen enviada"/>}{m.content && <p className="plain">{m.content}</p>}</>}
           {m.partial && <small className="warn">La respuesta se cortó. Puedes regenerarla.</small>}
           </div>
           {m.role === "assistant" && m.duetChanges && <DuetChanges c={m.duetChanges}/>}

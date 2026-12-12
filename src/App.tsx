@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Maximize, Menu, Minimize, Moon, Shield, Sun, WifiOff } from "lucide-react";
 import { firebaseConfigured } from "./lib/firebase";
-import { call } from "./lib/api";
+import { call, setAdminView } from "./lib/api";
 import { DEFAULT_MODEL, effortsForPlan, modelsForPlan, type EffortId } from "./lib/plans";
 import type { MyUsage } from "./lib/types";
 import { readAiMode, saveAiMode, type AiMode } from "./lib/monLocal";
@@ -87,6 +87,7 @@ const installed = typeof window !== "undefined" && window.matchMedia?.("(display
 
 export default function App() {
   const { user: rawUser, profile, isAdmin, ready, login, logout, ensureUser } = useAuth();
+  setAdminView(isAdmin);
   // Invitado (sesión anónima): puede chatear, pero para todo lo demás cuenta como «sin cuenta».
   const guest = !!rawUser?.isAnonymous;
   const user = guest ? null : rawUser;

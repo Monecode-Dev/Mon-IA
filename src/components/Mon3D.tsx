@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { LogIn, RotateCcw, Sparkles, Wand2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { LogIn, RotateCcw, Sparkles, Upload, Wand2, X } from "lucide-react";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
 import VoiceButton from "./VoiceButton";
@@ -53,11 +53,26 @@ function Studio({ onPlans }: { onPlans: () => void }) {
   const [prompt, setPrompt] = useState(""); const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
   const [history, setHistory] = useState<{ prompt: string; code: string }[]>([]);
   const current = history[history.length - 1];
+  const [ref, setRef] = useState<{ name: string; data: string } | null>(null); const refInput = useRef<HTMLInputElement>(null);
+  /** Foto de referencia: se reduce a 1024 px y se envía como JPG. */
+  const pickRef = async (f: File | undefined) => {
+    if (refInput.current) refInput.current.value = "";
+    if (!f) return; setError(null);
+    if (!f.type.startsWith("image/")) { setError("Sube una foto JPG, PNG o WebP del objeto."); return; }
+    const url = URL.createObjectURL(f);
+    try {
+      const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("No pude abrir esa foto.")); i.src = url; });
+      const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext("2d")?.drawImage(img, 0, 0, c.width, c.height);
+      setRef({ name: f.name, data: c.toDataURL("image/jpeg", 0.85) });
+    } catch (e) { setError(e); } finally { URL.revokeObjectURL(url); }
+  };
   const html = useMemo(() => (current ? viewerHtml(current.code) : ""), [current]);
   const run = async (edit: boolean) => {
     const p = prompt.trim(); if (p.length < 4 || busy) return;
     setBusy(true); setError(null);
-    try { const r = await call.model3d(p, edit && current ? current.code : undefined); setHistory(h => [...h, { prompt: p, code: r.code }]); setPrompt(""); }
+    try { const r = await call.model3d(p, edit && current ? current.code : undefined, ref?.data); setHistory(h => [...h, { prompt: p, code: r.code }]); setPrompt(""); setRef(null); }
     catch (e) { setError(e); } finally { setBusy(false); }
   };
   return <section className="content-view studio">
@@ -73,6 +88,12 @@ function Studio({ onPlans }: { onPlans: () => void }) {
             {current && <button className="secondary" disabled={busy || prompt.trim().length < 4} onClick={() => void run(false)}><Sparkles size={15}/> Nuevo</button>}
             <button className="primary" disabled={busy || prompt.trim().length < 4} onClick={() => void run(!!current)}>{current ? <><Wand2 size={15}/> Cambiar</> : <><Sparkles size={15}/> Crear en 3D</>}</button>
           </div></div>
+        <div className="studio-ref">
+          {ref ? <span className="studio-ref-chip"><img src={ref.data} alt=""/><span>Referencia: {ref.name}</span><button className="ghost small" onClick={() => setRef(null)} aria-label="Quitar referencia"><X size={14}/></button></span>
+            : <button className="ghost small" onClick={() => refInput.current?.click()}><Upload size={14}/> Subir foto de referencia</button>}
+          <input ref={refInput} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e => void pickRef(e.target.files?.[0])}/>
+          <span className="tiny muted">{ref ? "Mon 3D usará la forma y los colores de tu foto." : "Opcional: una foto del objeto para que se parezca."}</span>
+        </div>
         {!current && <div className="studio-ideas">{IDEAS.map(i => <button key={i} className="chip" onClick={() => setPrompt(i)}>{i}</button>)}</div>}
         {history.length > 1 && <button className="ghost small" onClick={() => setHistory(h => h.slice(0, -1))}><RotateCcw size={13}/> Deshacer el último cambio</button>}
         {busy && current && <p className="tiny muted"><span className="typing"><i/><i/><i/></span> Aplicando el cambio…</p>}

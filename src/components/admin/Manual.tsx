@@ -54,7 +54,8 @@ export default function Manual() {
       <h3><KeyRound size={15}/> Claves de API</h3>
       <p className="tiny muted">Pégalas aquí y el servidor las usa <b>al momento</b>, sin tocar Vercel ni volver a desplegar. Se guardan cifradas en reposo por Google y <b>ningún navegador puede leerlas</b> (ni siquiera el tuyo): solo verás los últimos 4 caracteres. Si una clave también está en Vercel, manda la de Vercel.{st && !st.isOwner && " Solo los creadores pueden cambiarlas."}</p>
       {st?.secrets.map(s => <div key={s.name} className="secret-row">
-        <div className="secret-meta"><b>{s.label}</b><code>{s.name}</code><small className="muted">{s.help} <a href={s.url} target="_blank" rel="noopener">Conseguirla <ExternalLink size={11}/></a></small></div>
+        <div className="secret-meta"><b>{s.label}</b><code>{s.name}</code><small className="muted">{s.help} <a href={s.url} target="_blank" rel="noopener">Conseguirla <ExternalLink size={11}/></a></small>
+          {s.steps?.length ? <details className="key-steps"><summary>Cómo conseguirla, paso a paso</summary><ol>{s.steps.map((x, i) => <li key={i}>{x}</li>)}<li>Pégala en el campo de abajo y pulsa «Guardar». Funciona al momento.</li></ol></details> : null}</div>
         <span className={`badge${s.source === "none" ? " bad" : ""}`}>{s.source === "vercel" ? "en Vercel" : s.source === "panel" ? `guardada ${s.masked}` : "falta"}</span>
         <div className="row secret-edit"><input type="password" autoComplete="off" value={vals[s.name] ?? ""} placeholder={s.source === "panel" ? "Pegar una nueva para reemplazarla" : "Pega la clave aquí"} onChange={e => setVals(v => ({ ...v, [s.name]: e.target.value }))}/>
           <button className="primary small" disabled={!vals[s.name]?.trim() || !st.isOwner} onClick={() => void saveSecret(s.name, vals[s.name])}><Save size={13}/> Guardar</button>

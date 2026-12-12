@@ -156,7 +156,7 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
         <button className={aiMode === "phone" ? "on" : ""} onClick={() => setAiMode("phone")}><Smartphone size={15}/> Local Teléfono</button>
         <button className={aiMode === "arduino" ? "on" : ""} onClick={() => setAiMode("arduino")}><Cpu size={15}/> Arduino Local</button>
       </div>
-      {aiMode === "cloud" && <p className="muted tiny">Modo actual: proveedores configurados (requiere Internet).</p>}
+      {aiMode === "cloud" && <p className="muted tiny">Modo actual: modelos Mon en la nube (requiere Internet).</p>}
       {aiMode === "computer" && <>
         <MonLocalManager />
         <div className="notice"><b>Separación local / nube</b><p className="tiny">El chat de texto utiliza el modelo que selecciones y mantiene las conversaciones en el almacenamiento local de este navegador. Las imágenes y funciones de IA en la nube no se ejecutan en este modo.</p><p className="tiny">Estado del puente: {localStatus.ok ? `MonLocal detectado (${localStatus.engine || "activo"})` : "No comprobado en este momento"}</p><button className="secondary small" onClick={() => void refreshLocal()} disabled={checkingLocal}><RefreshCw size={14}/> {checkingLocal ? "Comprobando…" : "Comprobar MonLocal"}</button></div>

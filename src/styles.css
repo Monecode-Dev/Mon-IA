@@ -1037,3 +1037,21 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
   .composer .model-btn{padding:0 6px;gap:4px}
   .pres-band-text span{display:none}
 }
+/* Referencias (Mon Videos, Mon Música, Mon 3D) y archivo adjunto en el chat */
+.studio-ref{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
+.studio-ref-chip{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:4px 6px 4px 4px;border:1px solid var(--line2);border-radius:12px;background:var(--panel2,rgba(255,255,255,.04))}
+.studio-ref-chip img{width:40px;height:40px;object-fit:cover;border-radius:8px}
+.studio-ref-chip>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.attach-file{display:inline-flex;align-items:center;gap:6px;max-width:260px;padding:8px 30px 8px 10px;border:1px solid var(--line2);border-radius:12px;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Mon Videos y Mon Música: nada se sale a los lados en la compu ni en el teléfono */
+.studio{min-width:0;max-width:100%;overflow-x:hidden}
+.studio .studio-form,.studio .studio-source,.studio .studio-ideas{min-width:0;max-width:100%}
+.studio-source .row{flex-wrap:wrap;min-width:0}
+.studio-source select{flex:1 1 220px;min-width:0;max-width:100%}
+.studio-form .row.between{flex-wrap:wrap;gap:8px}
+.studio-modes{max-width:100%;flex-wrap:wrap}
+.studio-ideas{display:flex;flex-wrap:wrap;gap:6px}
+.studio-ideas .chip{white-space:normal;text-align:left}
+.studio-head{min-width:0}.studio-head>div{min-width:0}
+.content-view{min-width:0}
+.key-steps{margin-top:4px;font-size:12.5px}.key-steps summary{cursor:pointer;color:var(--accent)}.key-steps ol{margin:6px 0 2px;padding-left:20px;display:grid;gap:3px}
