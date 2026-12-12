@@ -2,6 +2,19 @@ export function familyUsageUid(uid: string, ownerUid: unknown, expiresAtMs: numb
   return typeof ownerUid === "string" && ownerUid.length > 0 && expiresAtMs !== null && expiresAtMs > nowMs ? ownerUid : uid;
 }
 
+export function soloFamilyAssignmentConflict(
+  targetUid: string,
+  ownerUid: unknown,
+  expiresAtMs: number | null,
+  memberUids: unknown,
+  nowMs: number
+): "member" | "has-members" | null {
+  if (typeof ownerUid !== "string" || !ownerUid || expiresAtMs === null || expiresAtMs <= nowMs) return null;
+  if (ownerUid !== targetUid) return "member";
+  const members = Array.isArray(memberUids) ? memberUids : [targetUid];
+  return members.length !== 1 || members[0] !== targetUid ? "has-members" : null;
+}
+
 export function normalizeFamilyMemberInputs(ownerUid: string, values: unknown): string[] | null {
   if (!Array.isArray(values) || values.length > 3) return null;
   const members = values.map(value => typeof value === "string" ? value.trim() : "");

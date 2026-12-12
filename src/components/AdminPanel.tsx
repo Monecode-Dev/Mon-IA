@@ -278,6 +278,7 @@ function Payments() {
 function Users({ onOpenUserChats }: { onOpenUserChats: (uid: string) => void }) {
   const [q, setQ] = useState(""); const [rows, setRows] = useState<(UserProfile & { id: string })[]>([]); const [msg, setMsg] = useState("");
   const [days, setDays] = useState("30");
+  const [familyPlan, setFamilyPlan] = useState("pro");
   const search = useCallback(async () => {
     if (!db) return;
     const term = q.trim().toLowerCase();
@@ -292,13 +293,22 @@ function Users({ onOpenUserChats }: { onOpenUserChats: (uid: string) => void }) 
     <div className="row"><input value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por correo (empieza con…)" onKeyDown={e => { if (e.key === "Enter") void search(); }}/><button className="secondary" onClick={() => void search()}>Buscar</button>
       <input className="narrow" type="number" min={1} max={366} value={days} onChange={e => setDays(e.target.value)} aria-label="Días del plan"/><small className="muted">días</small></div>
     <div className="notice"><span>El correo se busca en minúsculas. «Sin límite» quita el tope de mensajes de esa persona; los límites gratuitos de los proveedores siguen aplicando (quitarlos costaría dinero).</span></div>
-    {rows.map(u => <div className="panel" key={u.id}><div><b>{u.displayName || "—"}</b> · {u.email} {u.suspended && <span className="badge bad">suspendido</span>}{u.unlimited && <span className="badge">sin límite</span>}{u.role === "admin" && <span className="badge">administrador</span>}</div>
-      <div className="muted tiny">UID: {u.id} · plan: {u.plan ?? "free"}{u.planExpiresAt ? ` · vence ${u.planExpiresAt.toDate().toLocaleDateString("es-GT")}` : ""}</div>
-      <div className="row">{PLANS.map(p => <button key={p.id} className="secondary small" onClick={() => void act(() => call.setUserPlan({ uid: u.id, plan: p.id, days: Number(days) || 30 }))}>{p.id === "free" ? "Retirar plan" : `Activar ${p.name}`}</button>)}
+    <label className="field user-family-plan">Nivel para Plan Familiar (solo esta cuenta)
+      <select value={familyPlan} onChange={e => setFamilyPlan(e.target.value)}>{PLANS.filter(p => p.id !== "free").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+    </label>
+    {rows.map(u => { const familyActive = !!u.familyOwnerUid && (u.familyExpiresAt?.toMillis?.() ?? 0) > Date.now(); const familyMember = familyActive && u.familyOwnerUid !== u.id;
+      return <div className="panel" key={u.id}><div><b>{u.displayName || "—"}</b> · {u.email} {u.suspended && <span className="badge bad">suspendido</span>}{u.unlimited && <span className="badge">sin límite</span>}{u.role === "admin" && <span className="badge">administrador</span>}{familyActive && <span className="badge">Plan Familiar</span>}</div>
+      <div className="muted tiny">UID: {u.id} · plan: {u.plan ?? "free"}{u.planExpiresAt ? ` · vence ${u.planExpiresAt.toDate().toLocaleDateString("es-GT")}` : ""}{familyActive ? ` · titular: ${u.familyOwnerUid}` : ""}</div>
+      <div className="row">{PLANS.map(p => <button key={p.id} className="secondary small" disabled={familyActive} title={familyActive ? "No se puede cambiar el plan individual de una cuenta con Plan Familiar activo." : undefined} onClick={() => void act(() => call.setUserPlan({ uid: u.id, plan: p.id, days: Number(days) || 30 }))}>{p.id === "free" ? "Retirar plan" : `Activar ${p.name}`}</button>)}
+        <button className="primary small" disabled={familyMember} title={familyMember ? "La cuenta pertenece a otro grupo familiar activo." : "Asigna Plan Familiar únicamente a esta cuenta."} onClick={() => {
+          if (confirm(`¿Asignar Plan Familiar ${PLANS.find(p => p.id === familyPlan)?.name} a ${u.email || u.id} por ${Number(days) || 30} días? No se agregarán integrantes y se reemplazará cualquier plan individual activo.`)) {
+            void act(() => call.setFamilyPlan({ uid: u.id, plan: familyPlan, days: Number(days) || 30 }));
+          }
+        }}>Asignar Plan Familiar</button>
         <button className="secondary small" onClick={() => { if (confirm(u.suspended ? "¿Reactivar usuario?" : "¿Suspender usuario?")) void act(() => call.setSuspended({ uid: u.id, suspended: !u.suspended })); }}>{u.suspended ? "Reactivar" : "Suspender"}</button>
         <button className="secondary small" onClick={() => void act(() => call.setUnlimited({ uid: u.id, unlimited: !u.unlimited }))}>{u.unlimited ? "Quitar «sin límite»" : "Sin límite de mensajes"}</button>
         <button className="secondary small" onClick={() => onOpenUserChats(u.id)}>Ver conversaciones</button>
-        <button className="secondary small" onClick={() => { if (confirm(u.role === "admin" ? `¿Quitar el acceso de administrador a ${u.email}?` : `¿Hacer administrador a ${u.email}? Podrá ver conversaciones, cambiar planes y configurar la IA.`)) void act(() => call.setAdmin({ uid: u.id, admin: u.role !== "admin" })); }}>{u.role === "admin" ? "Quitar administrador" : "Hacer administrador"}</button></div></div>)}
+        <button className="secondary small" onClick={() => { if (confirm(u.role === "admin" ? `¿Quitar el acceso de administrador a ${u.email}?` : `¿Hacer administrador a ${u.email}? Podrá ver conversaciones, cambiar planes y configurar la IA.`)) void act(() => call.setAdmin({ uid: u.id, admin: u.role !== "admin" })); }}>{u.role === "admin" ? "Quitar administrador" : "Hacer administrador"}</button></div></div>; })}
     {msg && <div className="notice">{msg}</div>}</div>;
 }
 

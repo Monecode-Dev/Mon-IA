@@ -9,6 +9,7 @@ export interface Plan { id: PlanId; name: string; monthlyPriceQ: number; models:
 export interface UserProfile {
   displayName?: string; username?: string; photoURL?: string; email?: string;
   plan?: PlanId; planExpiresAt?: Timestamp | null; compPlan?: PlanId; compExpiresAt?: Timestamp | null; suspended?: boolean;
+  familyOwnerUid?: string; familyExpiresAt?: Timestamp | null;
   settings?: { theme?: "system" | "dark" | "light" }; unlimited?: boolean; role?: "admin";
 }
 export interface Attachment { name: string; url: string; type: string; size: number; kind: "image" | "audio" | "video" | "file" }

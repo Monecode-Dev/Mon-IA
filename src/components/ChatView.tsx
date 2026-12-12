@@ -177,7 +177,7 @@ export default function ChatView(p: Props) {
         {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         {!p.localMode && <EffortMenu effort={p.effort} allowed={allowedEfforts} onPick={e => { if (allowedEfforts.includes(e)) p.setEffort(e); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         <span className="spacer"/>
-        {!p.localMode && <UsageOrb usage={p.usage} imageUsage={p.imageUsage} onClick={p.onOpenUsage} compact/>}
+        {!p.localMode && p.signedIn && <UsageOrb usage={p.usage} imageUsage={p.imageUsage} onClick={p.onOpenUsage} compact/>}
         {generatingImage ? <span className="tiny muted">Mon Pics…</span> : null}
         {!p.sending && <VoiceButton value={text} onChange={setText}/>}
         {p.sending ? <button className="send" onClick={p.onStop} aria-label="Detener"><Square size={15}/></button>

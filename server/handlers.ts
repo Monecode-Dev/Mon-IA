@@ -24,7 +24,7 @@ import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validT
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
-import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids } from "./family.js";
+import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
 // Con los emuladores locales basta el id del proyecto.
@@ -865,11 +865,57 @@ export const adminSetUserPlan = onCall(async request => {
   const plan = request.data?.plan;
   const days = Math.min(Math.max(Number(request.data?.days) || 30, 1), 366);
   if (!target || !isPlanId(plan)) throw new HttpsError("invalid-argument", "Datos inválidos.");
-  await db.doc(`users/${target}`).set({
-    plan, planExpiresAt: plan === "free" ? null : Timestamp.fromMillis(Date.now() + days * 86400000),
-    planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid
-  }, { merge: true });
+  const userRef = db.doc(`users/${target}`);
+  await db.runTransaction(async tx => {
+    const user = await tx.get(userRef);
+    const profile = user.data() ?? {};
+    if (str(profile.familyOwnerUid, 128) && (tsMs(profile.familyExpiresAt) ?? 0) > Date.now()) {
+      throw new HttpsError("failed-precondition", "La cuenta pertenece a un Plan Familiar activo. No se puede cambiar su plan individual hasta que venza.");
+    }
+    tx.set(userRef, {
+      plan, planExpiresAt: plan === "free" ? null : Timestamp.fromMillis(Date.now() + days * 86400000),
+      planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid
+    }, { merge: true });
+  });
   await audit("set_user_plan", uid, { target, plan, days });
+  return { ok: true };
+});
+
+export const adminSetFamilyPlan = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const target = str(request.data?.uid, 128);
+  const plan = request.data?.plan;
+  const days = Math.min(Math.max(Number(request.data?.days) || 30, 1), 366);
+  if (!target || !isPlanId(plan) || plan === "free") throw new HttpsError("invalid-argument", "Elige una cuenta y un plan de pago.");
+  const userRef = db.doc(`users/${target}`);
+  const familyRef = db.doc(`families/${target}`);
+  await db.runTransaction(async tx => {
+    const [user, family] = await Promise.all([tx.get(userRef), tx.get(familyRef)]);
+    if (!user.exists) throw new HttpsError("not-found", "No existe el perfil de esa cuenta.");
+    const profile = user.data() ?? {};
+    const ownerUid = str(profile.familyOwnerUid, 128);
+    const activeFamily = !!ownerUid && (tsMs(profile.familyExpiresAt) ?? 0) > Date.now();
+    if (activeFamily && ownerUid === target && !family.exists) {
+      throw new HttpsError("failed-precondition", "No se pudo verificar el grupo familiar activo. No se modificó la asignación.");
+    }
+    const familyData = family.data();
+    const conflict = soloFamilyAssignmentConflict(target, ownerUid, tsMs(profile.familyExpiresAt), familyData?.memberUids, Date.now());
+    if (conflict === "member") {
+      throw new HttpsError("failed-precondition", "La cuenta ya pertenece a otro Plan Familiar activo.");
+    }
+    if (conflict === "has-members") {
+      throw new HttpsError("failed-precondition", "Esta cuenta ya es titular de un grupo familiar activo. No se reemplazaron sus integrantes.");
+    }
+    const expiresAt = Timestamp.fromMillis(Date.now() + days * 86400000);
+    tx.set(userRef, {
+      plan, planExpiresAt: expiresAt, familyOwnerUid: target, familyExpiresAt: expiresAt,
+      planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid
+    }, { merge: true });
+    tx.set(familyRef, {
+      ownerUid: target, memberUids: [target], plan, expiresAt, updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+  });
+  await audit("set_single_account_family_plan", uid, { target, plan, days });
   return { ok: true };
 });
 

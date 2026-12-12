@@ -41,7 +41,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const [tabs, setTabs] = useState<string[]>([]); const [active, setActive] = useState("");
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
   const setLayout = (p: Partial<Layout>) => setLayoutState(o => { const n = { ...o, ...p }; localStorage.setItem(LAYOUT_KEY, JSON.stringify(n)); return n; });
-  const [side, setSide] = useState<"files" | "ai">("files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
+  const [side, setSide] = useState<"files" | "ai">(() => window.matchMedia("(max-width: 900px)").matches ? "ai" : "files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
   const [runKey, setRunKey] = useState(0); const [logs, setLogs] = useState<Log[]>([]); const [showConsole, setShowConsole] = useState(false);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false);
   // Modelo de la IA del proyecto (window.MonIA): solo modelos del plan; cada respuesta gasta 1 mensaje del plan.

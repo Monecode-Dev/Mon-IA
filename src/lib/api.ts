@@ -71,6 +71,7 @@ export const call = {
   seedProviders: () => fn<Record<string, never>, { ok: true }>("adminSeedProviders")({}),
   verifyProvider: async (providerId: string) => (await fn<{ providerId: string }, { models: string[] }>("adminVerifyProvider")({ providerId })).data.models,
   setUserPlan: (d: { uid: string; plan: string; days: number }) => fn<typeof d, { ok: true }>("adminSetUserPlan")(d),
+  setFamilyPlan: (d: { uid: string; plan: string; days: number }) => fn<typeof d, { ok: true }>("adminSetFamilyPlan")(d),
   setSuspended: (d: { uid: string; suspended: boolean }) => fn<typeof d, { ok: true }>("adminSetSuspended")(d),
   setUnlimited: (d: { uid: string; unlimited: boolean }) => fn<typeof d, { ok: true }>("adminSetUnlimited")(d),
   takeover: async (d: { uid: string; chatId: string; action: "start" | "heartbeat" | "end"; answerPending?: boolean }) =>
