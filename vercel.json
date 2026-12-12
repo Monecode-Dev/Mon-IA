@@ -74,6 +74,19 @@
           "value": "application/manifest+json"
         }
       ]
+    },
+    {
+      "source": "/mon-widget.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300"
+        },
+        {
+          "key": "Content-Type",
+          "value": "text/javascript; charset=utf-8"
+        }
+      ]
     }
   ],
   "functions": {
