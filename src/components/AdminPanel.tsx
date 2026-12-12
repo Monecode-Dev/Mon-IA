@@ -250,13 +250,15 @@ function Payments() {
   }, []);
   async function review(r: ManualPaymentRequest, decision: "confirmed" | "rejected") {
     const f = form[r.id] ?? { plan: r.requestedPlan, amount: String(r.amountQ), note: "" };
-    if (decision === "confirmed" && !confirm(`¿Confirmas que recibiste Q${f.amount} y activar el plan ${f.plan}?`)) return;
+    const family = r.isFamily ? ` familiar para ${(r.familyUids?.length ?? 1)} cuentas (${r.familyUids?.join(", ") ?? r.uid})` : "";
+    if (decision === "confirmed" && !confirm(`¿Confirmas que recibiste Q${f.amount} y activar el plan ${f.plan}${family}?`)) return;
     try { await call.reviewPayment({ requestId: r.id, decision, approvedPlan: f.plan, amountReceivedQ: Number(f.amount), note: f.note }); setMsg("Listo."); } catch (e) { setMsg(explainError(e)); }
   }
   return <div><div className="notice">Una captura de pantalla no demuestra que el dinero llegó: confirma solo después de ver el ingreso en tu cuenta. Cada decisión queda registrada con tu usuario y la fecha.</div>
     {!items.length && <p className="muted">No hay solicitudes pendientes.</p>}
     {items.map(r => { const f = form[r.id] ?? { plan: r.requestedPlan, amount: String(r.amountQ), note: "" }; const set = (p: Partial<typeof f>) => setForm(o => ({ ...o, [r.id]: { ...f, ...p } }));
-      return <div className="panel" key={r.id}><div><b>{r.uid}</b> pidió <b>{r.requestedPlan}</b> (Q{r.amountQ}) · {r.createdAt?.toDate().toLocaleString("es-GT")}</div>
+      return <div className="panel" key={r.id}><div><b>{r.uid}</b> pidió <b>{r.isFamily ? `Plan Familiar ${r.requestedPlan}` : r.requestedPlan}</b> (Q{r.amountQ}) · {r.createdAt?.toDate().toLocaleString("es-GT")}</div>
+        {r.isFamily && <div className="muted tiny">Cuentas del grupo ({r.familyUids?.length ?? 1}): {(r.familyUids ?? [r.uid]).join(" · ")}</div>}
         <div className="muted tiny">Referencia: {r.paymentReference || "—"}</div>
         <div className="grid3"><label className="field">Plan a activar<select value={f.plan} onChange={e => set({ plan: e.target.value })}>{PLANS.filter(p => p.id !== "free").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <label className="field">Monto recibido (Q)<input type="number" min={0} value={f.amount} onChange={e => set({ amount: e.target.value })}/></label>

@@ -24,6 +24,7 @@ import type { AdminTab } from "./components/AdminPanel";
 import { MON_DUET_AGENT, MON_DUET_ID } from "./lib/monDuet";
 import { NoticeBanners, NotificationBell, Toasts, useNoticeAlerts } from "./components/Notices";
 import { PresentationBand, PresentationScreen } from "./components/Presentation";
+import UsageOrb from "./components/UsageOrb";
 const MonCode = lazy(() => import("./components/MonCode"));
 const MonPics = lazy(() => import("./components/MonPics"));
 const MonStickys = lazy(() => import("./components/MonStickys"));
@@ -51,7 +52,7 @@ function useTheme(): [ThemeMode, (t: ThemeMode) => void, "dark" | "light"] {
 }
 function greeting() { const h = new Date().getHours(); return h < 5 ? "Buenas noches" : h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches"; }
 
-export interface Prefs { accent: string; fx: "on" | "off"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" }
+export interface Prefs { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" }
 /** Personalización guardada en este dispositivo: color de acento, fondo futurista y tamaño de letra. */
 function usePrefs(): [Prefs, (p: Partial<Prefs>) => void] {
   const [prefs, set] = useState<Prefs>(() => {
@@ -139,11 +140,11 @@ export default function App() {
   const chatAgent = activeChat?.agentId ? { id: activeChat.agentId, name: activeChat.agentName ?? "IA personalizada", emoji: activeChat.agentEmoji ?? "🤖", color: "", description: "", starters: [] } : chats.activeId ? null : agent;
   // Uso de mensajes: se carga al entrar para avisar antes de llegar al límite.
   const [supportMember, setSupportMember] = useState(false);
-  useEffect(() => { setSupportMember(false); if (user) call.getMyUsage().then(u => { if (u.usage) chats.setUsage(u.usage); setSupportMember(u.supportMember === true); }).catch(() => undefined); else chats.setUsage(null); }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSupportMember(false); if (user) call.getMyUsage().then(u => { setUsage(u); if (u.usage) chats.setUsage(u.usage); setSupportMember(u.supportMember === true); }).catch(() => undefined); else { setUsage(null); chats.setUsage(null); } }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
   useSupportAlerts({ isAdmin, member: supportMember, uid: user?.uid ?? null });
   useEffect(() => { if (guest && (chats.guestLeft === null || demo)) call.getMyUsage().then(u => { if (typeof u.guestLeft === "number") chats.setGuestLeft(u.guestLeft); }).catch(() => undefined); }, [guest, demo]); // eslint-disable-line react-hooks/exhaustive-deps
-  const loadUsage = useCallback(() => { if (user) call.getMyUsage().then(setUsage).catch(() => setUsage(null)); else setUsage(null); }, [user]);
-  useEffect(() => { if (tab === "settings") loadUsage(); }, [tab, loadUsage]);
+  const loadUsage = useCallback(() => { if (user) call.getMyUsage().then(u => { setUsage(u); if (u.usage) chats.setUsage(u.usage); }).catch(() => setUsage(null)); else setUsage(null); }, [user, chats.setUsage]);
+  useEffect(() => { if (tab === "settings" || tab === "plans" || tab === "chat") loadUsage(); }, [tab, loadUsage]);
 
   /** Comandos con «/»: cambian la app en este dispositivo; nada se envía a la IA. Devuelve el texto del aviso. */
   function runCommand(name: string, arg: string): string {
@@ -204,6 +205,7 @@ export default function App() {
         <div className="top-title"><span className={`status-dot${online ? "" : " off"}`}/> <b className="pixel">Mon IA</b> <span className="muted">/ {TITLES[tab]}</span></div>
         <div className="top-actions">{!online && <span className="offline"><WifiOff size={14}/> Sin conexión</span>}
           {demoGuest && <span className="demo-chip" title="Estás probando Mon IA sin cuenta">Demostración</span>}
+          {user && <UsageOrb usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }} onClick={() => setTab("settings")}/>}
           <NotificationBell notices={notices.notices} onOpenTab={openTab}/>
           <button className="ghost small" onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")} aria-label={resolvedTheme === "dark" ? "Modo claro" : "Modo oscuro"} title={resolvedTheme === "dark" ? "Modo claro" : "Modo oscuro"}>{resolvedTheme === "dark" ? <Sun size={16}/> : <Moon size={16}/>}</button>
           {fsSupported && !installed && <button className="ghost small" onClick={toggleFs} aria-label={fsOn ? "Salir de pantalla completa" : "Pantalla completa"} title={fsOn ? "Salir de pantalla completa" : "Pantalla completa"}>{fsOn ? <Minimize size={16}/> : <Maximize size={16}/>}</button>}</div>
@@ -218,7 +220,7 @@ export default function App() {
       {demo && !rawUser && ready && firebaseConfigured && <div className="demo-banner" role="status"><Sparkles size={15}/><span>Modo demostración: puedes probar todo Mon IA sin crear una cuenta.</span><button className="primary small" onClick={() => void startDemo()}>Probar sin cuenta</button></div>}
       {authError ? <div className="top-error"><ErrorCard error={authError} onClose={() => setAuthError(null)} onLogin={() => void doLogin()}/></div> : null}
       {!ready ? <div className="content-view"><p className="muted">Cargando…</p></div> : <div className="view-anim" key={tab}>
-        {tab === "chat" && <ChatView uid={actor?.uid ?? null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); notify({ kind: "pics", title: "Tu imagen está lista", body: prompt.slice(0, 90), tab: "chat", onlyWhenHidden: true }); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { localStorage.setItem("mon-code-current", id); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
+        {tab === "chat" && <ChatView uid={actor?.uid ?? null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); void loadUsage(); notify({ kind: "pics", title: "Tu imagen está lista", body: prompt.slice(0, 90), tab: "chat", onlyWhenHidden: true }); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { localStorage.setItem("mon-code-current", id); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }} onOpenUsage={() => setTab("settings")} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
           sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={chats.send} onRegenerate={() => void chats.regenerate()}
           onEdit={(id, t) => void chats.edit(id, t)} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
           initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`}/>}
@@ -230,7 +232,7 @@ export default function App() {
         {tab === "arduino" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando laboratorio Arduino…</p></div>}><ArduinoLab dark={resolvedTheme === "dark"} aiMode={aiMode} model={activeModel} effort={effort}/></Suspense>}
         {tab === "games" && <GamesView signedIn={!!user} onLogin={() => void doLogin()}
           onAsk={prompt => { setTab("chat"); void chats.startNew(prompt); }}/>}
-        {tab === "plans" && <PlansView user={user} activePlan={plan} expires={profile?.planExpiresAt?.toMillis?.()} onLogin={() => void doLogin()}/>}
+        {tab === "plans" && <PlansView user={user} activePlan={plan} expires={profile?.planExpiresAt?.toMillis?.()} onLogin={() => void doLogin()} usage={usage} reloadUsage={loadUsage}/>}
         {tab === "settings" && <SettingsView user={user} profile={profile} theme={theme} setTheme={setTheme} prefs={prefs} setPrefs={setPrefs} usage={usage} reloadUsage={loadUsage} isAdmin={isAdmin} aiMode={aiMode} setAiMode={setAiMode}/>}
       </div>}
     </main>

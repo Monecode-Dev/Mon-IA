@@ -43,7 +43,7 @@ export interface DuetChannel { id: string; name: string; emoji: string; createdM
 export interface DuetState { tasks: DuetTask[]; facts: DuetFact[]; channels: DuetChannel[] }
 export interface ManualPaymentRequest {
   id: string; uid: string; requestedPlan: Exclude<PlanId, "free">; amountQ: number; status: PaymentStatus;
-  createdAt?: Timestamp; paymentReference?: string; reviewNote?: string;
+  createdAt?: Timestamp; paymentReference?: string; reviewNote?: string; isFamily?: boolean; familyUids?: string[];
 }
 export interface ProviderDoc {
   id: string; name: string; baseUrl: string; capability: string; enabled: boolean; freeTierConfirmed: boolean;
@@ -64,5 +64,6 @@ export interface UsageSummary {
 export interface MyUsage {
   usage?: UsageSummary;
   plan: PlanId; planExpiresAtMs: number | null; unlimited?: boolean; guestLeft?: number; demo?: boolean; supportMember?: boolean; messagesToday: number; messagesThisMonth: number; models: string[];
-  limits: { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages?: boolean };
+  imagesToday?: number; imageLimit?: number; family?: { ownerUid: string; members: string[]; plan: PlanId; isOwner: boolean };
+  limits: { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages?: boolean; imagesPerDay?: number };
 }

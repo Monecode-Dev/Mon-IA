@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from "firebase/firestore";
 import { doc, updateDoc } from "firebase/firestore";
-import { Check, Clock, X, Cloud, Monitor, Smartphone, RefreshCw, ShieldCheck, Cpu } from "lucide-react";
+import { Check, Clock, X, Cloud, Monitor, Smartphone, RefreshCw, ShieldCheck, Cpu, Users, Plus, Trash2, Copy } from "lucide-react";
 import PhoneLocalManager from "./PhoneLocalManager";
 import Mascot from "./Mascot";
 import type { User } from "firebase/auth";
@@ -16,10 +16,13 @@ import MonLocalManager from "./MonLocalManager";
 
 const STATUS = { pending: "Pendiente de revisión", confirmed: "Confirmado", rejected: "Rechazado" } as const;
 
-export function PlansView({ user, activePlan, expires, onLogin }: { user: User | null; activePlan: string; expires?: number; onLogin: () => void }) {
+export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsage }: { user: User | null; activePlan: string; expires?: number; onLogin: () => void; usage?: MyUsage | null; reloadUsage?: () => void }) {
   const [reqs, setReqs] = useState<ManualPaymentRequest[]>([]);
   const [ref_, setRef] = useState("");
   const [picked, setPicked] = useState<"pro" | "coding" | "max" | null>(null);
+  const [familyPlan, setFamilyPlan] = useState<"pro" | "coding" | "max">("pro");
+  const [familyUids, setFamilyUids] = useState<string[]>([]);
+  const [familyRef, setFamilyRef] = useState("");
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
 
@@ -28,6 +31,14 @@ export function PlansView({ user, activePlan, expires, onLogin }: { user: User |
     return onSnapshot(query(collection(db, "manualPaymentRequests"), where("uid", "==", user.uid)),
       s => setReqs(s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<ManualPaymentRequest, "id">) }))), () => undefined);
   }, [user]);
+  useEffect(() => {
+    if (!usage?.family?.isOwner) return;
+    setFamilyPlan(usage.family.plan === "free" ? "pro" : usage.family.plan);
+    setFamilyUids(usage.family.members.filter(id => id !== user?.uid));
+  }, [usage?.family?.ownerUid, usage?.family?.members.join(","), usage?.plan, user?.uid]);
+  useEffect(() => {
+    if (reqs.some(r => r.isFamily && r.status === "confirmed")) reloadUsage?.();
+  }, [reqs, reloadUsage]);
 
   async function request() {
     if (!user || !db || !picked) return;
@@ -42,14 +53,54 @@ export function PlansView({ user, activePlan, expires, onLogin }: { user: User |
     setBusy(true); setMsg("");
     try { await call.redeemPromoCode(code); setMsg("¡Código canjeado! Tu plan ya está activo."); setCode(""); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
   }
+  async function requestFamily() {
+    if (!user || !familyRef.trim()) return;
+    setBusy(true); setMsg("");
+    try {
+      await call.requestFamilyPlan({ plan: familyPlan, memberUids: familyUids.map(id => id.trim()).filter(Boolean), paymentReference: familyRef.trim().slice(0, 120) });
+      setMsg("Solicitud familiar enviada. El creador confirmará el pago antes de activar el plan compartido.");
+      setFamilyRef(""); reloadUsage?.();
+    } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
+  }
   const hasPending = reqs.some(r => r.status === "pending");
+  const familyActive = !!usage?.family;
 
   return <section className="content-view"><h1>Planes Mon</h1>
     <p className="muted">Precios mensuales en quetzales. Plan actual: <b>{PLANS.find(p => p.id === activePlan)?.name}</b>{expires && activePlan !== "free" ? ` · vence el ${new Date(expires).toLocaleDateString("es-GT")}` : ""}.</p>
+    <div className="panel family-plan">
+      <div className="family-plan-head"><span className="family-icon"><Users size={20}/></span><div><h2>Plan Familiar</h2><p className="muted tiny">Hasta 4 cuentas comparten los límites del plan que elijas.</p></div>
+        <span className="badge">Un solo límite compartido</span></div>
+      {familyActive ? <div className="family-active">
+        <p><b>{usage?.family?.isOwner ? "Eres titular del grupo" : "Tu cuenta pertenece a un grupo familiar"}</b> · {usage?.family?.members.length ?? 1} cuentas · Plan {PLANS.find(p => p.id === usage?.family?.plan)?.name ?? usage?.family?.plan}.</p>
+        {usage?.family?.isOwner && <p className="tiny muted">UID integrantes: {usage.family.members.join(" · ")}</p>}
+        {usage?.family?.isOwner && <p className="tiny muted">Los integrantes se mantienen fijos mientras el plan está activo; podrás cambiarlos cuando venza.</p>}
+      </div> : null}
+      {(!familyActive || usage?.family?.isOwner) && <div className="family-request-form">
+        <p className="tiny muted">Elige el nivel y agrega hasta 3 UID de cuentas que ya hayan iniciado sesión en Mon IA y no tengan un plan individual activo. Mensajes diarios, mensuales e imágenes se descuentan de la misma bolsa. El precio es el del plan seleccionado.</p>
+        <div className="family-form">
+          <label className="field">Plan<select value={familyPlan} onChange={e => setFamilyPlan(e.target.value as "pro" | "coding" | "max")} disabled={familyActive}>
+            {PLANS.filter(p => p.id !== "free").map(p => <option key={p.id} value={p.id}>{p.name} · Q{p.monthlyPriceQ}/mes</option>)}</select></label>
+          <div className="family-uid-list">{familyUids.map((value, i) => (
+            <div className="field family-uid" key={i}>
+              <label htmlFor={`family-uid-${i}`}>UID de otra cuenta</label>
+              <span className="row"><input id={`family-uid-${i}`} value={value} onChange={e => setFamilyUids(current => current.map((x, k) => k === i ? e.target.value : x))} disabled={familyActive} maxLength={128} placeholder="Pega el UID de la cuenta"/>
+                {!familyActive && <button className="ghost small" onClick={() => setFamilyUids(current => current.filter((_, k) => k !== i))} aria-label="Quitar cuenta"><Trash2 size={14}/></button>}
+              </span>
+            </div>
+          ))}</div>
+        {!familyActive && familyUids.length < 3 && <button className="ghost small family-add" onClick={() => setFamilyUids(current => [...current, ""])}><Plus size={14}/> Agregar cuenta ({familyUids.length}/3)</button>}
+        {user && <p className="tiny muted family-own-uid">UID titular: <code>{user.uid}</code> <button className="ghost small" onClick={() => { void navigator.clipboard.writeText(user.uid); setMsg("UID copiado."); }}><Copy size={12}/> Copiar</button></p>}
+        <label className="field">Referencia del pago<input value={familyRef} onChange={e => setFamilyRef(e.target.value)} maxLength={120} placeholder="Número de boleta o referencia"/></label>
+        <div className="row between"><span className="muted tiny">Q{PLANS.find(p => p.id === familyPlan)?.monthlyPriceQ}/mes · titular + {familyUids.filter(x => x.trim()).length} cuenta(s)</span>
+          <button className="primary" disabled={!user || busy || hasPending || !familyRef.trim()} onClick={() => void requestFamily()}>{hasPending ? "Hay una solicitud pendiente" : "Solicitar Plan Familiar"}</button></div>
+        </div>
+      </div>}
+    </div>
     <div className="plans-grid">{PLANS.map(p => <article className={`plan-card${p.id === activePlan ? " current" : ""}`} key={p.id}>
       <h2>{p.name}</h2><div className="price">Q{p.monthlyPriceQ}<small>/mes</small></div>
       <div className="models">{p.models.join(" · ")}</div><ul>{p.features.map(f => <li key={f}>{f}</li>)}</ul>
       {p.id === "free" ? <button className="secondary full" disabled>{activePlan === "free" ? "Plan actual" : "Incluido"}</button>
+        : familyActive ? <button className="secondary full" disabled>Incluido en Plan Familiar</button>
         : ORDER.indexOf(p.id) <= ORDER.indexOf(activePlan as (typeof ORDER)[number]) && p.id === activePlan ? <button className="secondary full" disabled>Plan actual</button>
         : <button className="secondary full" disabled={!user || hasPending} onClick={() => setPicked(p.id as "pro")}>{hasPending ? "Hay una solicitud pendiente" : "Solicitar acceso"}</button>}
     </article>)}</div>
@@ -63,12 +114,12 @@ export function PlansView({ user, activePlan, expires, onLogin }: { user: User |
     {msg && <div className="notice">{msg}</div>}
     {reqs.length > 0 && <div className="panel"><h3>Mis solicitudes</h3><ul className="plain-list">{reqs.map(r => <li key={r.id}>
       {r.status === "pending" ? <Clock size={14}/> : r.status === "confirmed" ? <Check size={14}/> : <X size={14}/>}
-      <b>{PLANS.find(p => p.id === r.requestedPlan)?.name}</b> · Q{r.amountQ} · {STATUS[r.status]}{r.createdAt ? ` · ${r.createdAt.toDate().toLocaleDateString("es-GT")}` : ""}</li>)}</ul></div>}
+      <b>{r.isFamily ? `Plan Familiar ${PLANS.find(p => p.id === r.requestedPlan)?.name}` : PLANS.find(p => p.id === r.requestedPlan)?.name}</b> · Q{r.amountQ} · {STATUS[r.status]}{r.createdAt ? ` · ${r.createdAt.toDate().toLocaleDateString("es-GT")}` : ""}</li>)}</ul></div>}
   </section>;
 }
 
 const ACCENTS: [string, string, string][] = [["mon", "Azul Mon", "#2a8cff"], ["cian", "Cian", "#00a9c9"], ["violeta", "Violeta", "#7c5cff"], ["verde", "Verde", "#10a36b"], ["rosa", "Rosa", "#e03d8f"], ["naranja", "Naranja", "#e8700f"]];
-type Prefs = { accent: string; fx: "on" | "off"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" };
+type Prefs = { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" };
 const FURS = [["blanco", "Blanco"], ["beige", "Beige"], ["chocolate", "Chocolate"]] as const;
 
 export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, usage, reloadUsage, isAdmin, aiMode, setAiMode }: {
@@ -127,7 +178,7 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
       <div className="swatches" role="group" aria-label="Color de acento">{ACCENTS.map(([id, name, hex]) =>
         <button key={id} className={`swatch${prefs.accent === id ? " on" : ""}`} style={{ background: hex }} title={name} aria-label={name} aria-pressed={prefs.accent === id} onClick={() => setPrefs({ accent: id })}/>)}</div>
       <div className="field">Fondo</div>
-      <div className="seg" role="group" aria-label="Fondo">{([["on", "Futurista"], ["off", "Liso"]] as const).map(([v, l]) =>
+      <div className="seg" role="group" aria-label="Fondo">{([["on", "Futurista"], ["grid-neon", "Cuadrícula neón"], ["neon", "Bordes neón"], ["off", "Liso"]] as const).map(([v, l]) =>
         <button key={v} className={prefs.fx === v ? "on" : ""} onClick={() => setPrefs({ fx: v })}>{l}</button>)}</div>
       <div className="field">Pelaje de los conejitos (Mon Code y Mon Pics)</div>
       <div className="fur-pick" role="group" aria-label="Pelaje">{FURS.map(([v, l]) =>
@@ -148,6 +199,8 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
         {usage ? <ul className="plain-list">
           <li>Mensajes hoy: <b>{usage.messagesToday}</b>{usage.unlimited ? " · sin límite" : ` de ${usage.limits.messagesPerDay}`}</li>
           <li>Mensajes este mes: <b>{usage.messagesThisMonth}</b>{usage.unlimited ? " · sin límite" : ` de ${usage.limits.messagesPerMonth}`}</li>
+          <li>Imágenes hoy: <b>{usage.imagesToday ?? 0}</b> de {usage.imageLimit ?? usage.limits.imagesPerDay ?? 0}</li>
+          {usage.family && <li><Users size={14}/> Uso compartido con <b>{usage.family.members.length}</b> cuentas</li>}
           <li>Máximo por mensaje: {usage.limits.maxInputChars.toLocaleString("es-GT")} caracteres</li></ul>
           : <p className="muted tiny">No se pudo cargar el consumo.</p>}
         <button className="ghost small" onClick={reloadUsage}>Actualizar</button></div>

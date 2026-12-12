@@ -24,6 +24,7 @@ import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validT
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
+import { familyUsageUid as getFamilyUsageUid, normalizeFamilyMemberUids } from "./family.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
 // Con los emuladores locales basta el id del proyecto.
@@ -58,6 +59,9 @@ function compActive(u: FirebaseFirestore.DocumentData, nowMs: number): boolean {
 /** Plan vigente: el plan pagado o, si es mejor, la compensación que dio el soporte (compPlan/compExpiresAt). */
 function userPlanOf(u: FirebaseFirestore.DocumentData, nowMs: number): PlanId {
   return betterPlan(effectivePlan(u.plan, tsMs(u.planExpiresAt), nowMs), effectivePlan(u.compPlan, tsMs(u.compExpiresAt), nowMs));
+}
+function familyUsageUid(uid: string, u: FirebaseFirestore.DocumentData, nowMs: number): string {
+  return getFamilyUsageUid(uid, str(u.familyOwnerUid, 128), tsMs(u.familyExpiresAt), nowMs);
 }
 
 /** Caché corta en memoria: ahorra lecturas de la cuota gratuita de Firestore (los cambios del panel tardan ≤ 30 s). */
@@ -126,10 +130,10 @@ async function loadGamesContext(nowMs: number): Promise<string> {
 interface ReserveResult { ok: boolean; retryAtMs?: number; day: number; month: number }
 
 /** Cuenta el mensaje del usuario. Con acceso sin límite se cuenta igual (para verlo en el panel) pero nunca se bloquea. */
-async function reserveUserMessage(uid: string, limits: PlanLimits, nowMs: number, unlimited = false): Promise<ReserveResult> {
+async function reserveUserMessage(uid: string, limits: PlanLimits, nowMs: number, unlimited = false, usageUid = uid): Promise<ReserveResult> {
   const day = dayKey(nowMs); const month = monthKey(nowMs);
-  const dRef = db.doc(`userUsage/${uid}_d${day}`);
-  const mRef = db.doc(`userUsage/${uid}_m${month}`);
+  const dRef = db.doc(`userUsage/${usageUid}_d${day}`);
+  const mRef = db.doc(`userUsage/${usageUid}_m${month}`);
   return db.runTransaction(async tx => {
     const [d, m] = await Promise.all([tx.get(dRef), tx.get(mRef)]);
     if (!unlimited) {
@@ -137,15 +141,15 @@ async function reserveUserMessage(uid: string, limits: PlanLimits, nowMs: number
       const decision = evaluateUserLimit(limits, usage, nowMs);
       if (!decision.ok) return { ok: false, retryAtMs: decision.retryAtMs, day: usage.day, month: usage.month };
     }
-    tx.set(dRef, { uid, day, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    tx.set(mRef, { uid, month, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(dRef, { uid: usageUid, day, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(mRef, { uid: usageUid, month, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return { ok: true, day: Number(d.data()?.messages ?? 0) + 1, month: Number(m.data()?.messages ?? 0) + 1 };
   });
 }
-async function refundUserMessage(uid: string, nowMs: number) {
+async function refundUserMessage(uid: string, nowMs: number, usageUid = uid) {
   await Promise.all([
-    db.doc(`userUsage/${uid}_d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true }),
-    db.doc(`userUsage/${uid}_m${monthKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true })
+    db.doc(`userUsage/${usageUid}_d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true }),
+    db.doc(`userUsage/${usageUid}_m${monthKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true })
   ]);
 }
 
@@ -458,6 +462,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
 
   const userSnap = await db.doc(`users/${uid}`).get();
   const u = userSnap.data() ?? {};
+  const usageUid = familyUsageUid(uid, u, nowMs);
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
   const userPlan = userPlanOf(u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({
@@ -542,7 +547,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     if (!g.ok) throw new HttpsError("resource-exhausted", `Usaste tus ${(await appConfig()).guests.messages} mensajes sin cuenta. Inicia sesión con Google (es gratis) para seguir chateando.`, { kind: "guest_limit" });
     guestLeft = g.left;
   } else {
-    const reserved = await reserveUserMessage(uid, limits, nowMs, access.unlimited);
+    const reserved = await reserveUserMessage(uid, limits, nowMs, access.unlimited, usageUid);
     usage = usageSummary(limits, reserved.day, reserved.month, access.unlimited, nowMs);
     if (!reserved.ok) {
       throw new HttpsError("resource-exhausted", "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null, usage });
@@ -609,7 +614,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     await chatRef.update(patch);
     return { chatId: chatRef.id, ...reply, ...(guest ? { guestLeft } : {}), ...(usage ? { usage } : {}) };
   } catch (e) {
-    await (demo ? Promise.all([refundUserMessage(uid, nowMs), refundDemoGlobal(nowMs)]) : guest ? refundGuestMessage(uid, request.ip ?? "", nowMs) : refundUserMessage(uid, nowMs)).catch(() => undefined);
+    await (demo ? Promise.all([refundUserMessage(uid, nowMs), refundDemoGlobal(nowMs)]) : guest ? refundGuestMessage(uid, request.ip ?? "", nowMs) : refundUserMessage(uid, nowMs, usageUid)).catch(() => undefined);
     if (isNew && !(e instanceof HttpsError && e.code === "unavailable")) await db.recursiveDelete(chatRef).catch(() => undefined);
     throw e;
   }
@@ -644,9 +649,14 @@ export const getMyUsage = onCall(async request => {
   const uid = requireAuth(request);
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  const usageUid = familyUsageUid(uid, u, nowMs);
   const userPlan = userPlanOf(u, nowMs);
-  const [d, m, limits] = await Promise.all([
-    db.doc(`userUsage/${uid}_d${dayKey(nowMs)}`).get(), db.doc(`userUsage/${uid}_m${monthKey(nowMs)}`).get(), loadPlanLimits()
+  const familyActive = usageUid !== uid || (str(u.familyOwnerUid, 128) === uid && (tsMs(u.familyExpiresAt) ?? 0) > nowMs);
+  const [d, m, images, family, limits] = await Promise.all([
+    db.doc(`userUsage/${usageUid}_d${dayKey(nowMs)}`).get(), db.doc(`userUsage/${usageUid}_m${monthKey(nowMs)}`).get(),
+    db.doc(`userUsage/${usageUid}_img${dayKey(nowMs)}`).get(),
+    familyActive ? db.doc(`families/${usageUid}`).get() : Promise.resolve(null),
+    loadPlanLimits()
   ]);
   const demo = await demoFor(request);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: limits[userPlan] });
@@ -655,9 +665,59 @@ export const getMyUsage = onCall(async request => {
     plan: access.plan, planExpiresAtMs: compActive(u, nowMs) ? tsMs(u.compExpiresAt) : tsMs(u.planExpiresAt), limits: access.limits, unlimited: access.unlimited,
     ...(await isSupportMember(request) ? { supportMember: true } : {}),
     messagesToday: Number(d.data()?.messages ?? 0), messagesThisMonth: Number(m.data()?.messages ?? 0), models: modelsForPlan(access.plan),
+    imagesToday: Number(images.data()?.images ?? 0), imageLimit: access.limits.imagesPerDay,
+    ...(family?.exists ? { family: {
+      ownerUid: usageUid, members: (family.data()?.memberUids as string[] | undefined) ?? [usageUid],
+      plan: isPlanId(family.data()?.plan) ? family.data()!.plan as PlanId : access.plan, isOwner: usageUid === uid
+    } } : {}),
     usage: usageSummary(access.limits, Number(d.data()?.messages ?? 0), Number(m.data()?.messages ?? 0), access.unlimited, nowMs),
     ...(demo ? { guestLeft: Math.max(0, demo.messages - Number(d.data()?.messages ?? 0)) } : isGuest(request) ? { guestLeft: Math.max(0, (await appConfig()).guests.messages - Number((await db.doc(`userUsage/${uid}_guest`).get()).data()?.messages ?? 0)) } : {})
   };
+});
+
+export const requestFamilyPlan = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("permission-denied", "Inicia sesión con Google para solicitar un plan familiar.");
+  const plan = request.data?.plan;
+  if (!isPlanId(plan) || plan === "free") throw new HttpsError("invalid-argument", "Selecciona un plan de pago.");
+  const reference = str(request.data?.paymentReference, 120);
+  if (!reference) throw new HttpsError("invalid-argument", "Escribe la referencia del pago.");
+  const familyUids = normalizeFamilyMemberUids(uid, request.data?.memberUids);
+  if (!familyUids) throw new HttpsError("invalid-argument", "Revisa los UID: máximo 3 cuentas adicionales, sin repetir ni incluir el UID del titular.");
+  const members = familyUids.slice(1);
+  const nowMs = Date.now();
+  const [ownerSnap, ...memberSnaps] = await Promise.all([
+    db.doc(`users/${uid}`).get(),
+    ...members.map(id => db.doc(`users/${id}`).get())
+  ]);
+  if (memberSnaps.some(s => !s.exists)) throw new HttpsError("not-found", "Todas las cuentas deben haber iniciado sesión en Mon IA al menos una vez.");
+  for (let i = 0; i < members.length; i++) {
+    const profile = memberSnaps[i].data() ?? {};
+    if (profile.suspended === true) throw new HttpsError("failed-precondition", "Una de las cuentas está suspendida.");
+    if (userPlanOf(profile, nowMs) !== "free" && familyUsageUid(members[i], profile, nowMs) === members[i]) {
+      throw new HttpsError("failed-precondition", "Cada cuenta invitada debe tener el plan Gratis o estar ya en este mismo grupo familiar.");
+    }
+    const existingOwner = familyUsageUid(members[i], profile, nowMs);
+    if (existingOwner !== members[i] && existingOwner !== uid) throw new HttpsError("failed-precondition", "Una cuenta invitada ya pertenece a otro grupo familiar.");
+  }
+  const activeOwner = ownerSnap.data() ?? {};
+  const currentOwner = familyUsageUid(uid, activeOwner, nowMs);
+  if (currentOwner !== uid) throw new HttpsError("failed-precondition", "Solo el titular puede renovar el plan familiar.");
+  const pending = await db.collection("manualPaymentRequests").where("uid", "==", uid).get();
+  if (pending.docs.some(d => d.data().status === "pending")) throw new HttpsError("failed-precondition", "Ya tienes una solicitud pendiente.");
+  const activeFamily = str(activeOwner.familyOwnerUid, 128) === uid && (tsMs(activeOwner.familyExpiresAt) ?? 0) > nowMs;
+  if (activeFamily) {
+    const family = (await db.doc(`families/${uid}`).get()).data();
+    const currentMembers = Array.isArray(family?.memberUids) ? [...family.memberUids].sort() : [];
+    if (currentMembers.join(",") !== [...familyUids].sort().join(",")) {
+      throw new HttpsError("failed-precondition", "Para cambiar integrantes, espera a que venza el grupo familiar actual.");
+    }
+  }
+  const ref = await db.collection("manualPaymentRequests").add({
+    uid, requestedPlan: plan, amountQ: PLAN_PRICE_Q[plan], status: "pending",
+    createdAt: FieldValue.serverTimestamp(), paymentReference: reference, isFamily: true, familyUids
+  });
+  return { id: ref.id };
 });
 
 export const deleteChat = onCall(async request => {
@@ -689,6 +749,9 @@ export const redeemPromoCode = onCall(async request => {
     if (uses >= max) throw new HttpsError("resource-exhausted", "El código ya no tiene usos disponibles.");
     const days = Math.min(Math.max(Number(c.days) || 30, 1), 366);
     const cur = user.data() ?? {};
+    if (str(cur.familyOwnerUid, 128) && (tsMs(cur.familyExpiresAt) ?? 0) > nowMs) {
+      throw new HttpsError("failed-precondition", "No puedes canjear un plan individual mientras tu Plan Familiar esté activo.");
+    }
     const curExp = tsMs(cur.planExpiresAt) ?? 0;
     const base = cur.plan === c.plan && curExp > nowMs ? curExp : nowMs;
     tx.update(ref, { uses: FieldValue.increment(1) });
@@ -825,16 +888,70 @@ export const reviewManualPayment = onCall(async request => {
     const data = snap.data()!;
     if (data.status !== "pending") throw new HttpsError("failed-precondition", "La solicitud ya fue revisada.");
     const userRef = db.doc(`users/${data.uid}`);
-    const user = decision === "confirmed" ? await tx.get(userRef) : null;
+    const familyRequest = data.isFamily === true;
+    let familyUsers: FirebaseFirestore.DocumentSnapshot[] = [];
+    let familySnap: FirebaseFirestore.DocumentSnapshot | null = null;
+    if (decision === "confirmed" && familyRequest) {
+      const requestedUids = Array.isArray(data.familyUids) ? data.familyUids as string[] : [];
+      if (requestedUids.length < 1 || requestedUids.length > 4 || requestedUids[0] !== data.uid ||
+          new Set(requestedUids).size !== requestedUids.length || requestedUids.some(id => !/^[A-Za-z0-9_-]{1,128}$/.test(id))) {
+        throw new HttpsError("failed-precondition", "La solicitud familiar tiene integrantes inválidos.");
+      }
+      familySnap = await tx.get(db.doc(`families/${data.uid}`));
+      familyUsers = await Promise.all(requestedUids.map(id => tx.get(db.doc(`users/${id}`))));
+      if (familyUsers.some(s => !s.exists)) throw new HttpsError("failed-precondition", "Una de las cuentas ya no existe.");
+      const currentFamily = familyUsers[0].data() ?? {};
+      if (str(currentFamily.familyOwnerUid, 128) === data.uid && (tsMs(currentFamily.familyExpiresAt) ?? 0) > Date.now()) {
+        const currentMembers = Array.isArray(familySnap.data()?.memberUids) ? [...familySnap.data()!.memberUids as string[]].sort() : [];
+        if (currentMembers.join(",") !== [...requestedUids].sort().join(",")) {
+          throw new HttpsError("failed-precondition", "Los integrantes cambiaron después de enviar la solicitud.");
+        }
+      }
+      for (let i = 1; i < familyUsers.length; i++) {
+        const profile = familyUsers[i].data() ?? {};
+        const owner = familyUsageUid(requestedUids[i], profile, Date.now());
+        if (owner !== requestedUids[i] && owner !== data.uid) throw new HttpsError("failed-precondition", "Una cuenta invitada ahora pertenece a otro grupo familiar.");
+        if (owner === requestedUids[i] && userPlanOf(profile, Date.now()) !== "free") {
+          throw new HttpsError("failed-precondition", "Una cuenta invitada ahora tiene un plan individual activo.");
+        }
+      }
+    } else if (decision === "confirmed") {
+      const existing = await tx.get(userRef);
+      const profile = existing.data() ?? {};
+      if (str(profile.familyOwnerUid, 128) && (tsMs(profile.familyExpiresAt) ?? 0) > Date.now()) {
+        throw new HttpsError("failed-precondition", "La cuenta ya pertenece a un grupo familiar activo.");
+      }
+    }
+    const user = decision === "confirmed" && !familyRequest ? await tx.get(userRef) : null;
     tx.update(ref, {
       status: decision, reviewedAt: FieldValue.serverTimestamp(), reviewedBy: uid, reviewNote: str(note, 300),
       ...(decision === "confirmed" ? { approvedPlan, amountReceivedQ } : {})
     });
-    if (decision === "confirmed" && user) {
+    if (decision === "confirmed" && familyRequest) {
+      const requestedUids = data.familyUids as string[];
+      const currentOwner = familyUsers[0].data() ?? {};
+      const currentExpiry = tsMs(currentOwner.familyExpiresAt) ?? 0;
+      const base = currentOwner.plan === approvedPlan && currentExpiry > Date.now() ? currentExpiry : Date.now();
+      const expiresAt = Timestamp.fromMillis(base + 30 * 86400000);
+      for (const profile of familyUsers) {
+        tx.set(profile.ref, {
+          plan: approvedPlan, planExpiresAt: expiresAt, familyOwnerUid: data.uid,
+          familyExpiresAt: expiresAt, planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid
+        }, { merge: true });
+      }
+      tx.set(db.doc(`families/${data.uid}`), {
+        ownerUid: data.uid, memberUids: requestedUids, plan: approvedPlan,
+        expiresAt, updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+    } else if (decision === "confirmed" && user) {
       const cur = user.data() ?? {};
       const curExp = tsMs(cur.planExpiresAt) ?? 0;
       const base = cur.plan === approvedPlan && curExp > Date.now() ? curExp : Date.now(); // renovar suma días
-      tx.set(userRef, { plan: approvedPlan, planExpiresAt: Timestamp.fromMillis(base + 30 * 86400000), planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid }, { merge: true });
+      tx.set(userRef, {
+        plan: approvedPlan, planExpiresAt: Timestamp.fromMillis(base + 30 * 86400000),
+        familyOwnerUid: FieldValue.delete(), familyExpiresAt: FieldValue.delete(),
+        planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: uid
+      }, { merge: true });
     }
   });
   await audit(`payment_${decision}`, uid, { requestId });
@@ -988,7 +1105,8 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
     optimizar: "Prioriza rendimiento, accesibilidad, seguridad y mantenibilidad sin alterar el comportamiento esperado."
   };
 
-  const reserved = demo ? await reserveDemoMessage(uid, demo, access.limits, nowMs) : await reserveUserMessage(uid, access.limits, nowMs, access.unlimited);
+  const usageUid = familyUsageUid(uid, u, nowMs);
+  const reserved = demo ? await reserveDemoMessage(uid, demo, access.limits, nowMs) : await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
   const usage = usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs);
   if (!reserved.ok && demo) throw demoLimitError((reserved as { global?: boolean }).global, usage);
   if (!reserved.ok) throw new HttpsError("resource-exhausted", "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null, usage });
@@ -1013,7 +1131,7 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
     });
     return { text: r.answer, provider: r.provider, model: r.modelId, usage };
   } catch (e) {
-    await refundUserMessage(uid, nowMs).catch(() => undefined);
+    await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
     if (demo) await refundDemoGlobal(nowMs).catch(() => undefined);
     if (e instanceof PartialAnswer) throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Vuelve a intentarlo.", { kind: "partial" });
     throw e;
@@ -1070,16 +1188,17 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
   const userPlan = userPlanOf(u, nowMs);
+  const usageUid = familyUsageUid(uid, u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlan, planLimits: (await loadPlanLimits())[userPlan] });
   const perDay = Math.max(0, Number(access.limits.imagesPerDay ?? 0));
   const day = dayKey(nowMs);
-  const uRef = db.doc(`userUsage/${uid}_img${day}`); const gRef = db.doc(`imageUsage/d${day}`);
+  const uRef = db.doc(`userUsage/${usageUid}_img${day}`); const gRef = db.doc(`imageUsage/d${day}`);
   const slot = await db.runTransaction(async tx => {
     const [a, b] = await Promise.all([tx.get(uRef), tx.get(gRef)]);
     const mine = Number(a.data()?.images ?? 0), all = Number(b.data()?.images ?? 0);
     if (mine >= perDay) return "user";
     if (all >= icfg.images.perDayGlobal) return "global";
-    tx.set(uRef, { uid, day, images: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(uRef, { uid: usageUid, day, images: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(gRef, { day, images: FieldValue.increment(1) }, { merge: true });
     return "ok";
   });
@@ -1790,6 +1909,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   const u = (await db.doc(`users/${payer}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", appId ? "La IA de esta app no está disponible." : "Tu cuenta está suspendida.");
   const plan = userPlanOf(u, nowMs);
+  const usageUid = familyUsageUid(payer, u, nowMs);
   const previewDemo = appId ? null : await demoFor(request);
   const access = previewDemo ? await demoAccess(previewDemo) : resolveAccess({ isAdmin: payerIsAdmin, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
   const planModels = modelsForPlan(access.plan);
@@ -1807,7 +1927,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
       ? "La IA de esta app ya usó todas sus respuestas de hoy. Vuelve mañana."
       : "Ya usaste todas tus respuestas de IA de hoy en esta app. Vuelve mañana.", { kind: "app_ai_limit" });
   }
-  const reserved = await reserveUserMessage(payer, access.limits, nowMs, access.unlimited);
+  const reserved = await reserveUserMessage(payer, access.limits, nowMs, access.unlimited, usageUid);
   if (!reserved.ok) {
     if (appId) await refundAppAi(appId, request.ip ?? "", nowMs).catch(() => undefined);
     throw new HttpsError("resource-exhausted", `Se acabaron los mensajes ${who} por ahora.`, { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null });
@@ -1819,7 +1939,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
     });
     return { text: r.answer, model: r.monModel, ...(appId ? {} : { usage: usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs) }) };
   } catch (e) {
-    await refundUserMessage(payer, nowMs).catch(() => undefined);
+    await refundUserMessage(payer, nowMs, usageUid).catch(() => undefined);
     if (appId) await refundAppAi(appId, request.ip ?? "", nowMs).catch(() => undefined);
     if (e instanceof PartialAnswer) throw new HttpsError("unavailable", "La respuesta de la IA se cortó a la mitad. Inténtalo de nuevo.", { kind: "partial" });
     if (e instanceof HttpsError && appId && e.details && typeof e.details === "object") throw new HttpsError(e.code, e.message, { kind: (e.details as { kind?: string }).kind }); // sin detalles internos para quien juega

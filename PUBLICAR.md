@@ -80,3 +80,10 @@ Si subiste una versión anterior, vuelve a subir esta (v1.6): incluye el servido
 4. Pestaña **Configuración**: aviso para todos, modo mantenimiento, encender/apagar Mon Pics, Mon Stickys, agente de Mon Code y publicar apps, tope global de imágenes, invitados y sugerencias del chat. Se aplica en menos de 30 s.
 5. Pestaña **Apps publicadas**: ver y quitar apps de los usuarios.
 6. Solo los creadores (`MON_ADMIN_BOOTSTRAP_UID`) pueden cambiar claves; los demás administradores solo las ven como «guardada/falta».
+
+## Plan Familiar y consumo visible
+- En **Planes** el titular puede enviar una solicitud familiar con el plan elegido y hasta 3 UID adicionales (4 cuentas en total). Los UID invitados deben haber iniciado sesión antes y no tener otro plan individual activo.
+- El pago familiar es una sola solicitud por el precio mensual del plan elegido. Al confirmar el pago, mensajes diarios/mensuales e imágenes usan el mismo límite compartido; cada integrante ve el consumo actualizado.
+- No requiere cambios adicionales en las reglas de Firestore; el backend crea y valida los grupos. La membresía dura lo mismo que el plan confirmado.
+- El indicador circular de uso está en la barra superior y junto al micrófono. La personalización incluye fondos de cuadrícula neón y bordes neón.
+- Mon IA ya permite descargar respuestas como texto/Markdown/PDF/Word/PowerPoint y archivos estructurados; los bloques de archivos pueden descargarse individualmente o como ZIP. Los archivos MP3 se narran al descargarlos y requieren el modo Nube.

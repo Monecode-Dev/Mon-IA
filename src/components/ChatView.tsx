@@ -15,6 +15,7 @@ import InteractionCard, { findInteractions } from "./InteractionCard";
 import Attachments from "./Attachments";
 import VoiceButton from "./VoiceButton";
 import DuetBoard from "./DuetBoard";
+import UsageOrb from "./UsageOrb";
 import { duetAction, hideDuetTags, setDuetChannel } from "../lib/duetBoard";
 
 const SUGGESTIONS: [string, string][] = [
@@ -44,7 +45,7 @@ interface Props {
   messages: ChatMessage[]; streaming: string; sending: boolean; error: unknown; clearError: () => void;
   effort: EffortId; setEffort: (e: EffortId) => void;
   /** Estado real del trabajo de la IA (Consultando enciclopedia, Escribiendo respuesta…). */
-  status: string; isAdmin: boolean; usage: UsageSummary | null;
+  status: string; isAdmin: boolean; usage: UsageSummary | null; imageUsage?: { used?: number; limit?: number }; onOpenUsage?: () => void;
   /** Ejecuta un comando con «/» en la app (no se envía a la IA). */
   onCommand: (name: string, arg: string) => string;
   /** IA personalizada del Sandbox con la que se habla (o null). */
@@ -176,7 +177,7 @@ export default function ChatView(p: Props) {
         {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         {!p.localMode && <EffortMenu effort={p.effort} allowed={allowedEfforts} onPick={e => { if (allowedEfforts.includes(e)) p.setEffort(e); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         <span className="spacer"/>
-        {!p.localMode && <UsagePill usage={p.usage}/> }
+        {!p.localMode && <UsageOrb usage={p.usage} imageUsage={p.imageUsage} onClick={p.onOpenUsage} compact/>}
         {generatingImage ? <span className="tiny muted">Mon Pics…</span> : null}
         {!p.sending && <VoiceButton value={text} onChange={setText}/>}
         {p.sending ? <button className="send" onClick={p.onStop} aria-label="Detener"><Square size={15}/></button>
@@ -324,16 +325,6 @@ const when = (ms: number) => {
   const time = d.toLocaleTimeString("es-GT", { hour: "numeric", minute: "2-digit" });
   return (d.toDateString() === today.toDateString() ? `hoy a las ${time}` : d.toDateString() === tomorrow.toDateString() ? `mañana a las ${time}` : d.toLocaleString("es-GT", { dateStyle: "medium", timeStyle: "short" })).replace(/\.$/, ""); // sin punto doble
 };
-
-/** Contador discreto en la caja de texto: aparece cuando te acercas al límite. */
-function UsagePill({ usage }: { usage: UsageSummary | null }) {
-  if (!usage || usage.unlimited || usage.level === "ok") return null;
-  const pct = Math.min(1, usage.day / Math.max(1, usage.perDay));
-  return <span className={`usage-pill lvl-${usage.level}`} title={`Hoy: ${usage.day} de ${usage.perDay} mensajes · Este mes: ${usage.month} de ${usage.perMonth}`}>
-    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden><circle cx="10" cy="10" r="8" className="ring-bg"/><circle cx="10" cy="10" r="8" className="ring" style={{ strokeDasharray: `${pct * 50.3} 50.3` }}/></svg>
-    <b className="pill-num">{usage.left}</b><span className="pill-txt">{usage.left === 0 ? "sin mensajes" : `restante${usage.left === 1 ? "" : "s"}`}</span>
-  </span>;
-}
 
 /** Aviso claro (no técnico) cuando quedan pocos mensajes o se acabaron, con la hora en que se renuevan. */
 function UsageNotice({ usage, onPlans }: { usage: UsageSummary; onPlans: () => void }) {
