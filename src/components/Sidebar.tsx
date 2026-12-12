@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Trash2, X, Cpu, Megaphone, Clapperboard, Music, Box } from "lucide-react";
+import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Trash2, X, Cpu, Megaphone } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
@@ -40,9 +40,9 @@ export default function Sidebar(p: Props) {
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
         {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
         {nav("stickys", <Mascot kind="stickys" size={20} still/>, "Mon Stickys")}
-        {nav("videos", <Clapperboard size={17}/>, "Mon Videos")}
-        {nav("music", <Music size={17}/>, "Mon Música")}
-        {nav("model3d", <Box size={17}/>, "Mon 3D")}
+        {nav("videos", <Mascot kind="video" size={20} still/>, "Mon Videos")}
+        {nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}
+        {nav("model3d", <Mascot kind="build" size={20} still/>, "Mon 3D")}
         {nav("games", <Gamepad2 size={17}/>, "Juegos del clan")}
         {nav("arduino", <Cpu size={17}/>, "Arduino Local")}
         {nav("sandbox", <FlaskConical size={17}/>, "Sandbox de IA")}

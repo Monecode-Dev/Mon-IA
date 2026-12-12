@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clapperboard, Download, LogIn, Music, Sparkles, Upload, Wand2 } from "lucide-react";
+import { Download, LogIn, Sparkles, Upload, Wand2 } from "lucide-react";
+import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import VoiceButton from "./VoiceButton";
 import { call, type MediaJob, type MediaKind } from "../lib/api";
@@ -15,8 +16,8 @@ const TEXT: Record<MediaKind, { title: string; desc: string; placeholder: string
 };
 
 export default function MonStudio({ kind, uid, onLogin, onPlans }: { kind: MediaKind; uid: string | null; onLogin: () => void; onPlans: () => void }) {
-  const t = TEXT[kind]; const Icon = kind === "video" ? Clapperboard : Music;
-  if (!uid) return <section className="content-view feature-locked"><div className="studio-hero-ic"><Icon size={44}/></div><h1>{t.title}</h1>
+  const t = TEXT[kind]; const mk = kind === "video" ? "video" : "music";
+  if (!uid) return <section className="content-view feature-locked"><div className="studio-hero-mascot"><Mascot kind={mk} size={110} title={kind === "video" ? "Conejito productor de Mon Videos" : "Conejito músico de Mon Música"}/></div><h1>{t.title}</h1>
     <p>{t.desc} Inicia sesión para empezar.</p>
     <button className="primary" onClick={onLogin}><LogIn size={15}/> Continuar con Google</button></section>;
   return <Studio kind={kind} onPlans={onPlans}/>;
@@ -38,7 +39,7 @@ async function readVideo(f: File): Promise<string> {
 }
 
 function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
-  const t = TEXT[kind]; const Icon = kind === "video" ? Clapperboard : Music;
+  const t = TEXT[kind]; const mk = kind === "video" ? "video" : "music";
   const [prompt, setPrompt] = useState(""); const [vertical, setVertical] = useState(false);
   const [mode, setMode] = useState<"create" | "edit">("create");
   const [sourceId, setSourceId] = useState(""); const [upload, setUpload] = useState<{ name: string; data: string } | null>(null);
@@ -94,7 +95,7 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
   const editThis = (id: string) => { setMode("edit"); setSourceId(id); setUpload(null); window.scrollTo({ top: 0, behavior: "smooth" }); };
 
   return <section className="content-view studio">
-    <header className="studio-head"><div className="studio-hero-ic"><Icon size={30}/></div><div><h1>{t.title}</h1><p className="muted">{t.desc}</p></div></header>
+    <header className="studio-head"><div className="studio-hero-mascot"><Mascot kind={kind === "video" ? "video" : "music"} size={64} busy={busy || items.some(x => x.status === "running")} title={kind === "video" ? "Conejito productor de Mon Videos" : "Conejito músico de Mon Música"}/></div><div><h1>{t.title}</h1><p className="muted">{t.desc}</p></div></header>
     {kind === "video" && <div className="seg studio-modes" role="tablist">
       <button role="tab" aria-selected={!editing} className={!editing ? "on" : ""} onClick={() => setMode("create")}><Sparkles size={14}/> Crear video</button>
       <button role="tab" aria-selected={editing} className={editing ? "on" : ""} onClick={() => setMode("edit")}><Wand2 size={14}/> Editar video</button>
@@ -130,7 +131,7 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
       {items.map(x => <article key={x.id} className={`studio-item ${x.status}`}>
         {x.status === "done" && x.url
           ? (kind === "video" ? <video src={x.url} controls playsInline preload="metadata"/> : <audio src={x.url} controls preload="none"/>)
-          : x.status === "running" ? <div className="studio-wait"><span className="typing"><i/><i/><i/></span> Creando tu {t.noun}…</div>
+          : x.status === "running" ? <div className="studio-wait"><Mascot kind={kind === "video" ? "video" : "music"} size={40} busy/> Creando tu {t.noun}…</div>
           : <div className="studio-wait err">{x.error ?? "No se pudo crear."}</div>}
         <div className="studio-meta"><span>{x.prompt}</span>
           {kind === "video" && x.status === "done" && x.url && <button className="ghost small" onClick={() => editThis(x.id)} aria-label="Editar este video" title="Editar este video"><Wand2 size={14}/></button>}

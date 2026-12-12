@@ -260,6 +260,8 @@ button.ghost{border-radius:9px}
 .mascot .m-logo{animation:m-glow 2s ease-in-out infinite}
 .mascot .m-brush{transform-origin:100% 100%;animation:m-brush 1.6s ease-in-out infinite}
 .mascot .m-paint{animation:m-pop .3s ease-out}
+.mascot .m-clap{transform-origin:0% 100%;animation:m-clap 2.2s ease-in-out infinite}.mascot.busy .m-clap{animation-duration:.8s}
+@keyframes m-clap{0%,62%,100%{transform:rotate(0)}74%{transform:rotate(-14deg)}84%{transform:rotate(0)}90%{transform:rotate(-5deg)}}
 .mascot.busy .m-body{animation-duration:.7s}.mascot.busy .m-brush{animation-duration:.45s}.mascot.busy .m-pawL,.mascot.busy .m-pawR{animation-duration:.22s}
 .mascot.busy .m-earL,.mascot.busy .m-earR{animation-duration:1.2s}
 .mascot.still *{animation:none!important}
@@ -955,6 +957,7 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .studio{max-width:1000px}.studio-head{display:flex;gap:14px;align-items:center;margin-bottom:6px}.studio-head h1{margin:0 0 4px}.studio-head p{margin:0}
 .studio-hero-ic{width:56px;height:56px;border-radius:18px;display:grid;place-items:center;flex-shrink:0;color:#fff;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 50%,#ef5da8));box-shadow:0 10px 30px color-mix(in srgb,var(--accent) 35%,transparent)}
 .feature-locked .studio-hero-ic{width:96px;height:96px;border-radius:28px;margin:0 auto}
+.studio-hero-mascot{flex-shrink:0;display:flex;align-items:flex-end}.feature-locked .studio-hero-mascot{justify-content:center;margin:0 auto 4px}.studio-wait .mascot,.m3d-empty .mascot{filter:none}
 .studio-form textarea{width:100%;resize:vertical;min-height:84px;background:var(--input);border:1px solid var(--line);border-radius:12px;padding:11px 13px;font-size:14px;line-height:1.5}
 .studio-toggle{display:inline-flex;gap:7px;align-items:center;font-size:13px;color:var(--muted);cursor:pointer}
 .studio-ideas{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}.studio-ideas .chip{font-size:12px;padding:7px 12px;text-align:left}
@@ -971,7 +974,7 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .m3d-layout .studio-form{margin:0}
 .ok-text{color:var(--ok)}.media-admin .panel select,.media-admin .panel input:not([type=checkbox]){width:100%;background:var(--input);border:1px solid var(--line);border-radius:9px;padding:8px 10px}
 @media(max-width:800px){.m3d-layout{grid-template-columns:1fr}.m3d-view{aspect-ratio:1/1}}
-@media(max-width:600px){.studio-head{align-items:flex-start}.studio-head .studio-hero-ic{width:44px;height:44px;border-radius:14px}.studio-grid{grid-template-columns:1fr}.studio-form .row.between{flex-direction:column;align-items:stretch}.studio-form .row.between>button{width:100%}}
+@media(max-width:600px){.studio-head{align-items:flex-start}.studio-head .studio-hero-ic{width:44px;height:44px;border-radius:14px}.studio-head .studio-hero-mascot svg{width:auto;height:46px}.studio-grid{grid-template-columns:1fr}.studio-form .row.between{flex-direction:column;align-items:stretch}.studio-form .row.between>button{width:100%}}
 
 /* /investigar */
 .research-h{font-size:.95rem;margin:16px 0 6px}

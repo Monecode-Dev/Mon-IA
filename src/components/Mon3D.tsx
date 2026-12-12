@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Box, LogIn, RotateCcw, Sparkles, Wand2 } from "lucide-react";
+import { LogIn, RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import ErrorCard from "./ErrorCard";
+import Mascot from "./Mascot";
 import VoiceButton from "./VoiceButton";
 import { call } from "../lib/api";
 
@@ -42,7 +43,7 @@ document.getElementById("glb").onclick = () => new GLTFExporter().parse(group, g
 }
 
 export default function Mon3D({ uid, onLogin, onPlans }: { uid: string | null; onLogin: () => void; onPlans: () => void }) {
-  if (!uid) return <section className="content-view feature-locked"><div className="studio-hero-ic"><Box size={44}/></div><h1>Mon 3D</h1>
+  if (!uid) return <section className="content-view feature-locked"><div className="studio-hero-mascot"><Mascot kind="build" size={110} title="Conejito constructor de Mon 3D"/></div><h1>Mon 3D</h1>
     <p>Describe un objeto y Mon IA lo construye en 3D. Lo puedes girar, cambiar con palabras y descargar en GLB para Blender, juegos o impresión. Inicia sesión para empezar.</p>
     <button className="primary" onClick={onLogin}><LogIn size={15}/> Continuar con Google</button></section>;
   return <Studio onPlans={onPlans}/>;
@@ -60,10 +61,10 @@ function Studio({ onPlans }: { onPlans: () => void }) {
     catch (e) { setError(e); } finally { setBusy(false); }
   };
   return <section className="content-view studio">
-    <header className="studio-head"><div className="studio-hero-ic"><Box size={30}/></div><div><h1>Mon 3D</h1><p className="muted">Describe un objeto y Mon IA lo arma en 3D. Luego puedes pedir cambios («hazlo rojo», «ponle alas») y descargarlo.</p></div></header>
+    <header className="studio-head"><div className="studio-hero-mascot"><Mascot kind="build" size={64} busy={busy} title="Conejito constructor de Mon 3D"/></div><div><h1>Mon 3D</h1><p className="muted">Describe un objeto y Mon IA lo arma en 3D. Luego puedes pedir cambios («hazlo rojo», «ponle alas») y descargarlo.</p></div></header>
     <div className="m3d-layout">
       <div className="m3d-view">{html ? <iframe key={history.length} title="Modelo 3D" sandbox="allow-scripts allow-downloads" srcDoc={html}/>
-        : <div className="m3d-empty">{busy ? <><span className="typing"><i/><i/><i/></span> Construyendo tu modelo…</> : <><Box size={40}/><span>Tu modelo aparecerá aquí</span></>}</div>}</div>
+        : <div className="m3d-empty">{busy ? <><Mascot kind="build" size={70} busy/> Construyendo tu modelo…</> : <><Mascot kind="build" size={70}/><span>Tu modelo aparecerá aquí</span></>}</div>}</div>
       <div className="panel studio-form">
         <textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={3} maxLength={900} placeholder={current ? "¿Qué le cambio? Ej.: hazlo azul y más alto" : "¿Qué quieres en 3D?"}
           onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void run(!!current); }}/>
