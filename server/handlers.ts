@@ -1104,12 +1104,12 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
       try { code = repair3d((await runRoutes({ model: next, maxTokens: 3500, messages: short, fallbackModels: order.filter(m => m !== next) })).answer); }
       catch (e) { console.warn("model3d segundo intento", (e as Error).message); }
     }
-    if (!code) throw new HttpsError("aborted", "Mon 3D no pudo terminar este modelo. Vuelve a intentarlo o descríbelo con menos detalles. No se gastó tu mensaje.");
+    if (!code) throw new HttpsError("failed-precondition", "Mon 3D no pudo terminar este modelo. Vuelve a intentarlo o descríbelo con menos detalles. No se gastó tu mensaje.");
     return { code, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
   } catch (e) {
     await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
     if (e instanceof HttpsError) throw e;
-    throw new HttpsError("aborted", "Mon 3D está muy ocupado ahora. Vuelve a intentarlo en un momento. No se gastó tu mensaje.");
+    throw new HttpsError("failed-precondition", "Mon 3D está muy ocupado ahora. Vuelve a intentarlo en un momento. No se gastó tu mensaje.");
   }
 });
 
