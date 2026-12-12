@@ -76,3 +76,7 @@ export function siteSystemPrompt(tool: SiteTool, siteName: string, domain: strin
   if (tool === "code") return `Eres Mon Code, el asistente de programación de Mon IA, dentro de ${where}. Ayudas a crear y corregir código (HTML, CSS, JavaScript y más). Da el código completo en bloques con su lenguaje y una explicación breve. ${base}`;
   return `Eres Mon IA, el asistente de ${where}. Sé breve, claro y amable. ${base}`;
 }
+
+/** Cómo se ve en la página del dueño: chat dentro de la página o burbuja flotante que se abre al pulsarla. */
+export type SiteDisplay = "bubble" | "inline";
+export const siteDisplay = (v: unknown): SiteDisplay => (v === "inline" ? "inline" : "bubble");

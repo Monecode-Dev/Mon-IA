@@ -1,0 +1,9 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prueba del widget</title></head>
+<body style="font-family:sans-serif;margin:0;padding:20px;background:#f3efe6;color:#222"><h1>Mi Tienda (prueba)</h1><p>Página de prueba del asistente.</p>
+<script>
+(function(){var mode=new URLSearchParams(location.search).get("mode")||"bubble";var real=window.fetch;
+window.fetch=function(u,o){var s=String(u);if(s.indexOf("/api/siteAiInfo")>=0)return Promise.resolve(new Response(JSON.stringify({result:{name:"Asistente de Mi Tienda",tools:["chat","code","pics"],paused:false,display:mode}}),{headers:{"Content-Type":"application/json"}}));
+if(s.indexOf("/api/siteAI")>=0){var d=JSON.parse(o.body).data;var t=d.tool==="code"?"Aquí tienes:\n```js\nconsole.log(\"hola\")\n```":"¡Hola! Claro, te ayudo con **tu pedido**.";return new Promise(function(r){setTimeout(function(){r(new Response(JSON.stringify({result:{text:t}}),{headers:{"Content-Type":"application/json"}}))},400)})}return real.apply(this,arguments)};})();
+</script>
+<script src="/mon-widget.js" data-key="mon_PRUEBAPRUEBAPRUEBA1234" async></script>
+<p>Pie de página de la tienda.</p></body></html>

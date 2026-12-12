@@ -28,7 +28,7 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
-import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteSystemPrompt, type SiteTool } from "./siteai.js";
+import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -3272,7 +3272,7 @@ function siteOut(id: string, d: FirebaseFirestore.DocumentData, admin = false) {
   const approved = d.status === "approved";
   return {
     id, domain: String(d.domain ?? ""), name: String(d.name ?? ""), tools: cleanTools(d.tools), status: String(d.status ?? "pending"),
-    paused: d.paused === true, dailyCap: Number(d.dailyCap) || 0, note: String(d.note ?? ""), reviewNote: String(d.reviewNote ?? ""),
+    paused: d.paused === true, display: siteDisplay(d.display), dailyCap: Number(d.dailyCap) || 0, note: String(d.note ?? ""), reviewNote: String(d.reviewNote ?? ""),
     createdAtMs: tsMs(d.createdAt) ?? 0, key: approved || admin ? String(d.key ?? "") : "",
     toolLabels: cleanTools(d.tools).map(t => SITE_TOOL_LABEL[t]),
     ...(admin ? { owner: String(d.owner ?? ""), ownerName: String(d.ownerName ?? ""), ownerEmail: String(d.ownerEmail ?? "") } : {})
@@ -3301,7 +3301,7 @@ export const siteAiRequest = onCall(async request => {
   const ref = await db.collection("aiSites").add({
     owner: uid, ownerName: str(u.displayName, 80), ownerEmail: str(u.email, 120), domain, name: str(request.data?.name, 60), tools,
     dailyCap: normalizeSiteCap(request.data?.dailyCap, limits.messagesPerDay), note: str(request.data?.note, 300),
-    status: "pending", paused: false, key: newSiteKey(), createdAt: FieldValue.serverTimestamp()
+    status: "pending", paused: false, display: siteDisplay(request.data?.display), key: newSiteKey(), createdAt: FieldValue.serverTimestamp()
   });
   return { id: ref.id };
 });
@@ -3328,7 +3328,7 @@ export const siteAiUpdate = onCall(async request => {
     const limits = (await loadPlanLimits())[userPlanOf(u, Date.now())];
     const tools = cleanTools(request.data?.tools);
     if (!tools.length) throw new HttpsError("invalid-argument", "Elige al menos una herramienta.");
-    await ref.update({ tools, dailyCap: normalizeSiteCap(request.data?.dailyCap, limits.messagesPerDay) });
+    await ref.update({ tools, display: siteDisplay(request.data?.display), dailyCap: normalizeSiteCap(request.data?.dailyCap, limits.messagesPerDay) });
     return { ok: true };
   }
   throw new HttpsError("invalid-argument", "Acción no válida.");
@@ -3374,7 +3374,7 @@ async function siteForRequest(request: CallableRequest) {
 /** Lo que el widget necesita para dibujarse (sin datos del dueño). */
 export const siteAiInfo = onCall(async request => {
   const site = await siteForRequest(request);
-  return { name: String(site.data.name ?? "") || String(site.data.domain ?? ""), tools: cleanTools(site.data.tools), paused: site.data.paused === true };
+  return { name: String(site.data.name ?? "") || String(site.data.domain ?? ""), tools: cleanTools(site.data.tools), paused: site.data.paused === true, display: siteDisplay(site.data.display) };
 });
 
 async function reserveSiteAi(siteId: string, ip: string, cap: number, nowMs: number): Promise<"ok" | "cap" | "visitor"> {

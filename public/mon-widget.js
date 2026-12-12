@@ -1,5 +1,7 @@
 /* Mon IA en tu página web. Pega en tu página:
    <script src="https://mon-ia-system.vercel.app/mon-widget.js" data-key="TU_CLAVE" async></script>
+   Se ve como burbuja flotante o como chat dentro de la página (se elige en «IA en tu página web»).
+   En modo chat aparece donde pegues el código, o dentro de un elemento con id="mon-ia-chat" si existe.
    Solo funciona en el dominio aprobado; cada respuesta gasta mensajes del plan de quien creó la clave. */
 (function () {
   "use strict";
@@ -32,12 +34,14 @@
   }).catch(function (e) { if (window.console) console.warn("Mon IA:", e.message); });
 
   function build(info) {
+    var inline = info.display === "inline";
     var host = document.createElement("div");
-    host.style.cssText = "position:fixed;z-index:2147483000;right:16px;bottom:16px";
+    host.style.cssText = inline ? "display:block;position:relative;width:100%;max-width:760px;margin:16px auto" : "position:fixed;z-index:2147483000;right:16px;bottom:16px";
     var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
     root.innerHTML = '<style>' +
       ':host{all:initial}*{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}' +
-      '.fab{width:58px;height:58px;border-radius:50%;border:0;background:' + COLOR + ';color:#fff;cursor:pointer;box-shadow:0 8px 24px #0003;display:grid;place-items:center;font-size:26px;transition:transform .15s}.fab:hover{transform:scale(1.06)}' +
+      '.fab{width:62px;height:62px;border-radius:50%;border:0;background:radial-gradient(circle at 32% 28%,#ffffffd9 0 8%,transparent 34%),radial-gradient(circle at 50% 55%,' + COLOR + ',#0b1530 120%);color:#fff;cursor:pointer;box-shadow:0 10px 28px #0004,0 0 0 0 ' + COLOR + '88;display:grid;place-items:center;font-size:25px;transition:transform .18s;animation:glow 2.6s ease-in-out infinite}.fab:hover{transform:scale(1.08)}.fab:focus-visible{outline:3px solid #fff;outline-offset:2px}' +
+      '@keyframes glow{50%{box-shadow:0 10px 28px #0004,0 0 0 10px ' + COLOR + '00}}@media (prefers-reduced-motion:reduce){.fab,.panel.open{animation:none}}' +
       '.panel{position:absolute;right:0;bottom:72px;width:min(380px,calc(100vw - 24px));height:min(560px,calc(100vh - 110px));background:#fff;color:#14213d;border-radius:18px;box-shadow:0 18px 50px #0004;display:none;flex-direction:column;overflow:hidden;border:1px solid #e3e8f0}' +
       '.panel.open{display:flex;animation:in .2s ease}@keyframes in{from{opacity:0;transform:translateY(8px)}}' +
       '.head{padding:12px 14px;background:' + COLOR + ';color:#fff;display:flex;align-items:center;justify-content:space-between;gap:8px}.head b{font-size:15px}.head small{display:block;opacity:.85;font-size:11px}' +
@@ -53,12 +57,16 @@
       '.send{border:0;background:' + COLOR + ';color:#fff;border-radius:12px;padding:0 14px;font-size:14px;cursor:pointer}.send:disabled{opacity:.5;cursor:default}' +
       '.foot{font-size:10.5px;color:#8792a8;text-align:center;padding:0 0 8px;background:#fff}' +
       '@media (max-width:520px){.panel{position:fixed;right:8px;left:8px;bottom:84px;width:auto;height:calc(100vh - 100px)}}' +
+      (inline ? '.panel,.panel.open{position:relative;right:auto;left:auto;bottom:auto;width:100%;height:min(560px,80vh);display:flex;animation:none;box-shadow:0 6px 22px #0002}.fab,.x{display:none}@media (max-width:520px){.panel,.panel.open{position:relative;right:auto;left:auto;bottom:auto;width:100%;height:70vh}}' : '') +
       '</style>' +
       '<div class="panel" role="dialog" aria-label="Asistente Mon IA"><div class="head"><div><b></b><small>Con la ayuda de Mon IA</small></div><button class="x" type="button" aria-label="Cerrar">✕</button></div>' +
       '<div class="tabs" role="tablist"></div><div class="msgs" aria-live="polite"></div>' +
       '<form><textarea rows="1" aria-label="Mensaje"></textarea><button class="send" type="submit">Enviar</button></form><div class="foot">Las respuestas las crea una IA y pueden tener errores.</div></div>' +
       '<button class="fab" type="button" aria-label="Abrir el asistente">💬</button>';
-    document.body.appendChild(host);
+    var spot = document.getElementById("mon-ia-chat");
+    if (inline && spot) spot.appendChild(host);
+    else if (inline && me.parentNode && document.body.contains(me)) me.parentNode.insertBefore(host, me);
+    else document.body.appendChild(host);
     var $ = function (s) { return root.querySelector(s); };
     var panel = $(".panel"), msgs = $(".msgs"), tabs = $(".tabs"), ta = $("textarea"), send = $(".send");
     $(".head b").textContent = info.name || "Asistente";
@@ -103,5 +111,6 @@
       }).then(function (v) { busy = false; if (v !== "fail") { wait.remove(); if (tool === t) draw(); } send.disabled = false; });
     }
     draw();
+    if (inline) panel.classList.add("open");
   }
 })();

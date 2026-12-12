@@ -39,8 +39,9 @@ export interface JudgeResult { opinions: { id: string; name: string; text: strin
 export type MediaKind = "video" | "music";
 export type PubKind = "app" | "video" | "pic" | "music";
 export type SiteTool = "chat" | "code" | "pics";
+export type SiteDisplay = "bubble" | "inline";
 /** Una página web con Mon IA («IA en tu página web»). La clave solo llega cuando el administrador la aprueba. */
-export interface SiteAi { id: string; domain: string; name: string; tools: SiteTool[]; toolLabels: string[]; status: "pending" | "approved" | "rejected" | "revoked"; paused: boolean; dailyCap: number; note: string; reviewNote: string; createdAtMs: number; key: string; usedToday: number; owner?: string; ownerName?: string; ownerEmail?: string }
+export interface SiteAi { id: string; domain: string; name: string; tools: SiteTool[]; toolLabels: string[]; status: "pending" | "approved" | "rejected" | "revoked"; paused: boolean; display: SiteDisplay; dailyCap: number; note: string; reviewNote: string; createdAtMs: number; key: string; usedToday: number; owner?: string; ownerName?: string; ownerEmail?: string }
 export type AppCategory = "juego" | "app" | "web";
 /** Una publicación de la galería (sin datos de quien la publicó, salvo su nombre). */
 export interface PubItem { id: string; title: string; ownerName: string; at: number; cat?: AppCategory; v?: boolean; size?: number; mime?: string; mine: boolean; owner?: string; reports?: number; hidden?: boolean }
@@ -105,8 +106,8 @@ export const call = {
   removePublication: (kind: PubKind, id: string) => post<{ ok: true }>("removePublication", { kind, id }),
   adminSetPubHidden: (kind: PubKind, id: string, hidden: boolean) => post<{ ok: true }>("adminSetPubHidden", { kind, id, hidden }),
   mySiteAi: () => post<{ sites: SiteAi[] }>("mySiteAi", {}),
-  siteAiRequest: (d: { domain: string; name: string; tools: SiteTool[]; dailyCap: number; note: string }) => post<{ id: string }>("siteAiRequest", d),
-  siteAiUpdate: (id: string, action: "pause" | "resume" | "delete" | "rotate" | "settings", extra?: { tools?: SiteTool[]; dailyCap?: number }) => post<{ ok: true; key?: string }>("siteAiUpdate", { id, action, ...(extra ?? {}) }),
+  siteAiRequest: (d: { domain: string; name: string; tools: SiteTool[]; display: SiteDisplay; dailyCap: number; note: string }) => post<{ id: string }>("siteAiRequest", d),
+  siteAiUpdate: (id: string, action: "pause" | "resume" | "delete" | "rotate" | "settings", extra?: { tools?: SiteTool[]; display?: SiteDisplay; dailyCap?: number }) => post<{ ok: true; key?: string }>("siteAiUpdate", { id, action, ...(extra ?? {}) }),
   adminSiteAi: () => post<{ sites: SiteAi[] }>("adminSiteAi", {}),
   adminReviewSiteAi: (id: string, status: "approved" | "rejected" | "revoked", note = "") => post<{ ok: true }>("adminReviewSiteAi", { id, status, note }),
   /** Modelo de la IA de un proyecto de Mon Code (lo que usa window.MonIA en la vista previa y al publicar). */
