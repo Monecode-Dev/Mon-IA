@@ -17,6 +17,9 @@ import Attachments from "./Attachments";
 import VoiceButton from "./VoiceButton";
 import DuetBoard from "./DuetBoard";
 import UsageOrb from "./UsageOrb";
+
+/** Pantallas de teléfono: textos de ejemplo más cortos para que no se corten. */
+const narrowScreen = () => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 480px)").matches;
 import JudgePanel from "./JudgePanel";
 import ResearchPanel from "./ResearchPanel";
 import { AdSlot } from "./Ads";
@@ -186,7 +189,7 @@ export default function ChatView(p: Props) {
       {image && <div className="attach-preview"><img src={image} alt="Imagen para enviar"/><button className="ghost small" onClick={() => setImage("")} aria-label="Quitar imagen"><X size={14}/></button></div>}
       {!p.localMode && <input ref={fileRef} type="file" accept="image/*,.csv,.tsv,.xlsx,.txt,.json,.md" hidden onChange={e => { void pick(e.target.files?.[0]); e.target.value = ""; }}/>} 
       <textarea onPaste={e => { if (p.localMode) return; const f = [...e.clipboardData.files].find(x => x.type.startsWith("image/")); if (f) { e.preventDefault(); void pick(f); } }} ref={inputRef} value={text} onChange={e => setText(e.target.value)} rows={1}
-        placeholder={empty ? "¿En qué te ayudo hoy? (escribe / para ver comandos)" : "Responde a Mon IA…"} aria-label="Mensaje"
+        placeholder={empty ? (narrowScreen() ? "¿En qué te ayudo hoy?" : "¿En qué te ayudo hoy? (escribe / para ver comandos)") : "Responde a Mon IA…"} aria-label="Mensaje"
         onKeyDown={e => {
           if (sugg.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setSel(i => (i + (e.key === "ArrowDown" ? 1 : sugg.length - 1)) % sugg.length); return; }
           if (sugg.length && (e.key === "Tab" || (e.key === "Enter" && !parseCommand(text)?.def))) { e.preventDefault(); setText(sugg[sel].insert); return; }

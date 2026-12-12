@@ -63,6 +63,8 @@ export default function CodeEditor({ path, value, onChange, dark, readOnly = fal
       state: EditorState.create({
         doc: value,
         extensions: [basicSetup, keymap.of([indentWithTab]), lang(path), lintGutter(), lint, EditorState.tabSize.of(2),
+          // En teléfono las líneas largas se doblan para no tener que mover el código de lado a lado.
+          ...(typeof window !== "undefined" && window.matchMedia?.("(max-width: 700px)").matches ? [EditorView.lineWrapping] : []),
           theme.current.of(dark ? oneDark : []), ro.current.of(EditorState.readOnly.of(readOnly)),
           EditorView.updateListener.of(u => { if (u.docChanged) cb.current(u.state.doc.toString()); }),
           EditorView.theme({ "&": { height: "100%", fontSize: "13.5px" }, ".cm-scroller": { fontFamily: "ui-monospace, 'Cascadia Code', Consolas, monospace" } })]

@@ -1002,3 +1002,38 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .func-row span{word-break:break-word}
 @media(max-width:700px){.func-row{grid-template-columns:1fr;gap:2px}.chain-tag{min-width:0}.chain-input{min-width:100%}}
 .studio-modes{margin:0 0 10px}.studio-source{margin-bottom:10px}.studio-source select{flex:1;min-width:180px}
+
+/* ---- Teléfono: que todo quepa y sea cómodo de usar ---- */
+/* Pantalla vacía: si el contenido no cabe, se desplaza hacia abajo en vez de subirse encima del encabezado. */
+.chat-view.empty{justify-content:flex-start;overflow-y:auto;overscroll-behavior:contain}
+.chat-view.empty .hero{margin:auto;padding-top:14px}
+.chat-view.empty .disclaimer{position:static;flex-shrink:0}
+/* Menú lateral: se desplaza entero, así la búsqueda nunca se encima sobre tu nombre. */
+.sidebar{overflow-y:auto;overscroll-behavior:contain}
+.sidebar>nav,.sidebar-bottom{flex-shrink:0}
+.history{flex:1 0 auto;min-height:150px}.history ul{max-height:42vh}
+.nav>svg:first-child{flex:none;width:30px;height:18px}
+.top-title .pixel{white-space:nowrap}
+@media(max-width:600px){
+  .pres-band{margin:8px 10px 0;padding:6px 10px;gap:8px;border-radius:14px}
+  .pres-band-text small{display:none}.pres-band-text b{font-size:14px}.pres-band-text span{font-size:12px;line-height:1.3}
+  .pres-logo{height:34px;max-width:70px;border-radius:8px}
+  .pres-band .secondary{padding:6px 9px;font-size:13px}
+  .composer-bar .usage-orb{display:none}
+  .composer .model-menu{min-width:0;flex-shrink:1}
+  .composer .model-btn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .composer-bar>.tool,.composer-bar>.send,.composer-bar>.voice-btn{flex-shrink:0}
+  .composer textarea{font-size:16px}
+  .duet-add input:first-child{flex:1 1 100%;min-width:0}
+  .duet-add input[type=datetime-local]{flex:1 1 100%;min-width:0}
+  .duet-add select{flex:1 1 auto;max-width:none;min-width:0}
+  .hero .chips.center{gap:8px}.hero .chip{max-width:100%;white-space:normal;text-align:center}
+}
+@media(max-width:420px){
+  .topbar{gap:6px;padding:0 8px}
+  .topbar .usage-orb-caption{display:none}
+  .composer .tool{width:34px;height:34px}
+  .composer .effort-btn>span,.composer .model-btn>svg:last-child{display:none}
+  .composer .model-btn{padding:0 6px;gap:4px}
+  .pres-band-text span{display:none}
+}
