@@ -26,6 +26,8 @@ import { NoticeBanners, NotificationBell, Toasts, useNoticeAlerts } from "./comp
 import { PresentationBand, PresentationScreen } from "./components/Presentation";
 import UsageOrb from "./components/UsageOrb";
 import UsagePanel from "./components/UsagePanel";
+import { AdsView } from "./components/Ads";
+import { usePaymentAlerts, useRandomReminders } from "./lib/planAlerts";
 const MonCode = lazy(() => import("./components/MonCode"));
 const MonPics = lazy(() => import("./components/MonPics"));
 const MonStickys = lazy(() => import("./components/MonStickys"));
@@ -35,7 +37,7 @@ import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", games: "Juegos del clan", plans: "Planes", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", games: "Juegos del clan", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
@@ -53,14 +55,14 @@ function useTheme(): [ThemeMode, (t: ThemeMode) => void, "dark" | "light"] {
 }
 function greeting() { const h = new Date().getHours(); return h < 5 ? "Buenas noches" : h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches"; }
 
-export interface Prefs { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" }
+export interface Prefs { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; design?: "clasico" | "moderno" | "suave" | "aurora" | "terminal"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" }
 /** Personalización guardada en este dispositivo: color de acento, fondo futurista y tamaño de letra. */
 function usePrefs(): [Prefs, (p: Partial<Prefs>) => void] {
   const [prefs, set] = useState<Prefs>(() => {
     try { return { accent: "mon", fx: "on", size: "normal", fur: "blanco", ...JSON.parse(localStorage.getItem("mon-prefs") || "{}") }; } catch { return { accent: "mon", fx: "on", size: "normal", fur: "blanco" }; }
   });
   useEffect(() => {
-    const d = document.documentElement.dataset; d.accent = prefs.accent; d.fx = prefs.fx; d.size = prefs.size; d.fur = prefs.fur;
+    const d = document.documentElement.dataset; d.accent = prefs.accent; d.fx = prefs.fx; d.design = prefs.design ?? "clasico"; d.size = prefs.size; d.fur = prefs.fur;
     localStorage.setItem("mon-prefs", JSON.stringify(prefs));
   }, [prefs]);
   return [prefs, p => set(o => ({ ...o, ...p }))];
@@ -154,6 +156,9 @@ export default function App() {
     catch (e) { setUsageError((e as Error).message || "No se pudo actualizar el uso."); }
     finally { setUsageLoading(false); }
   }, [actor, chats.setUsage]);
+  const loadUsageRef = useRef(loadUsage); loadUsageRef.current = loadUsage;
+  usePaymentAlerts(user && !guest ? user.uid : null, () => void loadUsageRef.current());
+  useRandomReminders(ready);
   const openUsage = useCallback(() => { setUsageOpen(true); void loadUsage(); }, [loadUsage]);
   useEffect(() => { if (tab === "settings" || tab === "plans" || tab === "chat") loadUsage(); }, [tab, loadUsage]);
 
@@ -174,6 +179,7 @@ export default function App() {
       case "color": { const c = pick(["mon", "cian", "violeta", "verde", "rosa", "naranja"] as const, ""); setPrefs({ accent: c }); return `Color: ${c}.`; }
       case "pelaje": { const f = pick(["blanco", "beige", "chocolate"] as const, ""); setPrefs({ fur: f }); return `Pelaje de los conejitos: ${f}.`; }
       case "letra": { const l = pick(["normal", "grande"] as const, ""); setPrefs({ size: l }); return `Letra ${l}.`; }
+      case "diseno": { const f = pick(["clasico", "moderno", "suave", "aurora", "terminal"] as const, ""); setPrefs({ design: f }); return `Diseño ${f}.`; }
       case "fondo": { const f = pick(["futurista", "liso"] as const, ""); setPrefs({ fx: f === "liso" ? "off" : "on" }); return `Fondo ${f}.`; }
       case "pantalla": if (!fsSupported) throw new Error("Tu navegador no permite pantalla completa aquí."); toggleFs(); return fsOn ? "Saliste de pantalla completa." : "Pantalla completa.";
       case "code": setTab("code"); return ""; case "pics": setTab("pics"); return ""; case "stickys": setTab("stickys"); return "";
@@ -243,6 +249,7 @@ export default function App() {
         {tab === "arduino" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando laboratorio Arduino…</p></div>}><ArduinoLab dark={resolvedTheme === "dark"} aiMode={aiMode} model={activeModel} effort={effort}/></Suspense>}
         {tab === "games" && <GamesView signedIn={!!user} onLogin={() => void doLogin()}
           onAsk={prompt => { setTab("chat"); void chats.startNew(prompt); }}/>}
+        {tab === "ads" && <AdsView user={user} guest={guest} onLogin={() => void doLogin()}/>}
         {tab === "plans" && <PlansView user={user} activePlan={plan} expires={profile?.planExpiresAt?.toMillis?.()} onLogin={() => void doLogin()} usage={usage} reloadUsage={loadUsage}/>}
         {tab === "settings" && <SettingsView user={user} profile={profile} theme={theme} setTheme={setTheme} prefs={prefs} setPrefs={setPrefs} usage={usage} reloadUsage={loadUsage} isAdmin={isAdmin} aiMode={aiMode} setAiMode={setAiMode}/>}
       </div>}

@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Trash2, X, Cpu } from "lucide-react";
+import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, Trash2, X, Cpu, Megaphone } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
-export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "games" | "arduino" | "plans" | "settings";
+export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "games" | "arduino" | "plans" | "ads" | "settings";
 
 interface Props {
   user: User | null; localMode: boolean; tab: Tab; setTab: (t: Tab) => void; open: boolean; close: () => void;
@@ -37,13 +37,14 @@ export default function Sidebar(p: Props) {
           ? <button className="nav" onClick={() => { p.onLeaveDuet!(); p.close(); }}><MessageSquare size={17}/><span>Chat</span></button>
           : nav("chat", <MessageSquare size={17}/>, "Chat")}
         {p.onDuet && !p.localMode && <button className={p.duetActive && p.tab === "chat" ? "nav duet active" : "nav duet"} onClick={() => { p.onDuet!(); p.close(); }} title="Tu asistente personal"><Mascot kind="duet" size={20} still/><span>Mon Duet</span>{p.duetLocked && <span className="nav-pro">Pro</span>}</button>}
-        {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
-        {nav("sandbox", <FlaskConical size={17}/>, "Sandbox de IA")}
+        {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
         {nav("stickys", <Mascot kind="stickys" size={20} still/>, "Mon Stickys")}
         {nav("games", <Gamepad2 size={17}/>, "Juegos del clan")}
         {nav("arduino", <Cpu size={17}/>, "Arduino Local")}
+        {nav("sandbox", <FlaskConical size={17}/>, "Sandbox de IA")}
         {nav("plans", <Crown size={17}/>, "Planes")}
+        {nav("ads", <Megaphone size={17}/>, "Anuncios")}
         {nav("settings", <Settings size={17}/>, "Configuración")}
       </nav>
       {(p.user || p.chats.length > 0) && <div className="history">

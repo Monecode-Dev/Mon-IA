@@ -6,6 +6,7 @@ import PollWidget from "./PollWidget";
 import InteractionCard from "./InteractionCard";
 import type { SpecialInteraction } from "../lib/publicConfig";
 import { plainMath } from "../lib/plainMath";
+import { ChartBlock, SheetTable } from "./ChartBlock";
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [done, setDone] = useState(false);
@@ -34,9 +35,11 @@ export default function Markdown({ text, onAction, onGenerateImage }: { text: st
       a: ({ href, children }) => /^https?:\/\//i.test(href ?? "") ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <>{children}</>,
       img: ({ src, alt }) => /^(https:\/\/|data:image\/(?:png|jpe?g|webp|gif);base64,|\/api\/(?:knowledgeImage|libraryImage)\?id=[A-Za-z0-9_-]+$)/i.test(src ?? "") ? (alt && alt !== "Imagen" ? <span className="kb-figure"><img className="md-image" src={src} alt={alt} loading="lazy"/><span className="kb-caption">{alt}</span></span> : <img className="md-image" src={src} alt={alt ?? "Imagen"} loading="lazy"/>) : null,
       pre: ({ children }) => <>{children}</>,
+      table: ({ children }) => <SheetTable>{children}</SheetTable>,
       code: ({ className, children }) => {
         const code = String(children).replace(/\n$/, "");
         const lang = /language-(\S+)/.exec(className ?? "")?.[1];
+        if (lang === "mon-chart" || lang === "chart") return <ChartBlock raw={code}/>;
         if (lang === "mon-poll") return <PollWidget raw={code} onAction={onAction}/>;
         if (lang === "mon-image") return <MonImageRequest raw={code} onGenerate={onGenerateImage}/>;
         if (lang === "mon-card") {

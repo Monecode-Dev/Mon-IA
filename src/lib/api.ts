@@ -19,7 +19,7 @@ async function headers(stream = false): Promise<Record<string, string>> {
 
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
 /** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
-const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak"]);
+const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge"]);
 async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   let res: Response;
@@ -34,11 +34,21 @@ function fn<I, O>(name: string) {
   return async (data: I) => ({ data: await post<O>(name, data) });
 }
 
+export interface AdItem { id: string; title: string; text: string; imageUrl: string; url: string; cta: string; status?: "pending" | "approved" | "rejected" | "suspended"; createdAtMs?: number; reviewNote?: string; uid?: string; ownerName?: string; ownerEmail?: string; views?: number; clicks?: number }
+export interface JudgeResult { opinions: { id: string; name: string; text: string; score: number | null }[]; verdict: string; cost: number; usage?: UsageSummary }
 export const call = {
   updateProfile: (d: { displayName?: string; username?: string }) => fn<typeof d, { ok: true }>("updateProfile")(d),
   deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
   redeemPromoCode: (code: string) => fn<{ code: string }, { ok: true }>("redeemPromoCode")({ code }),
   getMyUsage: async () => (await fn<Record<string, never>, MyUsage>("getMyUsage")({})).data,
+  judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),
+  requestAd: (d: { title: string; text: string; imageUrl: string; url: string; cta: string }) => post<{ id: string }>("requestAd", d),
+  myAds: () => post<{ ads: AdItem[] }>("myAds", {}),
+  deleteMyAd: (id: string) => post<{ ok: true }>("deleteMyAd", { id }),
+  adminAds: () => post<{ ads: AdItem[] }>("adminAds", {}),
+  reviewAd: (id: string, status: AdItem["status"], note = "") => post<{ ok: true }>("reviewAd", { id, status, note }),
+  publicAds: () => post<{ ads: AdItem[] }>("publicAds", {}),
+  adEvent: (id: string, kind: "view" | "click") => post<{ ok: boolean }>("adEvent", { id, kind }),
   requestFamilyPlan: (d: { plan: string; memberAccounts: string[]; paymentReference: string }) => post<{ id: string }>("requestFamilyPlan", d),
   grantAdminRole: (uid: string) => fn<{ uid: string }, { ok: true }>("grantAdminRole")({ uid }),
   setAdmin: (d: { uid: string; admin: boolean }) => fn<typeof d, { ok: true }>("adminSetAdmin")(d),

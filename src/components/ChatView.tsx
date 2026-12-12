@@ -16,6 +16,8 @@ import Attachments from "./Attachments";
 import VoiceButton from "./VoiceButton";
 import DuetBoard from "./DuetBoard";
 import UsageOrb from "./UsageOrb";
+import JudgePanel from "./JudgePanel";
+import { AdSlot } from "./Ads";
 import { duetAction, hideDuetTags, setDuetChannel } from "../lib/duetBoard";
 
 const SUGGESTIONS: [string, string][] = [
@@ -99,6 +101,7 @@ export default function ChatView(p: Props) {
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [p.messages.length, p.streaming]);
 
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [judgeQ, setJudgeQ] = useState("");
   const [help, setHelp] = useState(false); const [sel, setSel] = useState(0);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4500); return () => clearTimeout(t); }, [toast]);
   const sugg = useMemo(() => suggest(text, { modelo: allowed }), [text, allowed]);
@@ -113,6 +116,12 @@ export default function ChatView(p: Props) {
     if (!c) return false;
     setText("");
     try {
+      if (["judge", "jugde", "juez", "juicio"].includes(c.name)) {
+        if (!c.arg.trim()) throw new Error("Escribe tu idea después de /judge. Ejemplo: /judge abrir una panadería en Villanueva");
+        if (p.localMode) throw new Error("/judge necesita el modo Nube.");
+        if (!p.signedIn) { p.onLogin(); return true; }
+        setJudgeQ(c.arg.trim()); return true;
+      }
       if (!c.def) throw new Error(`«/${c.name}» no es un comando. Escribe /ayuda para ver la lista.`);
       if (c.name === "ayuda") { setHelp(true); return true; }
       if (c.name === "learn") { setText("//learn// "); inputRef.current?.focus(); return true; }
@@ -149,6 +158,9 @@ export default function ChatView(p: Props) {
     if (!ok) { setText(value); setImage(img); } // no perder lo escrito si falló
   }
   const lastAssistant = [...p.messages].reverse().find(m => m.role === "assistant")?.id;
+  const assistantCount = p.messages.filter(m => m.role === "assistant").length;
+  // Anuncios aceptados por el administrador: solo en el plan Gratis y desde la segunda respuesta.
+  const showAds = p.plan === "free" && !p.isAdmin && !p.localMode && assistantCount >= 2;
   const isDuet = p.agent?.id === "monDuet";
   const last = p.messages[p.messages.length - 1];
   const waitingHuman = p.humanActive && last?.role === "user" && !p.sending;
@@ -188,6 +200,7 @@ export default function ChatView(p: Props) {
   const agentBar = p.agent ? <div className="agent-bar"><span>{isDuet ? <Mascot kind="duet" size={18} still/> : p.agent.emoji} Hablando con <b>{p.agent.name}</b>{p.duetChannel ? <> en <b>#{p.duetChannel}</b></> : null}</span>
     <button className="ghost small" onClick={p.onClearAgent} title="Volver a Mon IA normal"><X size={13}/> Salir</button></div> : null;
   const notices = <>{agentBar}
+    {judgeQ && <JudgePanel question={judgeQ} model={p.model} onClose={() => setJudgeQ("")}/>}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
     <ErrorCard error={p.error} onClose={p.clearError} onLogin={p.onLogin} onPlans={p.onUpgrade}
       support={p.uid && !p.localMode ? { area: p.agent?.id === "monDuet" ? "duet" : "chat", chatId: p.chatId ?? undefined } : undefined}
@@ -241,6 +254,7 @@ export default function ChatView(p: Props) {
           {m.role === "assistant" && isDuet && m.duetProposeChannel && <DuetChannelOffer ch={m.duetProposeChannel} onOpen={p.onOpenDuet}/>}
           {m.role === "assistant" && m.id === lastAssistant && isDuet && !!m.duetNext?.length && !p.sending && !p.humanActive && <div className="chips duet-next">{m.duetNext.map(s =>
             <button key={s} className="chip" disabled={p.usage?.level === "out"} onClick={() => void p.onSend(s)}>{s}</button>)}</div>}
+          {m.role === "assistant" && m.id === lastAssistant && showAds && !p.sending && <AdSlot seed={assistantCount}/>}
           {m.role === "user" && findInteractions(m.content, p.interactions).map(rule => <InteractionCard key={`${m.id}-${rule.id}`} rule={rule} onSend={prompt => void p.onSend(prompt)}/>)}
           {editing?.id !== m.id && <div className="msg-actions">
             <button className="ghost small" title="Copiar" aria-label="Copiar" onClick={() => { void navigator.clipboard.writeText(m.content); setCopied(m.id); setTimeout(() => setCopied(""), 1200); }}>

@@ -18,8 +18,6 @@ const STATUS = { pending: "Pendiente de revisión", confirmed: "Confirmado", rej
 
 export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsage }: { user: User | null; activePlan: string; expires?: number; onLogin: () => void; usage?: MyUsage | null; reloadUsage?: () => void }) {
   const [reqs, setReqs] = useState<ManualPaymentRequest[]>([]);
-  const [ref_, setRef] = useState("");
-  const [picked, setPicked] = useState<"pro" | "coding" | "max" | null>(null);
   const [familyPlan, setFamilyPlan] = useState<"pro" | "coding" | "max">("pro");
   const [familyAccounts, setFamilyAccounts] = useState<string[]>([]);
   const [familyRef, setFamilyRef] = useState("");
@@ -40,13 +38,15 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
     if (reqs.some(r => r.isFamily && r.status === "confirmed")) reloadUsage?.();
   }, [reqs, reloadUsage]);
 
-  async function request() {
-    if (!user || !db || !picked) return;
-    const plan = PLANS.find(p => p.id === picked)!;
+  /** Un solo botón: la solicitud llega al panel del creador aunque no escriban nada. La referencia es opcional. */
+  async function request(planId: "pro" | "coding" | "max", reference = "") {
+    if (!user || !db) return;
+    const plan = PLANS.find(p => p.id === planId)!;
+    if (!confirm(`¿Solicitar el plan ${plan.name} (Q${plan.monthlyPriceQ}/mes)? El creador recibirá tu solicitud y te avisaremos cuando la acepte.`)) return;
     setBusy(true); setMsg("");
     try {
-      await addDoc(collection(db, "manualPaymentRequests"), { uid: user.uid, requestedPlan: picked, amountQ: plan.monthlyPriceQ, status: "pending", createdAt: serverTimestamp(), paymentReference: ref_.trim().slice(0, 120) });
-      setMsg("Solicitud enviada. El creador revisará si el pago llegó y activará tu plan."); setPicked(null); setRef("");
+      await addDoc(collection(db, "manualPaymentRequests"), { uid: user.uid, requestedPlan: planId, amountQ: plan.monthlyPriceQ, status: "pending", createdAt: serverTimestamp(), paymentReference: reference.trim().slice(0, 120) });
+      setMsg(`¡Solicitud del plan ${plan.name} enviada! El creador la verá en su panel. Te llegará una notificación cuando la acepte.`);
     } catch { setMsg("No se pudo enviar la solicitud. Revisa tu conexión."); } finally { setBusy(false); }
   }
   async function redeem() {
@@ -54,7 +54,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
     try { await call.redeemPromoCode(code); setMsg("¡Código canjeado! Tu plan ya está activo."); setCode(""); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
   }
   async function requestFamily() {
-    if (!user || !familyRef.trim()) return;
+    if (!user) return;
     setBusy(true); setMsg("");
     try {
       await call.requestFamilyPlan({ plan: familyPlan, memberAccounts: familyAccounts.map(id => id.trim()).filter(Boolean), paymentReference: familyRef.trim().slice(0, 120) });
@@ -90,9 +90,9 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
           ))}</div>
         {!familyActive && familyAccounts.length < 3 && <button className="ghost small family-add" onClick={() => setFamilyAccounts(current => [...current, ""])}><Plus size={14}/> Agregar cuenta ({familyAccounts.length}/3)</button>}
         {user && <p className="tiny muted family-own-uid">UID titular: <code>{user.uid}</code> <button className="ghost small" onClick={() => { void navigator.clipboard.writeText(user.uid); setMsg("UID copiado."); }}><Copy size={12}/> Copiar</button></p>}
-        <label className="field">Referencia del pago<input value={familyRef} onChange={e => setFamilyRef(e.target.value)} maxLength={120} placeholder="Número de boleta o referencia"/></label>
+        <label className="field">Referencia del pago (opcional)<input value={familyRef} onChange={e => setFamilyRef(e.target.value)} maxLength={120} placeholder="Número de boleta o referencia"/></label>
         <div className="row between"><span className="muted tiny">Q{PLANS.find(p => p.id === familyPlan)?.monthlyPriceQ}/mes · titular + {familyAccounts.filter(x => x.trim()).length} cuenta(s)</span>
-          <button className="primary" disabled={!user || busy || hasPending || !familyRef.trim()} onClick={() => void requestFamily()}>{hasPending ? "Hay una solicitud pendiente" : "Solicitar Plan Familiar"}</button></div>
+          <button className="primary" disabled={!user || busy || hasPending} onClick={() => void requestFamily()}>{hasPending ? "Hay una solicitud pendiente" : "Solicitar Plan Familiar"}</button></div>
         </div>
       </div>}
     </div>
@@ -102,13 +102,9 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
       {p.id === "free" ? <button className="secondary full" disabled>{activePlan === "free" ? "Plan actual" : "Incluido"}</button>
         : familyActive ? <button className="secondary full" disabled>Incluido en Plan Familiar</button>
         : ORDER.indexOf(p.id) <= ORDER.indexOf(activePlan as (typeof ORDER)[number]) && p.id === activePlan ? <button className="secondary full" disabled>Plan actual</button>
-        : <button className="secondary full" disabled={!user || hasPending} onClick={() => setPicked(p.id as "pro")}>{hasPending ? "Hay una solicitud pendiente" : "Solicitar acceso"}</button>}
+        : <button className="primary full" disabled={!user || hasPending || busy} onClick={() => void request(p.id as "pro")}>{hasPending ? "Solicitud enviada, en revisión" : "Solicitar este plan"}</button>}
     </article>)}</div>
     {!user && <p className="muted tiny">Inicia sesión para solicitar un plan. <button className="link" onClick={onLogin}>Continuar con Google</button></p>}
-    {picked && user && <div className="panel"><h3>Pago manual: plan {PLANS.find(p => p.id === picked)?.name} (Q{PLANS.find(p => p.id === picked)?.monthlyPriceQ})</h3>
-      <p className="muted tiny">Realiza tu pago como te indique el creador y escribe aquí tu referencia (número de boleta, nombre del depositante, etc.). Una captura por sí sola no activa el plan: el creador confirma que el dinero llegó.</p>
-      <input value={ref_} onChange={e => setRef(e.target.value)} maxLength={120} placeholder="Referencia del pago" aria-label="Referencia del pago"/>
-      <div className="row"><button className="primary" disabled={busy || !ref_.trim()} onClick={() => void request()}>Enviar solicitud</button><button className="ghost" onClick={() => setPicked(null)}>Cancelar</button></div></div>}
     {user && <div className="panel"><h3>¿Tienes un código promocional?</h3>
       <div className="row"><input value={code} onChange={e => setCode(e.target.value)} placeholder="CÓDIGO" aria-label="Código promocional"/><button className="secondary" disabled={busy || !code.trim()} onClick={() => void redeem()}>Canjear</button></div></div>}
     {msg && <div className="notice">{msg}</div>}
@@ -119,7 +115,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
 }
 
 const ACCENTS: [string, string, string][] = [["mon", "Azul Mon", "#2a8cff"], ["cian", "Cian", "#00a9c9"], ["violeta", "Violeta", "#7c5cff"], ["verde", "Verde", "#10a36b"], ["rosa", "Rosa", "#e03d8f"], ["naranja", "Naranja", "#e8700f"]];
-type Prefs = { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" };
+type Prefs = { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; design?: "clasico" | "moderno" | "suave" | "aurora" | "terminal"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" };
 const FURS = [["blanco", "Blanco"], ["beige", "Beige"], ["chocolate", "Chocolate"]] as const;
 
 export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, usage, reloadUsage, isAdmin, aiMode, setAiMode }: {
@@ -177,6 +173,9 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
       <div className="field">Color</div>
       <div className="swatches" role="group" aria-label="Color de acento">{ACCENTS.map(([id, name, hex]) =>
         <button key={id} className={`swatch${prefs.accent === id ? " on" : ""}`} style={{ background: hex }} title={name} aria-label={name} aria-pressed={prefs.accent === id} onClick={() => setPrefs({ accent: id })}/>)}</div>
+      <div className="field">Diseño</div>
+      <div className="design-pick" role="group" aria-label="Diseño">{([["clasico", "Clásico", "El de siempre"], ["moderno", "Moderno", "Vidrio y esquinas suaves"], ["suave", "Suave", "Colores pastel y amables"], ["aurora", "Aurora", "Degradados de colores"], ["terminal", "Terminal", "Estilo consola neón"]] as const).map(([v, l, d]) =>
+        <button key={v} className={`design-card d-${v}${(prefs.design ?? "clasico") === v ? " on" : ""}`} aria-pressed={(prefs.design ?? "clasico") === v} onClick={() => setPrefs({ design: v })}><span className="design-swatch"/><b>{l}</b><small>{d}</small></button>)}</div>
       <div className="field">Fondo</div>
       <div className="seg" role="group" aria-label="Fondo">{([["on", "Futurista"], ["grid-neon", "Cuadrícula neón"], ["neon", "Bordes neón"], ["off", "Liso"]] as const).map(([v, l]) =>
         <button key={v} className={prefs.fx === v ? "on" : ""} onClick={() => setPrefs({ fx: v })}>{l}</button>)}</div>

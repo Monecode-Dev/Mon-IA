@@ -24,6 +24,8 @@ import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validT
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
+import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
+import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -681,8 +683,7 @@ export const requestFamilyPlan = onCall(async request => {
   if (isGuest(request)) throw new HttpsError("permission-denied", "Inicia sesión con Google para solicitar un plan familiar.");
   const plan = request.data?.plan;
   if (!isPlanId(plan) || plan === "free") throw new HttpsError("invalid-argument", "Selecciona un plan de pago.");
-  const reference = str(request.data?.paymentReference, 120);
-  if (!reference) throw new HttpsError("invalid-argument", "Escribe la referencia del pago.");
+  const reference = str(request.data?.paymentReference, 120); // opcional: la solicitud llega al panel aunque no escriban nada
   const familyUids = await resolveFamilyMemberUids(uid, request.data?.memberAccounts ?? request.data?.memberUids, async email => {
     try { return (await adminAuth.getUserByEmail(email)).uid; }
     catch (error) {
@@ -730,6 +731,111 @@ export const requestFamilyPlan = onCall(async request => {
     createdAt: FieldValue.serverTimestamp(), paymentReference: reference, isFamily: true, familyUids
   });
   return { id: ref.id };
+});
+
+/** /judge: 5 Mons opinan por separado y un juez califica sin saber quién dijo qué. Gasta 6 mensajes del plan. */
+export const judge = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  const cfg = await appConfig();
+  if (cfg.maintenance.active && request.auth?.token.admin !== true) throw new HttpsError("unavailable", cfg.maintenance.message, { kind: "maintenance" });
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para usar /judge.", { kind: "login_required" });
+  const question = str(request.data?.question, 4000);
+  if (question.length < 4) throw new HttpsError("invalid-argument", "Escribe tu idea o pregunta después de /judge.");
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const plan = userPlanOf(u, nowMs);
+  const usageUid = familyUsageUid(uid, u, nowMs);
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  const planModels = modelsForPlan(access.plan);
+  const wanted = str(request.data?.model, 60);
+  const model = planModels.includes(wanted) && wanted !== "Mon-2.4-Picture" ? wanted : DEFAULT_MODEL;
+  let reserved = 0; let last: Awaited<ReturnType<typeof reserveUserMessage>> | null = null;
+  const refundAll = async () => { for (let i = 0; i < reserved; i++) await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined); };
+  for (let i = 0; i < JUDGE_COST; i++) {
+    const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+    if (!r.ok) { await refundAll(); throw new HttpsError("resource-exhausted", `/judge necesita ${JUDGE_COST} mensajes y ya no te alcanzan por ahora.`, { kind: "user_limit", retryAtMs: r.retryAtMs ?? null }); }
+    reserved++; last = r;
+  }
+  const maxTokens = Math.min(900, access.limits.maxOutputTokens);
+  const fallbackModels = planModels.filter(m => m !== "Mon-2.4-Picture");
+  try {
+    const opinions = await Promise.all(JUDGE_ROLES.map(role => runRoutes({ model, maxTokens, fallbackModels,
+      messages: [{ role: "system", content: roleSystem(role) }, { role: "user", content: question }] }).then(r => r.answer.trim())));
+    const order = shuffleOrder(JUDGE_ROLES.length, nowMs);
+    const verdict = (await runRoutes({ model, maxTokens: Math.min(1100, access.limits.maxOutputTokens), fallbackModels,
+      messages: [{ role: "system", content: JUDGE_SYSTEM }, { role: "user", content: judgePrompt(question, opinions, order) }] })).answer.trim();
+    const scores = parseScores(verdict, order);
+    return {
+      opinions: JUDGE_ROLES.map((role, i) => ({ id: role.id, name: role.name, text: opinions[i], score: scores[i] })),
+      verdict, cost: JUDGE_COST,
+      ...(last ? { usage: usageSummary(access.limits, last.day, last.month, access.unlimited, nowMs) } : {})
+    };
+  } catch (e) {
+    await refundAll();
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("unavailable", "Los Mons no pudieron responder ahora. No se gastaron tus mensajes; inténtalo de nuevo.");
+  }
+});
+
+// ---------- Anuncios ----------
+const adOut = (id: string, a: FirebaseFirestore.DocumentData, withOwner = false) => ({
+  id, title: String(a.title ?? ""), text: String(a.text ?? ""), imageUrl: String(a.imageUrl ?? ""), url: String(a.url ?? ""), cta: String(a.cta ?? ""),
+  status: String(a.status ?? "pending"), createdAtMs: tsMs(a.createdAt) ?? 0, reviewNote: String(a.reviewNote ?? ""),
+  ...(withOwner ? { uid: String(a.uid ?? ""), ownerName: String(a.ownerName ?? ""), ownerEmail: String(a.ownerEmail ?? "") } : {})
+});
+export const requestAd = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("permission-denied", "Inicia sesión con Google para solicitar un anuncio.");
+  const input = cleanAdInput(request.data);
+  if (typeof input === "string") throw new HttpsError("invalid-argument", input);
+  const mine = await db.collection("ads").where("uid", "==", uid).limit(30).get();
+  if (mine.docs.filter(d => d.get("status") === "pending").length >= MAX_PENDING_ADS) throw new HttpsError("resource-exhausted", `Ya tienes ${MAX_PENDING_ADS} anuncios esperando revisión.`);
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const ref = await db.collection("ads").add({ ...input, uid, ownerName: str(u.displayName, 80), ownerEmail: str(u.email, 120), status: "pending", createdAt: FieldValue.serverTimestamp(), views: 0, clicks: 0 });
+  return { id: ref.id };
+});
+export const myAds = onCall(async request => {
+  const uid = requireAuth(request);
+  const snap = await db.collection("ads").where("uid", "==", uid).limit(30).get();
+  return { ads: snap.docs.map(d => adOut(d.id, d.data())).sort((a, b) => b.createdAtMs - a.createdAtMs) };
+});
+export const deleteMyAd = onCall(async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40);
+  const ref = db.doc(`ads/${id}`); const snap = await ref.get();
+  if (!snap.exists || snap.get("uid") !== uid) throw new HttpsError("not-found", "No encontramos ese anuncio.");
+  await ref.delete(); return { ok: true };
+});
+export const adminAds = onCall(async request => {
+  requireAdminClaim(request);
+  const snap = await db.collection("ads").orderBy("createdAt", "desc").limit(100).get();
+  return { ads: snap.docs.map(d => ({ ...adOut(d.id, d.data(), true), views: Number(d.get("views") ?? 0), clicks: Number(d.get("clicks") ?? 0) })) };
+});
+export const reviewAd = onCall(async request => {
+  const admin = requireAdminClaim(request);
+  const id = str(request.data?.id, 40); const status = request.data?.status;
+  if (!id || !isAdStatus(status)) throw new HttpsError("invalid-argument", "Decisión no válida.");
+  const ref = db.doc(`ads/${id}`);
+  if (!(await ref.get()).exists) throw new HttpsError("not-found", "Ese anuncio ya no existe.");
+  await ref.update({ status, reviewNote: str(request.data?.note, 200), reviewedBy: admin, reviewedAt: FieldValue.serverTimestamp() });
+  return { ok: true };
+});
+/** Anuncios aceptados (solo se muestran a quien usa el plan Gratis; el cliente lo decide con su plan). */
+export const publicAds = onCall(async () => {
+  const ads = await cached("publicAds", 60_000, async () => {
+    const snap = await db.collection("ads").where("status", "==", "approved").limit(20).get();
+    return snap.docs.map(d => adOut(d.id, d.data()));
+  });
+  return { ads: ads.map(a => ({ id: a.id, title: a.title, text: a.text, imageUrl: a.imageUrl, url: a.url, cta: a.cta })) };
+});
+export const adEvent = onCall(async request => {
+  const id = str(request.data?.id, 40); const kind = request.data?.kind === "click" ? "clicks" : "views";
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return { ok: false };
+  await db.doc(`ads/${id}`).update({ [kind]: FieldValue.increment(1) }).catch(() => undefined);
+  return { ok: true };
 });
 
 export const deleteChat = onCall(async request => {
