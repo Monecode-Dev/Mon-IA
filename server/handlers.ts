@@ -1088,9 +1088,35 @@ const VIDEO_SYSTEM = `Eres el director de animación de Mon Videos. Respondes SO
 La función se llama una vez por cuadro con (ctx, t, W, H, rand): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), y rand(n) da un número pseudoaleatorio estable entre 0 y 1 para el entero n.
 Dibuja el cuadro COMPLETO cada vez (empieza pintando todo el fondo). Haz una escena cinematográfica, bonita y llena de detalle que cuente lo que pide la persona: cielo o fondo con degradados, varias capas con paralaje, personajes u objetos dibujados con formas (arcos, curvas bezier, elipses), sombras suaves, luces, partículas y movimiento de cámara suave (paneo o zoom con ctx.save/translate/scale/restore). Si pide 3D, simula profundidad con perspectiva, tamaños que cambian con la distancia y sombreado.
 Usa solo matemáticas y la API de canvas 2D. No uses fetch, import, document, window, eval, setTimeout, imágenes externas ni texto visible salvo que lo pidan. Todo debe moverse de forma fluida y continua durante los 8 segundos. Escala todo con W y H para que funcione en horizontal y en vertical. No guardes estado entre cuadros: todo depende de t.`;
+const MUSIC_INSTRUMENTS = ["piano", "epiano", "guitar", "eguitar", "bass", "strings", "violin", "cello", "pizzicato", "marimba", "vibraphone", "harp", "flute", "trumpet", "sax", "brass", "choir", "pad", "organ", "accordion", "bell", "synth", "timpani", "drums"];
+const MUSIC_GUIDE = `Instrumentos disponibles (todos suenan a instrumentos reales grabados): piano, epiano (piano eléctrico), guitar (guitarra acústica), eguitar (guitarra eléctrica limpia), bass (bajo eléctrico), strings (orquesta de cuerdas), violin, cello, pizzicato (cuerdas pellizcadas), marimba, vibraphone, harp (arpa), flute (flauta), trumpet (trompeta), sax (saxofón), brass (sección de metales), choir (coro), pad (fondo suave), organ (órgano), accordion (acordeón), bell (campanitas), synth (sintetizador moderno), timpani (timbales de orquesta), drums (batería).
+En "drums" usa 36 bombo, 38 caja, 37 aro, 39 palmada, 42 platillo cerrado, 46 platillo abierto, 49 crash, 51 ride, 41 43 45 47 48 50 toms, 54 pandereta, 70 maracas.
+Elige instrumentos que encajen con el género: marimba guatemalteca con marimba, bass y algo de percusión; cumbia con accordion, guitar, bass, drums (maracas 70 y güiro); pop con piano o eguitar, bass, drums, synth; épico o de película con strings, brass, choir, timpani y cello; balada con piano, strings y guitar; jazz con piano, bass, sax, trumpet y drums con ride; relajante con pad, harp, epiano y flute; navidad con bell, strings, choir y piano. No hagas música de 8 bits ni de videojuego antiguo salvo que lo pidan.
+Toca como músico: acordes con voces en registro medio (MIDI 48 a 72), bajo en registro grave (MIDI 28 a 48), melodía en registro medio-alto (MIDI 60 a 86), intensidades variadas (0.5 a 0.95) para que suene humano, notas largas en cuerdas, coro, pad y metales.`;
 const MUSIC_SYSTEM = `Eres el compositor de Mon Música. Respondes SOLO con un objeto JSON válido, sin explicación ni bloques de código, con esta forma:
-{"title":"nombre corto","bpm":número entre 60 y 170,"bars":número de compases de 4/4 entre 12 y 32,"tracks":[{"instrument":"piano|marimba|pluck|bass|lead|pad|strings|bell|drums","volume":0.1 a 1,"loop":beats que dura el patrón (4, 8 o 16) o 0 si no se repite,"notes":[[inicio_en_beats,duración_en_beats,nota_midi,intensidad_0_a_1],...]}]}
-Compón una pieza completa y musical que siga lo que pide la persona (género, ánimo, instrumentos): progresión de acordes clara, bajo, melodía con frases que respondan, y batería si el género la usa. Usa entre 3 y 6 pistas. En "drums" usa 36 bombo, 38 caja, 42 platillo cerrado, 46 platillo abierto, 49 crash. Usa "loop" para patrones que se repiten (batería, bajo o acordes) y escribe la melodía completa sin loop. Para marimba guatemalteca usa "marimba". Máximo 700 notas en total. Notas MIDI entre 28 y 96.`;
+{"title":"nombre corto","bpm":número entre 60 y 170,"bars":número de compases de 4/4 entre 12 y 32,"tracks":[{"instrument":"uno de los instrumentos disponibles","volume":0.1 a 1,"loop":beats que dura el patrón (4, 8 o 16) o 0 si no se repite,"notes":[[inicio_en_beats,duración_en_beats,nota_midi,intensidad_0_a_1],...]}]}
+Compón una pieza completa y musical que siga lo que pide la persona (género, ánimo, instrumentos): introducción, progresión de acordes clara, bajo, melodía con frases que respondan, y batería si el género la usa. Usa entre 3 y 7 pistas. Usa "loop" para patrones que se repiten (batería, bajo o acordes) y escribe la melodía completa sin loop. Máximo 800 notas en total.
+${MUSIC_GUIDE}`;
+const SOUNDTRACK_SYSTEM = `Eres el diseñador de sonido de Mon Videos. Para un video de 8 segundos escribes la música de fondo y los efectos de sonido. Respondes SOLO con un objeto JSON válido, sin explicación ni bloques de código, con esta forma:
+{"music":{"bpm":número entre 60 y 160,"bars":compases de 4/4 que cubran 8 segundos o un poco más,"tracks":[{"instrument":"uno de los instrumentos disponibles","volume":0.1 a 1,"loop":4, 8 o 16 beats, o 0,"notes":[[inicio_en_beats,duración_en_beats,nota_midi,intensidad_0_a_1],...]}]},"sfx":[{"t":segundo en que empieza (0 a 8),"d":duración en segundos,"type":"tipo","vol":0.1 a 1}]}
+La música es de fondo y bien hecha, como la de un tráiler o un comercial: 2 a 4 pistas con instrumentos reales que encajen con la escena, con un final que cierre en el segundo 8. Máximo 250 notas.
+Los efectos siguen lo que pasa en la escena, en el momento en que pasa. Tipos: whoosh (movimiento rápido), boom (golpe o explosión), thunder (trueno), rumble (temblor grave), hum (motor o nave), wind (viento), rain (lluvia), waves (mar o agua), splash (algo cae al agua), fire (fuego), sparkle (magia o brillos), birds (pájaros), laser, pop, click, step (pasos), rise (algo que sube o crece), chime (campanita de logro). Usa entre 2 y 8 efectos, con sonidos de ambiente largos (viento, lluvia, mar, motor) y golpes cortos en los momentos clave.
+${MUSIC_GUIDE}`;
+const SFX_TYPES = ["whoosh", "boom", "explosion", "thunder", "rumble", "hum", "engine", "wind", "rain", "waves", "water", "splash", "crackle", "fire", "sparkle", "magic", "chirp", "birds", "laser", "pop", "click", "step", "rise", "chime", "ding"];
+function parseSoundtrack(a: string) {
+  const t = cleanAnswer(a); const i = t.indexOf("{"); const j = t.lastIndexOf("}");
+  if (i < 0 || j <= i) return null;
+  try {
+    const o = JSON.parse(t.slice(i, j + 1)) as { music?: unknown; sfx?: unknown };
+    const music = o.music ? parseScore(JSON.stringify(o.music)) : null;
+    const sfx = (Array.isArray(o.sfx) ? o.sfx : []).slice(0, 16).map((x: { t?: unknown; d?: unknown; type?: unknown; vol?: unknown }) => ({
+      t: Math.min(8, Math.max(0, Number(x?.t) || 0)), d: Math.min(8, Math.max(0.05, Number(x?.d) || 0.5)),
+      type: SFX_TYPES.includes(String(x?.type)) ? String(x.type) : "", vol: Math.min(1, Math.max(0.05, Number(x?.vol) || 0.6))
+    })).filter(x => x.type);
+    if (!music && !sfx.length) return null;
+    return { music, sfx };
+  } catch { return null; }
+}
 function cleanAnswer(a: string) { return a.replace(/^\s*```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim(); }
 function parseScore(a: string) {
   const t = cleanAnswer(a); const i = t.indexOf("{"); const j = t.lastIndexOf("}");
@@ -1098,7 +1124,7 @@ function parseScore(a: string) {
   try {
     const o = JSON.parse(t.slice(i, j + 1)) as { title?: unknown; bpm?: unknown; bars?: unknown; tracks?: unknown };
     const bpm = Math.min(180, Math.max(50, Number(o.bpm) || 100)); const bars = Math.min(40, Math.max(4, Math.round(Number(o.bars) || 16)));
-    const INSTR = ["piano", "marimba", "pluck", "bass", "lead", "pad", "strings", "bell", "drums"];
+    const INSTR = [...MUSIC_INSTRUMENTS, "pluck", "lead"];
     const tracks = (Array.isArray(o.tracks) ? o.tracks : []).slice(0, 8).map((x: { instrument?: unknown; volume?: unknown; loop?: unknown; notes?: unknown }) => ({
       instrument: INSTR.includes(String(x?.instrument)) ? String(x.instrument) : "piano",
       volume: Math.min(1, Math.max(0.05, Number(x?.volume) || 0.6)),
@@ -1132,12 +1158,19 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
       : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`);
     const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask }];
     const tools3d = (await mediaSettings()).tools.model3d;
-    const run = () => runRoutes({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens: Math.min(8000, Math.max(3000, access.limits.maxOutputTokens)), messages, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
+    const routeOpts = (msgs: ChatMsg[], maxTokens: number) => ({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens, messages: msgs, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
+    const run = () => runRoutes(routeOpts(messages, Math.min(8000, Math.max(3000, access.limits.maxOutputTokens))));
+    // La música y los efectos del video se escriben al mismo tiempo que la escena. Si no llegan a tiempo, el video sale igual.
+    const scene = str(request.data?.scene, 1500) || prompt;
+    const soundP = kind === "video" ? Promise.race([
+      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
+      new Promise<null>(res => setTimeout(() => res(null), 40000))
+    ]) : Promise.resolve(null);
     for (let attempt = 0; attempt < 2; attempt++) {
       const { answer } = await run();
       if (kind === "video") {
         const code = cleanAnswer(answer);
-        if (/ctx\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", code); return { code, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) }; } catch { /* reintenta */ } }
+        if (/ctx\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", code); const sound = await soundP; return { code, sound, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) }; } catch { /* reintenta */ } }
       } else {
         const score = parseScore(answer);
         if (score) return { score, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };

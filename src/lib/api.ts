@@ -53,7 +53,7 @@ export const call = {
   myMedia: () => post<{ items: MediaJob[] }>("myMedia", {}),
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
-  studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean } = {}) => post<{ code?: string; score?: Score; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
+  studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean; scene?: string } = {}) => post<{ code?: string; score?: Score; sound?: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
   model3d: (prompt: string, previous?: string, image?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous, ...(image ? { image } : {}) }),
   judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),
   research: (question: string) => post<ResearchResult>("research", { question }),

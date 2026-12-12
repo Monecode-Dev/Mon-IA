@@ -1,0 +1,8 @@
+Sonidos de instrumentos de Mon Música
+
+Muestras tomadas del banco de sonidos FluidR3 GM, de Frank Wen,
+con licencia Creative Commons Atribución 3.0 (CC BY 3.0):
+https://creativecommons.org/licenses/by/3.0/
+
+Fuente: https://github.com/gleitz/midi-js-soundfonts (carpeta FluidR3_GM).
+Las muestras se recortaron a una nota cada cuatro semitonos.

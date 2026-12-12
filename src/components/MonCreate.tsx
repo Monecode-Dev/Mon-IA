@@ -4,7 +4,7 @@ import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import VoiceButton from "./VoiceButton";
 import { call, type MediaKind, type Score } from "../lib/api";
-import { renderScore, videoRecorderHtml } from "../lib/studioEngine";
+import { renderScore, renderSoundtrack, videoMimeWithAudio, videoRecorderHtml, type Soundtrack } from "../lib/studioEngine";
 
 const SECONDS = 8;
 const IDEAS: Record<MediaKind, string[]> = {
@@ -48,41 +48,97 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
   const [items, setItems] = useState<Item[]>([]); const [editing, setEditing] = useState<Item | null>(null);
   const [rec, setRec] = useState<{ html: string; vertical: boolean } | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const audioRef = useRef<AudioContext | null>(null);
   const urls = useRef(new Map<string, string>());
   const urlOf = (x: Item) => { let u = urls.current.get(x.id); if (!u) { u = URL.createObjectURL(x.blob); urls.current.set(x.id, u); } return u; };
   useEffect(() => { void loadItems(kind).then(setItems); const map = urls.current; return () => { map.forEach(u => URL.revokeObjectURL(u)); map.clear(); }; }, [kind]);
 
-  /** Graba la escena en el iframe aislado y devuelve el video. */
-  const record = (code: string, vert: boolean) => new Promise<{ blob: Blob; mime: string }>((resolve, reject) => {
+  /** Graba la escena en el iframe aislado y devuelve el video. Con sonido, la app recibe cada cuadro y lo graba junto con el audio. */
+  const record = (code: string, vert: boolean, snd: { ac: AudioContext; buf: AudioBuffer } | null) => new Promise<{ blob: Blob; mime: string }>((resolve, reject) => {
     const W = vert ? 720 : 1280; const H = vert ? 1280 : 720;
+    let relay = !!snd && typeof createImageBitmap === "function" && typeof MediaRecorder !== "undefined";
+    let canvas: HTMLCanvasElement | null = null; let c2: CanvasRenderingContext2D | null = null;
+    let recorder: MediaRecorder | null = null; let src: AudioBufferSourceNode | null = null; let tracks: MediaStreamTrack[] = [];
+    let finished = false;
+    const finish = (fn: () => void) => { if (finished) return; finished = true; cleanup(); fn(); };
+    const fail = (message: string) => finish(() => reject(new Error(message)));
+    const startRelay = () => {
+      if (!snd) return false;
+      try {
+        canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
+        canvas.style.cssText = "position:fixed;left:-9999px;top:0;width:4px;height:4px;opacity:0;pointer-events:none";
+        document.body.appendChild(canvas);
+        c2 = canvas.getContext("2d"); if (!c2 || typeof canvas.captureStream !== "function") return false;
+        c2.fillStyle = "#000"; c2.fillRect(0, 0, W, H);
+        const vs = canvas.captureStream(30);
+        const dest = snd.ac.createMediaStreamDestination();
+        src = snd.ac.createBufferSource(); src.buffer = snd.buf; src.connect(dest);
+        tracks = [...vs.getVideoTracks(), ...dest.stream.getAudioTracks()];
+        const mime = videoMimeWithAudio();
+        const opts: MediaRecorderOptions = { videoBitsPerSecond: 6000000, audioBitsPerSecond: 160000 }; if (mime) opts.mimeType = mime;
+        const r = new MediaRecorder(new MediaStream(tracks), opts); const chunks: Blob[] = [];
+        r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+        r.onstop = () => { const type = (r.mimeType || mime || "video/webm").split(";")[0]; finish(() => resolve({ blob: new Blob(chunks, { type }), mime: type })); };
+        r.onerror = () => fail("No se pudo crear el video. Inténtalo de nuevo.");
+        r.start(500); src.start(); recorder = r;
+        return true;
+      } catch { teardownRelay(); return false; }
+    };
+    const teardownRelay = () => {
+      try { src?.stop(); } catch { /* ya terminó */ }
+      try { src?.disconnect(); } catch { /* nada */ }
+      tracks.forEach(t => { try { t.stop(); } catch { /* nada */ } });
+      canvas?.remove(); canvas = null; c2 = null; src = null; tracks = [];
+    };
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frameRef.current?.contentWindow || !e.data || e.data.monStudio !== 1) return;
-      if (e.data.type === "progress") setBusy(`Creando tu video… ${Math.min(99, Math.round((Number(e.data.t) + 1) / SECONDS * 100))}%`);
-      else if (e.data.type === "done") { cleanup(); resolve({ blob: e.data.blob as Blob, mime: String(e.data.mime) }); }
-      else if (e.data.type === "error") { cleanup(); reject(new Error(e.data.message === "recorder" ? "Este navegador no puede crear videos. Prueba con Chrome, Edge o Safari actualizado." : "No se pudo crear el video. Prueba con otra descripción.")); }
+      const d = e.data as { type: string; t?: number; blob?: Blob; mime?: string; message?: string; bmp?: ImageBitmap; bad?: boolean };
+      if (d.type === "frame") { if (d.bmp) { try { c2?.drawImage(d.bmp, 0, 0, W, H); } catch { /* cuadro perdido */ } d.bmp.close(); } }
+      else if (d.type === "ready") {
+        if (relay && startRelay()) frameRef.current?.contentWindow?.postMessage({ monStudio: 1, type: "go" }, "*");
+        else { relay = false; teardownRelay(); setRec({ html: videoRecorderHtml(code, W, H, SECONDS, false), vertical: vert }); }
+      }
+      else if (d.type === "progress") setBusy(`Creando tu video… ${Math.min(99, Math.round((Number(d.t) + 1) / SECONDS * 100))}%`);
+      else if (d.type === "end") { if (d.bad) fail("No se pudo crear el video. Prueba con otra descripción."); else setTimeout(() => { try { recorder?.stop(); } catch { fail("No se pudo crear el video. Inténtalo de nuevo."); } }, 150); }
+      else if (d.type === "done") finish(() => resolve({ blob: d.blob as Blob, mime: String(d.mime) }));
+      else if (d.type === "error") fail(d.message === "recorder" ? "Este navegador no puede crear videos. Prueba con Chrome, Edge o Safari actualizado." : "No se pudo crear el video. Prueba con otra descripción.");
     };
-    const timer = setTimeout(() => { cleanup(); reject(new Error("El video tardó demasiado. Inténtalo de nuevo.")); }, (SECONDS + 25) * 1000);
-    const cleanup = () => { clearTimeout(timer); window.removeEventListener("message", onMsg); setRec(null); };
+    const timer = setTimeout(() => fail("El video tardó demasiado. Inténtalo de nuevo."), (SECONDS + 30) * 1000);
+    const cleanup = () => { clearTimeout(timer); window.removeEventListener("message", onMsg); teardownRelay(); setRec(null); };
     window.addEventListener("message", onMsg);
-    setRec({ html: videoRecorderHtml(code, W, H, SECONDS), vertical: vert });
+    setRec({ html: videoRecorderHtml(code, W, H, SECONDS, relay), vertical: vert });
   });
 
   const create = async () => {
     const p = prompt.trim(); if (p.length < 4 || busy) return;
     setError(null); setBusy(kind === "video" ? "Preparando la escena…" : "Componiendo tu canción…");
+    // El sonido del video se prepara aquí, dentro del toque, para que el teléfono lo permita.
+    let ac: AudioContext | null = null;
+    if (kind === "video") {
+      try {
+        const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AC) { ac = audioRef.current ?? new AC(); audioRef.current = ac; void ac.resume().catch(() => undefined); }
+      } catch { ac = null; }
+    }
     try {
       const vert = editing ? editing.vertical === true : vertical;
-      const res = await call.studioCompose(kind, p, { previous: editing?.source, vertical: vert });
+      const scene = editing ? `${editing.prompt}. Cambio: ${p}` : p;
+      const res = await call.studioCompose(kind, p, { previous: editing?.source, vertical: vert, scene });
       let item: Item;
       const base = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, prompt: editing ? `${editing.prompt} · ${p}` : p, createdAt: Date.now() };
       if (kind === "video") {
         if (!res.code) throw new Error("No se pudo crear el video. Prueba con otra descripción.");
+        let snd: { ac: AudioContext; buf: AudioBuffer } | null = null;
+        if (res.sound && ac) {
+          setBusy("Preparando el sonido…");
+          try { if (ac.state !== "running") await ac.resume(); const buf = await renderSoundtrack(res.sound as Soundtrack, SECONDS); if (ac.state === "running") snd = { ac, buf }; } catch { snd = null; }
+        }
         setBusy("Creando tu video… 0%");
-        const v = await record(res.code, vert);
+        const v = await record(res.code, vert, snd);
         item = { ...base, blob: v.blob, mime: v.mime, source: res.code, vertical: vert };
       } else {
         if (!res.score) throw new Error("No se pudo crear la canción. Prueba con otra descripción.");
-        setBusy("Grabando tu canción…");
+        setBusy("Tocando tu canción con los instrumentos…");
         const a = await renderScore(res.score as Score);
         item = { ...base, blob: a.blob, mime: "audio/wav", source: JSON.stringify(res.score) };
       }
@@ -112,7 +168,7 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
         <button className="primary" disabled={!!busy || prompt.trim().length < 4} onClick={() => void create()}>{editing ? <Wand2 size={15}/> : <Sparkles size={15}/>} {busy ? "Creando…" : editing ? "Aplicar cambios" : t.button}</button>
       </div>
       <div className="studio-ideas">{(editing ? EDIT_IDEAS[kind] : IDEAS[kind]).map(i => <button key={i} className="chip" onClick={() => setPrompt(i)}>{i}</button>)}</div>
-      <p className="tiny muted">{kind === "video" ? `Cada video dura ${SECONDS} segundos y tarda menos de un minuto. Quédate en esta pantalla mientras se crea.` : "Cada canción tarda menos de un minuto."} Lo que creas se guarda en este dispositivo.</p>
+      <p className="tiny muted">{kind === "video" ? `Cada video dura ${SECONDS} segundos y tarda menos de un minuto. Quédate en esta pantalla mientras se crea.` : "Cada canción tarda menos de un minuto."} Lo que creas se guarda en este dispositivo.{kind === "music" && <> Instrumentos grabados del banco FluidR3 GM de Frank Wen (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC BY 3.0</a>).</>}</p>
     </div>
     {busy && <div className={`panel studio-busy${rec ? " recording" : ""}`}>
       <div className="studio-wait"><Mascot kind={kind} size={40} busy/> {busy}</div>
