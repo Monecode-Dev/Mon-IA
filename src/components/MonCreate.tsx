@@ -59,7 +59,7 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
     let relay = !!snd && typeof createImageBitmap === "function" && typeof MediaRecorder !== "undefined";
     let canvas: HTMLCanvasElement | null = null; let c2: CanvasRenderingContext2D | null = null;
     let recorder: MediaRecorder | null = null; let src: AudioBufferSourceNode | null = null; let tracks: MediaStreamTrack[] = [];
-    let finished = false;
+    let finished = false; let started = false;
     const finish = (fn: () => void) => { if (finished) return; finished = true; cleanup(); fn(); };
     const fail = (message: string) => finish(() => reject(new Error(message)));
     const startRelay = () => {
@@ -80,7 +80,7 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
         r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
         r.onstop = () => { const type = (r.mimeType || mime || "video/webm").split(";")[0]; finish(() => resolve({ blob: new Blob(chunks, { type }), mime: type })); };
         r.onerror = () => fail("No se pudo crear el video. Inténtalo de nuevo.");
-        r.start(500); src.start(); recorder = r;
+        recorder = r; // empieza a grabar cuando llega el primer cuadro, para que el video no abra en negro
         return true;
       } catch { teardownRelay(); return false; }
     };
@@ -93,13 +93,16 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frameRef.current?.contentWindow || !e.data || e.data.monStudio !== 1) return;
       const d = e.data as { type: string; t?: number; blob?: Blob; mime?: string; message?: string; bmp?: ImageBitmap; bad?: boolean };
-      if (d.type === "frame") { if (d.bmp) { try { c2?.drawImage(d.bmp, 0, 0, W, H); } catch { /* cuadro perdido */ } d.bmp.close(); } }
+      if (d.type === "frame") {
+        if (d.bmp) { try { c2?.drawImage(d.bmp, 0, 0, W, H); } catch { /* cuadro perdido */ } d.bmp.close(); }
+        if (recorder && recorder.state === "inactive" && !started) { started = true; try { recorder.start(500); src?.start(); } catch { fail("No se pudo crear el video. Inténtalo de nuevo."); } }
+      }
       else if (d.type === "ready") {
         if (relay && startRelay()) frameRef.current?.contentWindow?.postMessage({ monStudio: 1, type: "go" }, "*");
         else { relay = false; teardownRelay(); setRec({ html: videoRecorderHtml(code, W, H, SECONDS, false), vertical: vert }); }
       }
       else if (d.type === "progress") setBusy(`Creando tu video… ${Math.min(99, Math.round((Number(d.t) + 1) / SECONDS * 100))}%`);
-      else if (d.type === "end") { if (d.bad) fail("No se pudo crear el video. Prueba con otra descripción."); else setTimeout(() => { try { recorder?.stop(); } catch { fail("No se pudo crear el video. Inténtalo de nuevo."); } }, 150); }
+      else if (d.type === "end") { if (d.bad) fail("No se pudo crear el video. Prueba con otra descripción."); else if (relay && (!recorder || recorder.state === "inactive")) fail("No se pudo crear el video. Inténtalo de nuevo."); else setTimeout(() => { try { recorder?.stop(); } catch { fail("No se pudo crear el video. Inténtalo de nuevo."); } }, 150); }
       else if (d.type === "done") finish(() => resolve({ blob: d.blob as Blob, mime: String(d.mime) }));
       else if (d.type === "error") fail(d.message === "recorder" ? "Este navegador no puede crear videos. Prueba con Chrome, Edge o Safari actualizado." : "No se pudo crear el video. Prueba con otra descripción.");
     };
