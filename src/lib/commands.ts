@@ -10,6 +10,7 @@ export const COMMANDS: CommandDef[] = [
   { name: "renombrar", argHint: "título", desc: "Cambia el título de esta conversación", group: "Chat" },
   { name: "borrar", desc: "Borra esta conversación", group: "Chat" },
   { name: "learn", desc: "Escribe //learn// para enseñar algo a la enciclopedia", group: "Chat" },
+  { name: "investigar", argHint: "tema", desc: "Busca en internet, contrasta fuentes y hace un informe con citas (gasta 3 mensajes)", group: "Chat" },
   { name: "judge", argHint: "tu idea", desc: "5 Mons opinan y un juez da el veredicto (gasta 6 mensajes)", group: "Chat" },
   { name: "uso", desc: "Muestra cuántos mensajes te quedan", group: "Chat" },
   { name: "tema", args: ["claro", "oscuro", "auto"], desc: "Modo claro, oscuro o automático", group: "Ajustes" },

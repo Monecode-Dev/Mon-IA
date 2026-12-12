@@ -945,6 +945,67 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
   }
 });
 
+// ---------- Investigación en internet con fuentes (/investigar) ----------
+export const RESEARCH_COST = 3;
+const RESEARCH_SYSTEM = `Eres el investigador de Mon IA. Busca información ACTUAL en internet, contrasta varias fuentes y escribe en español un informe claro en Markdown:
+## Resumen (3 a 5 líneas)
+## Hallazgos (puntos con datos concretos y fechas; cuando dos fuentes no coinciden, dilo)
+## Qué tan confiable es (qué está confirmado por varias fuentes y qué no)
+## Conclusión
+Si los datos lo permiten, incluye una gráfica en un bloque \`\`\`mon-chart. No inventes datos ni enlaces: usa solo lo que encontraste. No escribas la lista de fuentes; la app la agrega.`;
+export const research = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para investigar en internet.", { kind: "login_required" });
+  const question = str(request.data?.question, 1500);
+  if (question.length < 4) throw new HttpsError("invalid-argument", "Escribe qué quieres investigar después de /investigar.");
+  const key = await apiKeyFor("gemini");
+  if (!key) throw new HttpsError("failed-precondition", "La búsqueda en internet necesita la clave de Google Gemini.");
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const usageUid = familyUsageUid(uid, u, nowMs);
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlanOf(u, nowMs), planLimits: (await loadPlanLimits())[userPlanOf(u, nowMs)] });
+  let reserved = 0; let last: Awaited<ReturnType<typeof reserveUserMessage>> | null = null;
+  const refundAll = async () => { for (let i = 0; i < reserved; i++) await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined); };
+  for (let i = 0; i < RESEARCH_COST; i++) {
+    const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+    if (!r.ok) { await refundAll(); throw new HttpsError("resource-exhausted", `Investigar necesita ${RESEARCH_COST} mensajes y ya no te alcanzan por ahora.`, { kind: "user_limit", retryAtMs: r.retryAtMs ?? null }); }
+    reserved++; last = r;
+  }
+  // Modelo de Gemini que ya usa Mon IA (del mapa de modelos); si no hay, uno conocido.
+  const routes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
+  const fromMap = Object.values(routes).flat().filter(r => r?.providerId === "gemini" && typeof r.modelId === "string").map(r => r.modelId.replace(/^models\//, ""));
+  const candidates = [...new Set([...fromMap.filter(m => /flash/i.test(m) && !/image|tts|live|lite/i.test(m)), ...fromMap, "gemini-2.5-flash"])].slice(0, 3);
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  try {
+    let lastErr = "";
+    for (const model of candidates) {
+      if (!/^[a-z0-9.-]+$/i.test(model)) continue;
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(90_000),
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: `${RESEARCH_SYSTEM}\nFecha de hoy: ${today}.` }] }, contents: [{ role: "user", parts: [{ text: question }] }], tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 3000 } })
+      });
+      if (!r.ok) { lastErr = `${model}: ${r.status}`; continue; }
+      const data = await r.json() as { candidates?: { content?: { parts?: { text?: string }[] }; groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[]; webSearchQueries?: string[] } }[] };
+      const c = data.candidates?.[0];
+      const answer = (c?.content?.parts ?? []).map(p => p.text ?? "").join("").trim();
+      if (!answer) { lastErr = `${model}: vacío`; continue; }
+      const seenUrl = new Set<string>();
+      const sources = (c?.groundingMetadata?.groundingChunks ?? []).map(g => ({ url: String(g.web?.uri ?? ""), title: str(g.web?.title, 140) }))
+        .filter(s => /^https:\/\//.test(s.url) && !seenUrl.has(s.url) && seenUrl.add(s.url)).slice(0, 12);
+      return { answer, sources, queries: (c?.groundingMetadata?.webSearchQueries ?? []).slice(0, 8).map(q => str(q, 160)), cost: RESEARCH_COST,
+        ...(last ? { usage: usageSummary(access.limits, last.day, last.month, access.unlimited, nowMs) } : {}) };
+    }
+    console.error("research", lastErr);
+    throw new HttpsError("unavailable", "No pude buscar en internet ahora. No se gastaron tus mensajes; inténtalo de nuevo.");
+  } catch (e) {
+    await refundAll();
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("unavailable", "La búsqueda tardó demasiado. No se gastaron tus mensajes; inténtalo de nuevo.");
+  }
+});
+
 // ---------- Anuncios ----------
 const adOut = (id: string, a: FirebaseFirestore.DocumentData, withOwner = false) => ({
   id, title: String(a.title ?? ""), text: String(a.text ?? ""), imageUrl: String(a.imageUrl ?? ""), url: String(a.url ?? ""), cta: String(a.cta ?? ""),

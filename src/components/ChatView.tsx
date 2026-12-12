@@ -18,6 +18,7 @@ import VoiceButton from "./VoiceButton";
 import DuetBoard from "./DuetBoard";
 import UsageOrb from "./UsageOrb";
 import JudgePanel from "./JudgePanel";
+import ResearchPanel from "./ResearchPanel";
 import { AdSlot } from "./Ads";
 import { duetAction, hideDuetTags, setDuetChannel } from "../lib/duetBoard";
 
@@ -108,6 +109,7 @@ export default function ChatView(p: Props) {
 
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const [judgeQ, setJudgeQ] = useState("");
+  const [researchQ, setResearchQ] = useState("");
   const [help, setHelp] = useState(false); const [sel, setSel] = useState(0);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4500); return () => clearTimeout(t); }, [toast]);
   const sugg = useMemo(() => suggest(text, { modelo: allowed }), [text, allowed]);
@@ -127,6 +129,12 @@ export default function ChatView(p: Props) {
         if (p.localMode) throw new Error("/judge necesita el modo Nube.");
         if (!p.signedIn) { p.onLogin(); return true; }
         setJudgeQ(c.arg.trim()); return true;
+      }
+      if (["investigar", "investiga", "research", "buscar"].includes(c.name)) {
+        if (!c.arg.trim()) throw new Error("Escribe qué investigar después de /investigar. Ejemplo: /investigar precio del café en Guatemala este mes");
+        if (p.localMode) throw new Error("/investigar necesita el modo Nube.");
+        if (!p.signedIn) { p.onLogin(); return true; }
+        setResearchQ(c.arg.trim()); return true;
       }
       if (!c.def) throw new Error(`«/${c.name}» no es un comando. Escribe /ayuda para ver la lista.`);
       if (c.name === "ayuda") { setHelp(true); return true; }
@@ -206,6 +214,7 @@ export default function ChatView(p: Props) {
   const agentBar = p.agent ? <div className="agent-bar"><span>{isDuet ? <Mascot kind="duet" size={18} still/> : p.agent.emoji} Hablando con <b>{p.agent.name}</b>{p.duetChannel ? <> en <b>#{p.duetChannel}</b></> : null}</span>
     <button className="ghost small" onClick={p.onClearAgent} title="Volver a Mon IA normal"><X size={13}/> Salir</button></div> : null;
   const notices = <>{agentBar}
+    {researchQ && <ResearchPanel question={researchQ} onClose={() => setResearchQ("")}/>}
     {judgeQ && <JudgePanel question={judgeQ} model={p.model} onClose={() => setJudgeQ("")}/>}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
     <ErrorCard error={p.error} onClose={p.clearError} onLogin={p.onLogin} onPlans={p.onUpgrade}

@@ -972,3 +972,9 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .ok-text{color:var(--ok)}.media-admin .panel select,.media-admin .panel input:not([type=checkbox]){width:100%;background:var(--input);border:1px solid var(--line);border-radius:9px;padding:8px 10px}
 @media(max-width:800px){.m3d-layout{grid-template-columns:1fr}.m3d-view{aspect-ratio:1/1}}
 @media(max-width:600px){.studio-head{align-items:flex-start}.studio-head .studio-hero-ic{width:44px;height:44px;border-radius:14px}.studio-grid{grid-template-columns:1fr}.studio-form .row.between{flex-direction:column;align-items:stretch}.studio-form .row.between>button{width:100%}}
+
+/* /investigar */
+.research-h{font-size:.95rem;margin:16px 0 6px}
+.research-sources{margin:0;padding-left:20px;display:grid;gap:6px}
+.research-sources a{color:var(--accent);word-break:break-word}
+.research-actions{gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}

@@ -19,7 +19,7 @@ async function headers(stream = false): Promise<Record<string, string>> {
 
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
 /** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
-const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge"]);
+const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research"]);
 async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   let res: Response;
@@ -51,6 +51,7 @@ export const call = {
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
   model3d: (prompt: string, previous?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous }),
   judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),
+  research: (question: string) => post<ResearchResult>("research", { question }),
   requestAd: (d: { title: string; text: string; imageUrl: string; url: string; cta: string }) => post<{ id: string }>("requestAd", d),
   myAds: () => post<{ ads: AdItem[] }>("myAds", {}),
   deleteMyAd: (id: string) => post<{ ok: true }>("deleteMyAd", { id }),
@@ -302,3 +303,6 @@ export interface ImageModelsInfo {
   usedToday: number; perDayGlobal: number; enabled: boolean; configured: boolean;
 }
 export type ImageTestResult = { ok: true; ms: number; image: string; chars: number; fits: boolean } | { ok: false; ms: number; status: number; error: string };
+
+/** Resultado de /investigar: informe con fuentes reales de la búsqueda de Google. */
+export interface ResearchResult { answer: string; sources: { url: string; title: string }[]; queries: string[]; cost: number }
