@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { getAuth } from "firebase-admin/auth";
 import * as handlers from "../server/handlers.js";
 import { HttpsError, type CallableRequest, type Handler } from "../server/shim.js";
+import { PUB_CHUNK, parseRange } from "../server/pubs.js";
 
 const table = handlers as unknown as Record<string, Handler>;
 const MAX_BODY = 4400 * 1024; // permite un video, una foto o una canción de referencia (~3 MB) en Mon Videos y Mon Música
@@ -85,9 +86,36 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return res.end();
     } catch (e) { console.error("mediaFile", e); if (!res.headersSent) return send(res, 500, { error: "internal" }); return res.end(); }
   }
+  // Archivo publicado en «Publicaciones» (video o imagen). Admite «Range» (los iPhone lo piden para reproducir videos).
+  if ((req.method === "GET" || req.method === "HEAD") && name === "pubFile") {
+    const q = new URL(req.url ?? "/", "http://localhost").searchParams; const id = q.get("id") ?? "";
+    try {
+      const m = await handlers.pubFileMeta(id, q.get("t") === "1");
+      if (!m) return send(res, 404, { error: "not-found" });
+      res.setHeader("Content-Type", m.type); res.setHeader("X-Content-Type-Options", "nosniff");
+      // Las vistas previas se guardan en la red de Vercel; los archivos completos solo en el navegador (por los pedidos «Range»).
+      res.setHeader("Cache-Control", m.thumb ? "public, max-age=86400, s-maxage=2592000" : "private, max-age=86400");
+      if (q.get("dl") === "1") res.setHeader("Content-Disposition", `attachment; filename="mon-${id.slice(0, 8)}.${m.type.includes("mp4") ? "mp4" : m.type.includes("webm") ? "webm" : m.type.includes("png") ? "png" : "jpg"}"`);
+      if (m.thumb) { res.statusCode = 200; res.setHeader("Content-Length", String(m.thumb.length)); return res.end(req.method === "HEAD" ? undefined : m.thumb); }
+      res.setHeader("Accept-Ranges", "bytes");
+      const CH = PUB_CHUNK; let a = 0; let b = m.size - 1;
+      const range = req.headers.range ? parseRange(req.headers.range, m.size) : null;
+      if (req.headers.range && !range) { res.statusCode = 416; res.setHeader("Content-Range", `bytes */${m.size}`); return res.end(); }
+      if (range) { [a, b] = range; b = Math.min(b, (Math.floor(a / CH) + 2) * CH - 1, m.size - 1); res.statusCode = 206; res.setHeader("Content-Range", `bytes ${a}-${b}/${m.size}`); }
+      else res.statusCode = 200;
+      res.setHeader("Content-Length", String(b - a + 1));
+      if (req.method === "HEAD") return res.end();
+      for (let n = Math.floor(a / CH); n <= Math.floor(b / CH); n++) {
+        const buf = await handlers.pubChunk(id, n);
+        if (!buf) throw new Error("falta un trozo");
+        const s0 = n * CH; res.write(buf.subarray(Math.max(0, a - s0), Math.min(buf.length, b - s0 + 1)));
+      }
+      return res.end();
+    } catch (e) { console.error("pubFile", e); if (!res.headersSent) return send(res, 500, { error: "internal" }); return res.end(); }
+  }
   if (req.method !== "POST") return send(res, 405, errorBody(new HttpsError("invalid-argument", "Usa POST.")));
   const fn = Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
+  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "pubFileMeta" || name === "pubChunk") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
 
   let request: CallableRequest;
   try {

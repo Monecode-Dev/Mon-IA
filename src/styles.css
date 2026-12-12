@@ -1063,3 +1063,35 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .studio-grid video{width:100%;max-height:70vh;background:#000;border-radius:12px}
 .studio-toggle{white-space:nowrap}
 .studio-toggle input[type=checkbox]{width:16px;height:16px;min-width:0;flex:0 0 auto;margin:0;padding:0}
+
+/* ---------- Publicaciones ---------- */
+.pubs-view{display:flex;flex-direction:column;gap:12px}
+.pubs-head{display:flex;gap:12px;align-items:flex-start}.pubs-head h1{margin:0 0 4px}.pubs-head p{margin:0}
+.pubs-tools{display:flex;gap:8px;align-items:center}.pubs-tools .search{flex:1;display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line2);border-radius:12px;background:var(--panel)}
+.pubs-tools .search input{flex:1;border:0;background:transparent;outline:0;color:inherit;font:inherit;min-width:0}
+.pubs-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.pubs-tabs button{white-space:nowrap}
+.pubs-note{margin:0;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.pubs-section{display:flex;flex-direction:column;gap:8px}.pubs-sec-head h2{display:flex;align-items:center;gap:6px;font-size:1.05rem;margin:6px 0 0}
+.pubs-empty{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px;border:1px dashed var(--line2);border-radius:14px}
+.pubs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.pub-card{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line2);border-radius:16px;background:var(--panel);min-width:0}
+.pub-card.is-hidden{opacity:.55}
+.pub-app-top{display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;min-width:0}.pub-app-top img{border-radius:14px;flex:none;background:var(--line2)}
+.pub-app-top>span{display:flex;flex-direction:column;gap:3px;min-width:0}.pub-app-top b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pub-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pub-app-btns{gap:6px;flex-wrap:wrap;margin:0}
+.pub-media,.pub-card .pub-poster{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#0b1022;border:0;padding:0;cursor:pointer;display:block}
+.pub-card.vertical .pub-media{aspect-ratio:9/16;max-height:420px}.pub-card.pic .pub-poster{aspect-ratio:1}
+.pub-media video,.pub-poster img{width:100%;height:100%;object-fit:cover;display:block}.pub-card.vertical video{object-fit:contain}
+.pub-play{position:absolute;inset:0;margin:auto;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:#0009;color:#fff}
+.pub-meta{display:flex;gap:6px;align-items:flex-start;justify-content:space-between}.pub-title{display:flex;flex-direction:column;min-width:0}
+.pub-title b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pub-title .badge{margin-left:4px}
+.pub-actions{display:flex;gap:2px;flex:none}
+.pub-music-top{display:flex;gap:10px;align-items:center}.pub-music-top audio{flex:1;min-width:0;height:36px}
+.pub-lightbox{max-width:min(92vw,900px)}.pub-lightbox img{width:100%;max-height:70vh;object-fit:contain;border-radius:12px;background:#0b1022}
+.slug-row{display:flex;align-items:center;border:1px solid var(--line2);border-radius:12px;overflow:hidden;background:var(--panel)}
+.slug-base{padding:0 4px 0 10px;opacity:.7;white-space:nowrap;font-size:.85rem;max-width:55%;overflow:hidden;text-overflow:ellipsis}
+.slug-row input{flex:1;border:0!important;background:transparent;min-width:0;padding:9px 10px 9px 0;outline:0}
+.slug-msg{font-size:.82rem;margin:4px 0 0}.slug-msg.ok{color:#16a34a}.slug-msg.taken,.slug-msg.bad{color:#e11d48}
+.pub-listed{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:.9rem}
+.pub-progress{height:8px;border-radius:8px;background:var(--line2);overflow:hidden}.pub-progress>span{display:block;height:100%;background:var(--accent,#3b9cff);transition:width .2s}
+@media (max-width:520px){.pubs-grid{grid-template-columns:1fr 1fr;gap:8px}.pubs-grid.app,.pubs-grid.music{grid-template-columns:1fr}.pub-card{padding:8px}.pubs-head h1{font-size:1.4rem}}

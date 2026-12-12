@@ -11,6 +11,7 @@ import Sidebar, { STUDIO_ON, type Tab } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import { isTakeoverActive, useNow } from "./lib/operator";
 import GamesView from "./components/GamesView";
+const PublicationsView = lazy(() => import("./components/PublicationsView"));
 import { PlansView, SettingsView } from "./components/Pages";
 import ErrorCard from "./components/ErrorCard";
 import { adminRemembered, rememberAdmin, usePublicConfig } from "./lib/publicConfig";
@@ -39,7 +40,7 @@ import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", games: "Juegos del clan", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
@@ -131,6 +132,8 @@ export default function App() {
     return () => { window.removeEventListener("mon-open-tab", onEv); navigator.serviceWorker?.removeEventListener("message", onSw); };
   }, []);
   const openTab = (t: string) => { if (t === "support") openSupportRef.current(); else if (t === "duet") openDuetRef.current(); else if (t in TITLES) setTab(t as Tab); };
+  const openTabRef = useRef(openTab); openTabRef.current = openTab;
+  useEffect(() => { const f = (e: Event) => openTabRef.current(String((e as CustomEvent).detail ?? "")); window.addEventListener("mon:open-tab", f); return () => window.removeEventListener("mon:open-tab", f); }, []);
 
   const plan = isAdmin ? "max" : demoGuest ? pres.guestPlan : (planActive(profile) ?? "free"); // el administrador usa todos los modelos
   const now = useNow();
@@ -187,7 +190,7 @@ export default function App() {
       case "fondo": { const f = pick(["futurista", "liso"] as const, ""); setPrefs({ fx: f === "liso" ? "off" : "on" }); return `Fondo ${f}.`; }
       case "pantalla": if (!fsSupported) throw new Error("Tu navegador no permite pantalla completa aquí."); toggleFs(); return fsOn ? "Saliste de pantalla completa." : "Pantalla completa.";
       case "code": setTab("code"); return ""; case "pics": setTab("pics"); return ""; case "stickys": setTab("stickys"); return "";
-      case "juegos": setTab("games"); return ""; case "planes": setTab("plans"); return ""; case "config": setTab("settings"); return "";
+      case "juegos": setTab("games"); return ""; case "publicaciones": setTab("pubs"); return ""; case "planes": setTab("plans"); return ""; case "config": setTab("settings"); return "";
       case "uso": {
         const u = chats.usage;
         if (!user) return chats.guestLeft !== null ? `Sin cuenta te quedan ${chats.guestLeft} mensajes.` : "Sin cuenta tienes 15 mensajes. Inicia sesión para tener más.";
@@ -251,6 +254,7 @@ export default function App() {
           onUse={a => { setAgent(a); if (modelsForPlan(plan).includes(a.model)) setModel(a.model); if (effortsForPlan(plan).includes(a.effort as EffortId)) setEffort(a.effort as EffortId); chats.setActiveId(null); setTab("chat"); }}/></Suspense>}
         {tab === "stickys" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonStickys uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "arduino" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando laboratorio Arduino…</p></div>}><ArduinoLab dark={resolvedTheme === "dark"} aiMode={aiMode} model={activeModel} effort={effort}/></Suspense>}
+        {tab === "pubs" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><PublicationsView signedIn={!!actor} isAdmin={isAdmin} onLogin={loginOrDemo}/></Suspense>}
         {tab === "games" && <GamesView signedIn={!!user} onLogin={() => void doLogin()}
           onAsk={prompt => { setTab("chat"); void chats.startNew(prompt); }}/>}
         {STUDIO_ON && (tab === "videos" || tab === "music") && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonStudio key={tab} kind={tab === "videos" ? "video" : "music"} uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}

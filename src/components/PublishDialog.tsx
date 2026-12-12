@@ -4,7 +4,8 @@ import { Check, Copy, Download, ExternalLink, ImagePlus, Rocket, Sparkles, Trash
 import { iconDataUrl, zipPwa, type IconOptions } from "../lib/pwa";
 import { downloadBlob } from "../lib/files";
 import { auth, db } from "../lib/firebase";
-import { call } from "../lib/api";
+import { call, type AppCategory } from "../lib/api";
+import { slugify, validSlug } from "../lib/pubs";
 import ErrorCard from "./ErrorCard";
 
 const COLORS = ["#2a8cff", "#0b1430", "#10a36b", "#7c5cff", "#e03d8f", "#e8700f", "#111111"];
@@ -17,7 +18,20 @@ export default function PublishDialog({ html, files, name: initialName, source, 
   const [aiOn, setAiOn] = useState(true); const [aiCap, setAiCap] = useState(50);
   const [name, setName] = useState(initialName.slice(0, 40)); const [color, setColor] = useState(COLORS[0]); const [display, setDisplay] = useState<"standalone" | "fullscreen">("standalone");
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [url, setUrl] = useState(""); const [copied, setCopied] = useState(false);
-  const [mine, setMine] = useState<{ id: string; name: string; size: number }[]>([]);
+  const [mine, setMine] = useState<{ id: string; name: string; size: number; source: string }[]>([]);
+  // Nombre del enlace (/a/nombre): corto, fácil de buscar y único.
+  const [slug, setSlug] = useState(() => slugify(initialName) || "mi-app"); const [slugTouched, setSlugTouched] = useState(false);
+  const [slugState, setSlugState] = useState<{ s: "idle" | "checking" | "ok" | "taken" | "bad"; suggestion?: string }>({ s: "idle" });
+  const [listed, setListed] = useState(true); const [category, setCategory] = useState<AppCategory>("juego");
+  const current = useMemo(() => (source ? mine.find(a => a.source === source) : undefined), [mine, source]);
+  useEffect(() => { if (current && validSlug(current.id) && !slugTouched) setSlug(current.id); }, [current, slugTouched]);
+  useEffect(() => {
+    if (!validSlug(slug)) { setSlugState({ s: "bad" }); return; }
+    if (!auth?.currentUser) { setSlugState({ s: "idle" }); return; }
+    setSlugState({ s: "checking" });
+    const t = setTimeout(() => { void call.checkAppSlug(slug, source).then(r => setSlugState(r.ok ? { s: "ok" } : { s: r.reason === "bad" ? "bad" : "taken", suggestion: r.suggestion })).catch(() => setSlugState({ s: "idle" })); }, 450);
+    return () => clearTimeout(t);
+  }, [slug, source]);
   const [icon, setIcon] = useState<IconOptions>({ kind: "emoji", value: "⭐", color: COLORS[0] }); const imgRef = useRef<HTMLInputElement>(null);
   const preview = useMemo(() => { try { return iconDataUrl({ ...icon, color }, 128); } catch { return ""; } }, [icon, color]);
   const [zipBusy, setZipBusy] = useState(false);
@@ -28,14 +42,14 @@ export default function PublishDialog({ html, files, name: initialName, source, 
   }
   useEffect(() => {
     const uid = auth?.currentUser?.uid; if (!db || !uid) return;
-    return onSnapshot(query(collection(db, "publishedApps"), where("owner", "==", uid)), s => setMine(s.docs.map(d => ({ id: d.id, name: String(d.data().name), size: Number(d.data().size ?? 0) }))), () => undefined);
+    return onSnapshot(query(collection(db, "publishedApps"), where("owner", "==", uid)), s => setMine(s.docs.filter(d => !d.data().aliasOf).map(d => ({ id: d.id, name: String(d.data().name), size: Number(d.data().size ?? 0), source: String(d.data().source ?? "") }))), () => undefined);
   }, []);
   async function publish() {
     setBusy(true); setError(null);
     try {
       const ic = { ...icon, color };
       const ai = showAi && aiOn && aiModel ? { aiModel, aiDailyCap: aiCap } : {};
-      const r = await call.publishApp({ html, name, color, display, source, icon192: iconDataUrl(ic, 192), icon512: iconDataUrl(ic, 512), iconMask: iconDataUrl(ic, 512, true), ...ai });
+      const r = await call.publishApp({ html, name, color, display, source, icon192: iconDataUrl(ic, 192), icon512: iconDataUrl(ic, 512), iconMask: iconDataUrl(ic, 512, true), slug, listed, category, ...ai });
       setUrl(`${location.origin}${r.url}`);
     } catch (e) { setError(e); } finally { setBusy(false); }
   }
@@ -44,7 +58,16 @@ export default function PublishDialog({ html, files, name: initialName, source, 
     <div className="modal-body">
       {!url ? <>
         <p className="tiny muted">Tu app tendrá su propio enlace para compartirla y se podrá <b>instalar</b> en el celular o la computadora. Corre aislada: no puede ver la cuenta de nadie.</p>
-        <label className="field">Nombre de la app<input value={name} maxLength={40} onChange={e => setName(e.target.value)}/></label>
+        <label className="field">Nombre de la app<input value={name} maxLength={40} onChange={e => { setName(e.target.value); if (!slugTouched) setSlug(slugify(e.target.value) || "mi-app"); }}/></label>
+        <label className="field">Enlace de la app
+          <span className="slug-row"><span className="slug-base">{location.host}/a/</span><input value={slug} maxLength={40} aria-label="Nombre del enlace" autoCapitalize="none" spellCheck={false}
+            onChange={e => { setSlugTouched(true); setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-{2,}/g, "-").slice(0, 40)); }}/></span></label>
+        <p className={`tiny slug-msg ${slugState.s}`}>{slugState.s === "checking" ? "Revisando si está libre…" : slugState.s === "ok" ? "✓ Este nombre está libre."
+          : slugState.s === "bad" ? "Usa de 3 a 40 letras sin tilde, números o guiones (sin guion al inicio ni al final)."
+          : slugState.s === "taken" ? <>Ya existe una app con ese nombre.{slugState.suggestion && <> <button className="linkish" onClick={() => { setSlugTouched(true); setSlug(slugState.suggestion!); }}>Usar «{slugState.suggestion}»</button></>}</> : "Así la encuentran y la comparten más fácil."}
+          {current && current.id !== slug ? " El enlace anterior seguirá abriendo tu app." : ""}</p>
+        <label className="check tiny pub-listed"><input type="checkbox" checked={listed} onChange={e => setListed(e.target.checked)}/> Mostrarla en Publicaciones para que otras personas la encuentren</label>
+        {listed && <div className="seg">{([["juego", "Juego"], ["app", "App"], ["web", "Página web"]] as const).map(([v, l]) => <button key={v} className={category === v ? "on" : ""} onClick={() => setCategory(v)}>{l}</button>)}</div>}
         <div className="field">Ícono de la app</div>
         <div className="icon-pick">
           {preview && <img className="icon-preview" src={preview} alt="Vista previa del ícono" width={72} height={72}/>}
@@ -72,7 +95,7 @@ export default function PublishDialog({ html, files, name: initialName, source, 
         </div>}
         <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans}/>
         <div className="publish-choices">
-          <div><button className="primary" disabled={busy || !name.trim() || (showAi && aiOn && !aiModel)} onClick={() => void publish()}><Rocket size={15}/> {busy ? "Publicando…" : source && mine.length ? "Publicar / actualizar en Mon IA" : "Publicar en Mon IA"}</button>
+          <div><button className="primary" disabled={busy || !name.trim() || slugState.s === "bad" || slugState.s === "taken" || slugState.s === "checking" || (showAi && aiOn && !aiModel)} onClick={() => void publish()}><Rocket size={15}/> {busy ? "Publicando…" : source && mine.length ? "Publicar / actualizar en Mon IA" : "Publicar en Mon IA"}</button>
             <small className="muted">Enlace al instante, se instala desde ahí.</small></div>
           <div><button className="secondary" disabled={zipBusy || !name.trim()} onClick={() => void downloadPwa()}><Download size={15}/> {zipBusy ? "Creando…" : "Descargar como PWA (.zip)"}</button>
             <small className="muted">App independiente: súbela gratis a Netlify, Vercel o GitHub Pages. Funciona sin internet.</small></div>

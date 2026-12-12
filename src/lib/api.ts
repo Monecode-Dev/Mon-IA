@@ -37,6 +37,10 @@ function fn<I, O>(name: string) {
 export interface AdItem { id: string; title: string; text: string; imageUrl: string; url: string; cta: string; status?: "pending" | "approved" | "rejected" | "suspended"; createdAtMs?: number; reviewNote?: string; uid?: string; ownerName?: string; ownerEmail?: string; views?: number; clicks?: number }
 export interface JudgeResult { opinions: { id: string; name: string; text: string; score: number | null }[]; verdict: string; cost: number; usage?: UsageSummary }
 export type MediaKind = "video" | "music";
+export type PubKind = "app" | "video" | "pic" | "music";
+export type AppCategory = "juego" | "app" | "web";
+/** Una publicación de la galería (sin datos de quien la publicó, salvo su nombre). */
+export interface PubItem { id: string; title: string; ownerName: string; at: number; cat?: AppCategory; v?: boolean; size?: number; mime?: string; mine: boolean; owner?: string; reports?: number; hidden?: boolean }
 export type Score = { title: string; bpm: number; bars: number; tracks: { instrument: string; volume: number; loop: number; notes: number[][] }[] };
 export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit" | "image" | "remix"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
 export type VideoProvider = "veo" | "fal" | "runway";
@@ -87,7 +91,16 @@ export const call = {
   transcribe: async (audio: string, lang?: string) => (await fn<{ audio: string; lang?: string }, { text: string }>("transcribe")({ audio, ...(lang ? { lang } : {}) })).data,
   generatePicture: async (prompt: string, kind?: "sticker", photo?: { image: string; strength: number; mask?: string }, model?: string, chatId?: string, attachToChat = false) => (await fn<{ prompt: string; kind?: string; image?: string; strength?: number; mask?: string; model?: string; chatId?: string; attachToChat?: boolean }, { id: string; chatId?: string }>("generatePicture")({ prompt, kind, model, ...(chatId ? { chatId } : {}), ...(attachToChat ? { attachToChat: true } : {}), ...(photo ?? {}) })).data,
   savePicture: (image: string, prompt: string) => post<{ id: string }>("savePicture", { image, prompt }),
-  publishApp: (d: { html: string; name: string; color?: string; display?: "standalone" | "fullscreen"; source?: string; icon192?: string; icon512?: string; iconMask?: string; aiModel?: string; aiDailyCap?: number }) => post<{ id: string; url: string }>("publishApp", d),
+  publishApp: (d: { html: string; name: string; color?: string; display?: "standalone" | "fullscreen"; source?: string; icon192?: string; icon512?: string; iconMask?: string; aiModel?: string; aiDailyCap?: number; slug?: string; listed?: boolean; category?: AppCategory }) => post<{ id: string; url: string }>("publishApp", d),
+  checkAppSlug: (slug: string, source?: string) => post<{ ok: boolean; reason?: "bad" | "taken"; suggestion?: string }>("checkAppSlug", { slug, ...(source ? { source } : {}) }),
+  listPublications: (kind?: PubKind) => post<{ items: Partial<Record<PubKind, PubItem[]>> }>("listPublications", kind ? { kind } : {}),
+  publishMedia: (d: { kind: "video"; title: string; size: number; mime: string; vertical?: boolean; thumb?: string } | { kind: "pic"; title: string; picId: string; thumb?: string } | { kind: "music"; title: string; score: Score }) => post<{ id: string; chunk?: number; chunks?: number }>("publishMedia", d),
+  uploadPubChunk: (id: string, n: number, data: string) => post<{ ok: true }>("uploadPubChunk", { id, n, data }),
+  finishPublish: (id: string) => post<{ id: string }>("finishPublish", { id }),
+  getPubScore: (id: string) => post<{ score: Score }>("getPubScore", { id }),
+  reportPublication: (kind: PubKind, id: string, reason: string) => post<{ ok: true }>("reportPublication", { kind, id, reason }),
+  removePublication: (kind: PubKind, id: string) => post<{ ok: true }>("removePublication", { kind, id }),
+  adminSetPubHidden: (kind: PubKind, id: string, hidden: boolean) => post<{ ok: true }>("adminSetPubHidden", { kind, id, hidden }),
   /** Modelo de la IA de un proyecto de Mon Code (lo que usa window.MonIA en la vista previa y al publicar). */
   codeAiModel: (projectId: string, model?: string) => post<{ model: string }>("codeAiModel", model === undefined ? { projectId } : { projectId, action: "set", model }),
   unpublishApp: (id: string) => post<{ ok: true }>("unpublishApp", { id }),

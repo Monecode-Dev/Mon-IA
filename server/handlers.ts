@@ -28,6 +28,7 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
+import { APP_CATEGORIES, MAX_PIC_BYTES, clean, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
 // Con los emuladores locales basta el id del proyecto.
@@ -2488,26 +2489,88 @@ export const publishApp = onCall(async request => {
     ? { aiModel, aiDailyCap: normalizeCap(request.data?.aiDailyCap, access.limits.messagesPerDay) }
     : { aiModel: FieldValue.delete(), aiDailyCap: FieldValue.delete() };
   const col = db.collection("publishedApps");
+  // Nombre corto del enlace (/a/mi-juego): único entre todas las apps. Los enlaces antiguos con letras al azar siguen abriendo.
+  const wantSlug = str(request.data?.slug, 40).toLowerCase();
+  if (wantSlug && !validSlug(wantSlug)) throw new HttpsError("invalid-argument", "El nombre del enlace solo puede tener letras sin tilde, números y guiones (de 3 a 40).", { kind: "bad_slug" });
   // Solo se filtra por dueño (índice automático) y el proyecto se busca aquí: así no hace falta crear otro índice en Firebase.
-  const mine = await col.where("owner", "==", uid).select("source").get();
-  let ref = source ? mine.docs.find(d => d.get("source") === source)?.ref : undefined;
-  if (!ref) {
-    const count = mine.size;
-    if (count >= APP_LIMITS[access.plan]) throw new HttpsError("resource-exhausted", `Tu plan permite ${APP_LIMITS[access.plan]} apps publicadas. Despublica alguna o mejora tu plan.`, { kind: "plan_required" });
-    ref = col.doc();
+  const mine = await col.where("owner", "==", uid).select("source", "aliasOf").get();
+  const live = mine.docs.filter(d => !d.get("aliasOf"));
+  const existing = source ? live.find(d => d.get("source") === source)?.ref : undefined;
+  if (!existing && live.length >= APP_LIMITS[access.plan]) throw new HttpsError("resource-exhausted", `Tu plan permite ${APP_LIMITS[access.plan]} apps publicadas. Despublica alguna o mejora tu plan.`, { kind: "plan_required" });
+  const base = { owner: uid, ownerName: str(u.displayName, 60), name, color, display, html, source, size: html.length, updatedAt: Timestamp.now(),
+    ...(hasIcons ? { ...icons, iconVersion: Date.now() } : {}) };
+  let ref: FirebaseFirestore.DocumentReference;
+  if (wantSlug && existing?.id !== wantSlug) {
+    const target = col.doc(wantSlug);
+    const claimed = await db.runTransaction(async tx => {
+      const t = await tx.get(target);
+      if (t.exists && !(t.get("owner") === uid && t.get("aliasOf"))) return false;
+      tx.set(target, { ...base, ...(aiModel ? { aiModel, aiDailyCap: normalizeCap(request.data?.aiDailyCap, access.limits.messagesPerDay) } : {}), createdAt: Timestamp.now() });
+      // La dirección anterior queda como atajo hacia la nueva (sin guardar el código dos veces).
+      if (existing) tx.set(existing, { owner: uid, aliasOf: wantSlug, name, updatedAt: Timestamp.now() });
+      return true;
+    });
+    if (!claimed) {
+      const suggestion = await freeAppSlug(wantSlug);
+      throw new HttpsError("already-exists", `Ya existe una app llamada «${wantSlug}». Prueba con «${suggestion}» u otro nombre.`, { kind: "slug_taken", suggestion });
+    }
+    ref = target;
+  } else {
+    ref = existing ?? (wantSlug ? col.doc(wantSlug) : col.doc());
+    await ref.set({ ...base, ...aiFields }, { merge: true });
   }
-  await ref.set({ owner: uid, ownerName: str(u.displayName, 60), name, color, display, html, source, size: html.length, updatedAt: Timestamp.now(), ...aiFields,
-    ...(hasIcons ? { ...icons, iconVersion: Date.now() } : {}) }, { merge: true });
+  // Galería «Publicaciones»: aparece si la persona lo eligió (sale de la lista si lo desmarca).
+  const listed = request.data?.listed === true;
+  const cat: AppCategory = (APP_CATEGORIES as readonly string[]).includes(String(request.data?.category)) ? request.data.category as AppCategory : "app";
+  await editIndex("app", items => {
+    const rest = items.filter(x => x.id !== existing?.id || x.id === ref.id);
+    if (!listed) return rest.filter(x => x.id !== ref.id);
+    const prev = items.find(x => x.id === ref.id || x.id === existing?.id);
+    return upsertEntry(rest.filter(x => x.id !== ref.id), { ...(prev ?? {}), id: ref.id, title: name, owner: uid, ownerName: str(u.displayName, 60), at: prev?.at ?? Date.now(), cat });
+  });
   await audit("app_publish", uid, { id: ref.id, size: html.length, ...(aiModel ? { aiModel } : {}) });
   return { id: ref.id, url: `/a/${ref.id}` };
 });
+/** Primer nombre libre parecido a «base» (para sugerirlo cuando ya existe). */
+async function freeAppSlug(base: string): Promise<string> {
+  const c = slugCandidates(base, 8);
+  const snaps = await db.getAll(...c.map(x => db.doc(`publishedApps/${x}`)));
+  return c.find((_, i) => !snaps[i].exists) ?? `${base.slice(0, 30)}-${Date.now().toString(36).slice(-5)}`;
+}
+/** ¿Está libre este nombre de enlace? (para avisar mientras se escribe en «Publicar»). */
+export const checkAppSlug = onCall(async request => {
+  const uid = requireAuth(request);
+  const slug = str(request.data?.slug, 40).toLowerCase(); const source = str(request.data?.source, 60);
+  if (!validSlug(slug)) return { ok: false, reason: "bad" as const };
+  const s = await db.doc(`publishedApps/${slug}`).get();
+  if (!s.exists || (s.get("owner") === uid && (s.get("aliasOf") || (source && s.get("source") === source)))) return { ok: true };
+  return { ok: false, reason: "taken" as const, suggestion: await freeAppSlug(slug) };
+});
+/** Lee una app publicada siguiendo los atajos de los enlaces antiguos (máx. 3 saltos). */
+async function appDoc(id: string): Promise<{ id: string; data: FirebaseFirestore.DocumentData } | null> {
+  let cur = id;
+  for (let i = 0; i < 4; i++) {
+    if (!validAppId(cur)) return null;
+    const s = await db.doc(`publishedApps/${cur}`).get();
+    if (!s.exists) return null;
+    const d = s.data()!;
+    if (typeof d.aliasOf === "string" && d.aliasOf) { cur = d.aliasOf; continue; }
+    return { id: cur, data: d };
+  }
+  return null;
+}
 export const unpublishApp = onCall(async request => {
   const uid = requireAuth(request);
   const id = str(request.data?.id, 40);
+  if (!validAppId(id)) throw new HttpsError("not-found", "Esa app ya no está publicada.");
   const ref = db.doc(`publishedApps/${id}`); const snap = await ref.get();
   if (!snap.exists) throw new HttpsError("not-found", "Esa app ya no está publicada.");
   if (snap.data()!.owner !== uid && request.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Solo quien la publicó puede quitarla.");
-  await ref.delete(); await audit("app_unpublish", uid, { id });
+  const owner = String(snap.data()!.owner);
+  const aliases = (await db.collection("publishedApps").where("owner", "==", owner).select("aliasOf").get()).docs.filter(d => d.get("aliasOf") === id);
+  await Promise.all([ref.delete(), ...aliases.map(d => d.ref.delete())]);
+  await editIndex("app", items => items.filter(x => x.id !== id));
+  await audit("app_unpublish", uid, { id });
   return { ok: true };
 });
 // ───────────────────────── IA dentro de las apps de Mon Code (window.MonIA) ─────────────────────────
@@ -2554,10 +2617,10 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   const appId = str(data.appId, 40);
   let payer: string; let model: string; let appName: string; let payerIsAdmin: boolean; let cap = 0;
   if (appId) {
-    if (!/^[A-Za-z0-9]{10,40}$/.test(appId)) throw new HttpsError("invalid-argument", "App no válida.");
-    const snap = await db.doc(`publishedApps/${appId}`).get();
-    if (!snap.exists) throw new HttpsError("not-found", "Esta app ya no está publicada.");
-    const a = snap.data()!;
+    if (!validAppId(appId)) throw new HttpsError("invalid-argument", "App no válida.");
+    const found = await appDoc(appId);
+    if (!found) throw new HttpsError("not-found", "Esta app ya no está publicada.");
+    const a = found.data;
     if (typeof a.aiModel !== "string" || !a.aiModel) throw new HttpsError("failed-precondition", "Esta app no tiene la IA activada. Su creador debe elegir un modelo en Mon Code y volver a publicarla.", { kind: "app_ai_off" });
     payer = String(a.owner); model = a.aiModel; appName = String(a.name ?? ""); cap = Number(a.aiDailyCap) || 0;
     payerIsAdmin = await isAdminUid(payer);
@@ -2631,10 +2694,9 @@ export const codeAiModel = onCall(async request => {
 
 /** Manifiesto PWA de una app publicada (GET /api/appManifest?id=…). */
 export async function appManifest(id: string): Promise<Record<string, unknown> | null> {
-  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
-  const s = await db.doc(`publishedApps/${id}`).get();
-  if (!s.exists) return null;
-  const a = s.data()!;
+  const found = await appDoc(id);
+  if (!found) return null;
+  const a = found.data; id = found.id;
   return {
     id: `/a/${id}`, name: a.name, short_name: String(a.name).slice(0, 12), start_url: `/a/${id}`, scope: `/a/${id}`,
     display: a.display ?? "standalone", background_color: a.color, theme_color: a.color, lang: "es",
@@ -2648,9 +2710,8 @@ export async function appManifest(id: string): Promise<Record<string, unknown> |
 }
 /** Ícono de una app publicada (GET /api/appIcon?id=…&k=192|512|mask) como PNG. */
 export async function appIcon(id: string, k: string): Promise<Buffer | null> {
-  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
   const field = k === "512" ? "icon512" : k === "mask" ? "iconMask" : "icon192";
-  const d = (await db.doc(`publishedApps/${id}`).get()).get(field);
+  const d = (await appDoc(id))?.data[field];
   return typeof d === "string" && d.startsWith("data:image/png;base64,") ? Buffer.from(d.slice(22), "base64") : null;
 }
 
@@ -3018,3 +3079,186 @@ export const duetUpdate = onCall(async request => {
     throw e;
   }
 });
+
+// ───────────────────────── Publicaciones (galería pública de lo hecho con Mon IA) ─────────────────────────
+// Cada tipo tiene un solo documento índice (pubIndex/{tipo}): ver la galería cuesta 1 lectura por tipo.
+// Los archivos (videos e imágenes) se guardan en trozos en Firestore (pubData/{id}_c{n}) y se sirven por GET /api/pubFile.
+// Las canciones se guardan como partitura (pocos KB) y se tocan en el navegador.
+const pubCache = new Map<PubKind, { atMs: number; items: PubEntry[] }>();
+async function readIndex(k: PubKind, fresh = false): Promise<PubEntry[]> {
+  const hit = pubCache.get(k);
+  if (!fresh && hit && Date.now() - hit.atMs < 20_000) return hit.items;
+  const items = ((await db.doc(`pubIndex/${k}`).get()).get("items") ?? []) as PubEntry[];
+  pubCache.set(k, { atMs: Date.now(), items });
+  return items;
+}
+async function editIndex(k: PubKind, f: (items: PubEntry[]) => PubEntry[]): Promise<PubEntry[]> {
+  const ref = db.doc(`pubIndex/${k}`);
+  const items = await db.runTransaction(async tx => {
+    const next = f(((await tx.get(ref)).get("items") ?? []) as PubEntry[]);
+    tx.set(ref, { items: next.map(clean), updatedAt: Timestamp.now() });
+    return next;
+  });
+  pubCache.set(k, { atMs: Date.now(), items });
+  return items;
+}
+const PUB_LABEL: Record<PubKind, string> = { app: "apps", video: "videos", pic: "imágenes", music: "canciones" };
+async function publisher(request: CallableRequest) {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para publicar.", { kind: "login_required" });
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  return { uid, ownerName: str(u.displayName, 60) || "Alguien de Mon IA", admin: request.auth?.token.admin === true };
+}
+const pubIdOk = (id: string) => /^[A-Za-z0-9]{15,30}$/.test(id);
+async function deletePubData(id: string) {
+  const meta = (await db.doc(`pubData/${id}`).get()).data();
+  const n = Math.min(20, Number(meta?.chunks ?? 0));
+  await Promise.all([db.doc(`pubData/${id}`).delete(), db.doc(`pubData/${id}_t`).delete(), ...Array.from({ length: n }, (_, i) => db.doc(`pubData/${id}_c${i}`).delete())]);
+}
+
+/** Galería: lo publicado de cada tipo (sin el UID de nadie; «mine» marca lo propio). */
+export const listPublications = onCall(async request => {
+  const viewer = request.auth?.uid ?? null; const admin = request.auth?.token.admin === true;
+  const kinds = isPubKind(request.data?.kind) ? [request.data.kind as PubKind] : [...PUB_KINDS];
+  const lists = await Promise.all(kinds.map(k => readIndex(k, admin)));
+  return { items: Object.fromEntries(kinds.map((k, i) => [k, lists[i].filter(e => admin || !e.hidden).map(e => publicEntry(e, viewer, admin))])) };
+});
+
+/** Publica un video, una imagen de Mon Pics o una canción. Los videos se suben después en trozos (uploadPubChunk + finishPublish). */
+export const publishMedia = onCall(async request => {
+  const p = await publisher(request);
+  const kind = request.data?.kind;
+  if (kind !== "video" && kind !== "pic" && kind !== "music") throw new HttpsError("invalid-argument", "No se puede publicar eso.");
+  const title = cleanTitle(request.data?.title, kind === "video" ? "Video Mon" : kind === "pic" ? "Pintura Mon" : "Canción Mon");
+  const mineCount = (await readIndex(kind, true)).filter(e => e.owner === p.uid).length;
+  if (!p.admin && mineCount >= PER_USER[kind]) throw new HttpsError("resource-exhausted", `Ya tienes ${PER_USER[kind]} ${PUB_LABEL[kind]} publicadas. Quita alguna en Publicaciones para publicar otra.`);
+  const id = db.collection("pubData").doc().id;
+  const thumb = thumbBytes(request.data?.thumb);
+  const entry: PubEntry = { id, title, owner: p.uid, ownerName: p.ownerName, at: Date.now() };
+  if (kind === "music") {
+    const score = parseScore(JSON.stringify(request.data?.score ?? null));
+    if (!score) throw new HttpsError("invalid-argument", "No se pudo leer la canción.");
+    await db.doc(`pubData/${id}`).set({ kind, owner: p.uid, score, at: Timestamp.now() });
+    await editIndex("music", items => upsertEntry(items, entry));
+    await audit("pub_add", p.uid, { kind, id });
+    return { id };
+  }
+  if (kind === "pic") {
+    const picId = str(request.data?.picId, 60);
+    if (!/^[A-Za-z0-9]{10,40}$/.test(picId)) throw new HttpsError("invalid-argument", "Esa imagen no existe.");
+    const image = (await db.doc(`users/${p.uid}/pics/${picId}`).get()).get("image");
+    const m = typeof image === "string" ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(image) : null;
+    if (!m) throw new HttpsError("not-found", "No se encontró esa imagen en tu galería.");
+    const body = Buffer.from(m[2], "base64");
+    if (body.length > MAX_PIC_BYTES) throw new HttpsError("invalid-argument", "La imagen pesa demasiado para publicarla.");
+    const chunks = Math.ceil(body.length / PUB_CHUNK);
+    await Promise.all([
+      ...Array.from({ length: chunks }, (_, i) => db.doc(`pubData/${id}_c${i}`).set({ b: body.subarray(i * PUB_CHUNK, (i + 1) * PUB_CHUNK) })),
+      ...(thumb ? [db.doc(`pubData/${id}_t`).set({ b: thumb.body, type: thumb.type })] : [])
+    ]);
+    await db.doc(`pubData/${id}`).set({ kind, owner: p.uid, size: body.length, mime: m[1], chunks, at: Timestamp.now() });
+    await editIndex("pic", items => upsertEntry(items, { ...entry, size: body.length, mime: m[1] }));
+    await audit("pub_add", p.uid, { kind, id });
+    return { id };
+  }
+  const size = Math.round(Number(request.data?.size) || 0);
+  const mime = request.data?.mime === "video/mp4" ? "video/mp4" : request.data?.mime === "video/webm" ? "video/webm" : "";
+  if (!mime) throw new HttpsError("invalid-argument", "Ese formato de video no se puede publicar.");
+  if (size < 1000) throw new HttpsError("invalid-argument", "El video está vacío.");
+  if (size > MAX_VIDEO_BYTES) throw new HttpsError("invalid-argument", "El video pesa demasiado para publicarlo (máximo 8 MB).");
+  const chunks = Math.ceil(size / PUB_CHUNK);
+  if (thumb) await db.doc(`pubData/${id}_t`).set({ b: thumb.body, type: thumb.type });
+  await db.doc(`pubData/${id}`).set({ kind, owner: p.uid, ownerName: p.ownerName, title, size, mime, chunks, v: request.data?.vertical === true, pending: true, at: Timestamp.now() });
+  return { id, chunk: PUB_CHUNK, chunks };
+});
+export const uploadPubChunk = onCall(async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40); const n = Math.floor(Number(request.data?.n));
+  if (!pubIdOk(id)) throw new HttpsError("invalid-argument", "Publicación no válida.");
+  const meta = (await db.doc(`pubData/${id}`).get()).data();
+  if (!meta || meta.owner !== uid || meta.pending !== true) throw new HttpsError("not-found", "Esa publicación ya no se está subiendo.");
+  if (!(n >= 0 && n < meta.chunks)) throw new HttpsError("invalid-argument", "Trozo no válido.");
+  const data = typeof request.data?.data === "string" ? request.data.data : "";
+  const body = Buffer.from(data, "base64");
+  const want = n < meta.chunks - 1 ? PUB_CHUNK : meta.size - PUB_CHUNK * (meta.chunks - 1);
+  if (body.length !== want) throw new HttpsError("invalid-argument", "El trozo llegó incompleto. Inténtalo de nuevo.");
+  await db.doc(`pubData/${id}_c${n}`).set({ b: body });
+  return { ok: true };
+});
+export const finishPublish = onCall(async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40);
+  if (!pubIdOk(id)) throw new HttpsError("invalid-argument", "Publicación no válida.");
+  const ref = db.doc(`pubData/${id}`); const meta = (await ref.get()).data();
+  if (!meta || meta.owner !== uid || meta.pending !== true) throw new HttpsError("not-found", "Esa publicación ya no se está subiendo.");
+  const parts = await db.getAll(...Array.from({ length: meta.chunks }, (_, i) => db.doc(`pubData/${id}_c${i}`)));
+  if (parts.some(s => !s.exists)) throw new HttpsError("failed-precondition", "Faltan partes del video. Vuelve a publicarlo.");
+  await ref.update({ pending: FieldValue.delete() });
+  await editIndex("video", items => upsertEntry(items, { id, title: String(meta.title), owner: uid, ownerName: String(meta.ownerName ?? ""), at: Date.now(), size: meta.size, mime: meta.mime, ...(meta.v ? { v: true } : {}) }));
+  await audit("pub_add", uid, { kind: "video", id });
+  return { id };
+});
+/** Partitura de una canción publicada (se toca en el navegador). */
+export const getPubScore = onCall(async request => {
+  const id = str(request.data?.id, 40);
+  if (!pubIdOk(id)) throw new HttpsError("not-found", "Esa canción ya no está publicada.");
+  const d = (await db.doc(`pubData/${id}`).get()).data();
+  if (!d || d.kind !== "music") throw new HttpsError("not-found", "Esa canción ya no está publicada.");
+  return { score: d.score };
+});
+/** Reportar: con 3 reportes de personas distintas la publicación se oculta hasta que el administrador la revise. */
+export const reportPublication = onCall(async request => {
+  const kind = request.data?.kind; const id = str(request.data?.id, 40);
+  if (!isPubKind(kind) || !validAppId(id)) throw new HttpsError("invalid-argument", "Publicación no válida.");
+  const who = request.auth?.uid ?? `ip:${ipHash(request.ip ?? "?")}`;
+  const reason = str(request.data?.reason, 300);
+  const rRef = db.doc(`pubReports/${kind}_${id}`);
+  const count = await db.runTransaction(async tx => {
+    const r = (await tx.get(rRef)).data() ?? { by: [], count: 0 };
+    const by = (Array.isArray(r.by) ? r.by : []) as string[];
+    if (by.includes(who)) return Number(r.count) || by.length;
+    const reasons = (Array.isArray(r.reasons) ? r.reasons : []).slice(-19);
+    tx.set(rRef, { kind, id, by: [...by, who].slice(-50), count: by.length + 1, reasons: reason ? [...reasons, reason] : reasons, at: Timestamp.now() });
+    return by.length + 1;
+  });
+  await editIndex(kind, items => items.map(e => (e.id === id ? { ...e, reports: count, ...(count >= REPORTS_TO_HIDE ? { hidden: true } : {}) } : e)));
+  return { ok: true };
+});
+/** Quitar de Publicaciones: quien la publicó o el administrador. Las apps solo salen de la galería (su enlace sigue igual). */
+export const removePublication = onCall(async request => {
+  const uid = requireAuth(request); const admin = request.auth?.token.admin === true;
+  const kind = request.data?.kind; const id = str(request.data?.id, 40);
+  if (!isPubKind(kind) || !validAppId(id)) throw new HttpsError("invalid-argument", "Publicación no válida.");
+  const entry = (await readIndex(kind, true)).find(e => e.id === id);
+  if (!entry) return { ok: true };
+  if (entry.owner !== uid && !admin) throw new HttpsError("permission-denied", "Solo quien la publicó puede quitarla.");
+  await editIndex(kind, items => items.filter(e => e.id !== id));
+  if (kind !== "app") await deletePubData(id);
+  await audit("pub_remove", uid, { kind, id });
+  return { ok: true };
+});
+export const adminSetPubHidden = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const kind = request.data?.kind; const id = str(request.data?.id, 40); const hidden = request.data?.hidden === true;
+  if (!isPubKind(kind) || !validAppId(id)) throw new HttpsError("invalid-argument", "Publicación no válida.");
+  await editIndex(kind, items => items.map(e => (e.id === id ? { ...e, hidden, ...(hidden ? {} : { reports: 0 }) } : e)));
+  if (!hidden) await db.doc(`pubReports/${kind}_${id}`).delete();
+  await audit("pub_hidden", uid, { kind, id, hidden });
+  return { ok: true };
+});
+/** Datos de un archivo publicado para GET /api/pubFile (video o imagen; «t» = vista previa). */
+export async function pubFileMeta(id: string, thumb: boolean): Promise<{ type: string; size: number; chunks: number; thumb?: Buffer } | null> {
+  if (!pubIdOk(id)) return null;
+  if (thumb) {
+    const t = (await db.doc(`pubData/${id}_t`).get()).data();
+    return t?.b ? { type: String(t.type), size: (t.b as Buffer).length, chunks: 0, thumb: t.b as Buffer } : null;
+  }
+  const m = (await db.doc(`pubData/${id}`).get()).data();
+  if (!m || m.pending || (m.kind !== "video" && m.kind !== "pic")) return null;
+  return { type: String(m.mime), size: Number(m.size), chunks: Number(m.chunks) };
+}
+export async function pubChunk(id: string, n: number): Promise<Buffer | null> {
+  const b = (await db.doc(`pubData/${id}_c${n}`).get()).get("b");
+  return b ? (b as Buffer) : null;
+}

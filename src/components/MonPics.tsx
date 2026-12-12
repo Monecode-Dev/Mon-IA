@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, type Timestamp } from "firebase/firestore";
-import { Copy, Download, ImagePlus, LogIn, Sparkles, Trash2, Wand2, X } from "lucide-react";
+import { Copy, Download, ImagePlus, LogIn, Send, Sparkles, Trash2, Wand2, X } from "lucide-react";
+import PublishMedia from "./PublishMedia";
+import { imageThumb } from "../lib/pubs";
 import { compressImage } from "../lib/image";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
@@ -38,7 +40,7 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
   useEffect(() => setModel(publicConfig.images.defaultModel), [publicConfig.images.defaultModel]);
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
   const [pics, setPics] = useState<Pic[]>([]); const [usage, setUsage] = useState<{ perDay: number; used: number; enabled: boolean } | null>(null);
-  const [copied, setCopied] = useState(""); const [editing, setEditing] = useState<Pic | null>(null);
+  const [copied, setCopied] = useState(""); const [editing, setEditing] = useState<Pic | null>(null); const [pub, setPub] = useState<Pic | null>(null);
   const [photo, setPhoto] = useState(""); const [strength, setStrength] = useState(0.6);
   const fileRef = useRef<HTMLInputElement>(null);
   const loadUsage = useCallback(() => { call.getPicsUsage().then(setUsage).catch(() => undefined); }, []);
@@ -97,12 +99,15 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
           <div className="pic-actions">
             <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing(p)}><Pencil size={14}/></button>
             <a className="ghost small" href={p.image} download={`mon-pics-${p.id}.jpg`} title="Descargar" aria-label="Descargar"><Download size={14}/></a>
+            <button className="ghost small" title="Publicar en Publicaciones" aria-label="Publicar" onClick={() => setPub(p)}><Send size={14}/></button>
             <button className="ghost small" title="Copiar descripción" aria-label="Copiar descripción" onClick={() => { void navigator.clipboard.writeText(p.prompt); setCopied(p.id); setTimeout(() => setCopied(""), 1200); }}>{copied === p.id ? "✓" : <Copy size={14}/>}</button>
             <button className="ghost small" title="Borrar" aria-label="Borrar" onClick={() => { if (db && confirm("¿Borrar esta imagen?")) void deleteDoc(doc(db, "users", uid, "pics", p.id)).catch(e => setError(e)); }}><Trash2 size={14}/></button>
           </div></figcaption>
       </figure>)}
     </div>
     {!pics.length && !busy && <p className="muted pics-empty">Tus imágenes aparecerán aquí.</p>}
+    {pub && <PublishMedia what="imagen" defaultTitle={pub.prompt} onClose={() => setPub(null)} onLogin={onLogin}
+      onPublish={async title => { const thumb = await imageThumb(pub.image); return call.publishMedia({ kind: "pic", title, picId: pub.id, ...(thumb ? { thumb } : {}) }); }}/>}
     {editing && <PicEditor src={editing.image} prompt={editing.prompt} aiLeft={left} onClose={() => setEditing(null)} onSaved={loadUsage} onPlans={onPlans}/>}
   </section>;
 }

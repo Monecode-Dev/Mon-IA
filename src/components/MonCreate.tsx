@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, LogIn, Sparkles, Trash2, Wand2, X } from "lucide-react";
+import { Download, LogIn, Send, Sparkles, Trash2, Wand2, X } from "lucide-react";
+import PublishMedia from "./PublishMedia";
+import { publishVideo } from "../lib/pubs";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import VoiceButton from "./VoiceButton";
@@ -150,6 +152,11 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
     finally { setBusy(null); }
   };
 
+  const [pub, setPub] = useState<Item | null>(null);
+  const publish = async (x: Item, title: string, progress: (p: number) => void) => {
+    if (x.kind === "video") return publishVideo(x.blob, x.mime, title, !!x.vertical, progress);
+    return call.publishMedia({ kind: "music", title, score: JSON.parse(x.source) as Score });
+  };
   const fileName = (x: Item) => {
     const slug = x.prompt.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "mon";
     return `${slug}.${x.kind === "video" ? (x.mime.includes("mp4") ? "mp4" : "webm") : "wav"}`;
@@ -184,8 +191,10 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
         <div className="studio-meta"><span>{x.prompt}</span>
           <button className="ghost small" disabled={!!busy} onClick={() => { setEditing(x); window.scrollTo({ top: 0, behavior: "smooth" }); }} aria-label={`Cambiar ${t.one}`} title={`Cambiar ${t.one}`}><Wand2 size={14}/></button>
           <a className="ghost small" href={urlOf(x)} download={fileName(x)} aria-label="Descargar" title="Descargar"><Download size={14}/></a>
+          <button className="ghost small" disabled={!!busy} onClick={() => setPub(x)} aria-label="Publicar" title="Publicar en Publicaciones"><Send size={14}/></button>
           <button className="ghost small" onClick={() => del(x)} aria-label="Borrar" title="Borrar"><Trash2 size={14}/></button></div>
       </article>)}
     </div>}
+    {pub && <PublishMedia what={kind === "video" ? "video" : "canción"} defaultTitle={pub.prompt} onClose={() => setPub(null)} onLogin={onLogin} onPublish={(title, progress) => publish(pub, title, progress)}/>}
   </section>;
 }

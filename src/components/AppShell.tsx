@@ -5,7 +5,7 @@ import { db } from "../lib/firebase";
 import { injectMonIA } from "../lib/appAi";
 import { attachMonIA } from "../lib/appBridge";
 
-interface PublishedApp { name: string; color: string; html: string; ownerName?: string; display?: string; aiModel?: string }
+interface PublishedApp { name: string; color: string; html: string; ownerName?: string; display?: string; aiModel?: string; aliasOf?: string }
 interface InstallEvent extends Event { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 
 /**
@@ -24,7 +24,10 @@ export default function AppShell({ id }: { id: string }) {
     if (!db) { setErr("La app no está disponible."); return; }
     void getDoc(doc(db, "publishedApps", id)).then(s => {
       if (!s.exists()) { setErr("Esta app no existe o su creador la quitó."); return; }
-      const a = s.data() as PublishedApp; setApp(a);
+      const a = s.data() as PublishedApp;
+      // Enlace antiguo de una app que ahora tiene nombre: lleva a la dirección nueva.
+      if (a.aliasOf && /^[A-Za-z0-9-]{3,40}$/.test(a.aliasOf)) { location.replace(`/a/${a.aliasOf}`); return; }
+      setApp(a);
       document.title = a.name;
       document.querySelector('link[rel="manifest"]')?.setAttribute("href", `/api/appManifest?id=${encodeURIComponent(id)}`);
       document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute("content", a.color));
