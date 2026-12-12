@@ -7,7 +7,7 @@ import type { MyUsage } from "./lib/types";
 import { readAiMode, saveAiMode, type AiMode } from "./lib/monLocal";
 import { planActive, useAuth } from "./hooks/useAuth";
 import { useChats } from "./hooks/useChats";
-import Sidebar, { type Tab } from "./components/Sidebar";
+import Sidebar, { STUDIO_ON, type Tab } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import { isTakeoverActive, useNow } from "./lib/operator";
 import GamesView from "./components/GamesView";
@@ -93,6 +93,7 @@ export default function App() {
   const user = guest ? null : rawUser;
   const [fsSupported, fsOn, toggleFs] = useFullscreen();
   const [tab, setTab] = useState<Tab>("chat");
+  useEffect(() => { if (!STUDIO_ON && (tab === "videos" || tab === "music")) setTab("chat"); }, [tab]);
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme, resolvedTheme] = useTheme();
   const [prefs, setPrefs] = usePrefs();
@@ -252,7 +253,7 @@ export default function App() {
         {tab === "arduino" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando laboratorio Arduino…</p></div>}><ArduinoLab dark={resolvedTheme === "dark"} aiMode={aiMode} model={activeModel} effort={effort}/></Suspense>}
         {tab === "games" && <GamesView signedIn={!!user} onLogin={() => void doLogin()}
           onAsk={prompt => { setTab("chat"); void chats.startNew(prompt); }}/>}
-        {(tab === "videos" || tab === "music") && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonStudio key={tab} kind={tab === "videos" ? "video" : "music"} uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
+        {STUDIO_ON && (tab === "videos" || tab === "music") && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonStudio key={tab} kind={tab === "videos" ? "video" : "music"} uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "model3d" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Mon3D uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "ads" && <AdsView user={user} guest={guest} onLogin={() => void doLogin()}/>}
         {tab === "plans" && <PlansView user={user} activePlan={plan} expires={profile?.planExpiresAt?.toMillis?.()} onLogin={() => void doLogin()} usage={usage} reloadUsage={loadUsage}/>}

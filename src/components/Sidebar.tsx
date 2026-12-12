@@ -4,6 +4,8 @@ import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Sear
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
+/** Mon Videos y Mon Música están apagados por ahora (sin proveedor gratis). Pon true para volver a mostrarlos. */
+export const STUDIO_ON = false;
 export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "games" | "arduino" | "plans" | "ads" | "settings";
 
 interface Props {
@@ -40,8 +42,8 @@ export default function Sidebar(p: Props) {
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
         {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
         {nav("stickys", <Mascot kind="stickys" size={20} still/>, "Mon Stickys")}
-        {nav("videos", <Mascot kind="video" size={20} still/>, "Mon Videos")}
-        {nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}
+        {STUDIO_ON && nav("videos", <Mascot kind="video" size={20} still/>, "Mon Videos")}
+        {STUDIO_ON && nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}
         {nav("model3d", <Mascot kind="build" size={20} still/>, "Mon 3D")}
         {nav("games", <Gamepad2 size={17}/>, "Juegos del clan")}
         {nav("arduino", <Cpu size={17}/>, "Arduino Local")}
