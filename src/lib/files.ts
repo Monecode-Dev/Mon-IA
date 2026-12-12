@@ -1,6 +1,8 @@
 // Archivos reales a partir de las respuestas de la IA: detección de bloques con nombre, rutas seguras,
 // ZIP con carpetas y exportación a PDF, Word, PowerPoint, Excel, CSV, Markdown y texto. Todo en el navegador.
 
+import { freshImport } from "./freshImport";
+
 export interface ProjectFile { path: string; content: string; lang: string }
 
 const ALLOWED = new Set(["html", "htm", "css", "js", "mjs", "cjs", "jsx", "ts", "tsx", "json", "md", "txt", "csv", "tsv", "xml", "svg", "yml", "yaml", "toml",
@@ -77,7 +79,7 @@ export async function realBlob(f: Pick<ProjectFile, "path" | "content">, speak?:
 export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], root = "", convert?: (f: Pick<ProjectFile, "path" | "content">) => Promise<Blob>): Promise<Blob> {
   const total = files.reduce((s, f) => s + f.content.length, 0);
   if (total > 25 * 1024 * 1024) throw new Error("El proyecto es demasiado grande para un ZIP (máximo 25 MB).");
-  const { default: JSZip } = await import("jszip");
+  const { default: JSZip } = await freshImport(() => import("jszip"));
   const zip = new JSZip(); const base = root ? zip.folder(root)! : zip;
   for (const f of files) {
     const p = safePath(f.path); if (!p) continue;
@@ -93,7 +95,7 @@ export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], r
 /** Lee un ZIP (para importar proyectos). Ignora rutas peligrosas y archivos binarios o enormes. */
 export async function unzipFiles(file: Blob): Promise<{ files: ProjectFile[]; skipped: number }> {
   if (file.size > 20 * 1024 * 1024) throw new Error("El ZIP pesa más de 20 MB.");
-  const { default: JSZip } = await import("jszip");
+  const { default: JSZip } = await freshImport(() => import("jszip"));
   const zip = await JSZip.loadAsync(file);
   const entries = Object.values(zip.files).filter(e => !e.dir);
   const prefix = (() => { const tops = new Set(entries.map(e => e.name.split("/")[0])); return tops.size === 1 && entries.every(e => e.name.includes("/")) ? `${[...tops][0]}/` : ""; })();
@@ -132,7 +134,7 @@ export function firstTable(md: string): string[][] | null { return mdBlocks(md).
 export const toCsv = (rows: string[][]) => "\ufeff" + rows.map(r => r.map(c => (/[",\n;]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",")).join("\r\n");
 
 export async function exportPdf(md: string, title: string): Promise<Blob> {
-  const { jsPDF } = await import("jspdf");
+  const { jsPDF } = await freshImport(() => import("jspdf"));
   const doc = new jsPDF({ unit: "pt", format: "a4" }); const W = doc.internal.pageSize.getWidth() - 96; let y = 56;
   const H = doc.internal.pageSize.getHeight() - 56;
   const write = (text: string, size: number, style: "normal" | "bold" = "normal", font = "helvetica", indent = 0) => {
@@ -150,7 +152,7 @@ export async function exportPdf(md: string, title: string): Promise<Blob> {
   return doc.output("blob");
 }
 export async function exportDocx(md: string, title: string): Promise<Blob> {
-  const d = await import("docx");
+  const d = await freshImport(() => import("docx"));
   const kids: InstanceType<typeof d.Paragraph | typeof d.Table>[] = [new d.Paragraph({ text: title, heading: d.HeadingLevel.TITLE })];
   for (const b of mdBlocks(md)) {
     if (b.type === "h1" || b.type === "h2" || b.type === "h3") kids.push(new d.Paragraph({ text: b.text, heading: b.type === "h1" ? d.HeadingLevel.HEADING_1 : b.type === "h2" ? d.HeadingLevel.HEADING_2 : d.HeadingLevel.HEADING_3 }));
@@ -162,7 +164,7 @@ export async function exportDocx(md: string, title: string): Promise<Blob> {
   return d.Packer.toBlob(new d.Document({ creator: "Mon IA", title, sections: [{ children: kids }] }));
 }
 export async function exportPptx(md: string, title: string): Promise<Blob> {
-  const { default: Pptx } = await import("pptxgenjs");
+  const { default: Pptx } = await freshImport(() => import("pptxgenjs"));
   const p = new Pptx(); p.layout = "LAYOUT_WIDE"; p.title = title;
   const cover = p.addSlide(); cover.background = { color: "0B1430" };
   cover.addText(title, { x: 0.6, y: 2.4, w: 12, h: 1.4, fontSize: 40, bold: true, color: "FFFFFF" });
@@ -184,7 +186,7 @@ export async function exportPptx(md: string, title: string): Promise<Blob> {
 }
 /** XLSX mínimo y válido (una hoja, texto y números) sin librerías pesadas. */
 export async function exportXlsx(rows: string[][], sheet = "Hoja1"): Promise<Blob> {
-  const { default: JSZip } = await import("jszip");
+  const { default: JSZip } = await freshImport(() => import("jszip"));
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const col = (i: number) => { let s = ""; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
   const data = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((c, ci) => {

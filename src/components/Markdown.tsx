@@ -1,12 +1,21 @@
 import { useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Check, Copy, ImagePlus } from "lucide-react";
+import { Check, Copy, FileText, ImagePlus } from "lucide-react";
+import { safePath } from "../lib/files";
 import PollWidget from "./PollWidget";
 import InteractionCard from "./InteractionCard";
 import type { SpecialInteraction } from "../lib/publicConfig";
 import { plainMath } from "../lib/plainMath";
 import { ChartBlock, SheetTable } from "./ChartBlock";
+
+/** Bloque que es un archivo (```pdf:informe.pdf): el archivo ya sale en su tarjeta, así que aquí solo queda plegado. */
+function FileSource({ name, kind, code }: { name: string; kind: string; code: string }) {
+  return <details className="file-src">
+    <summary><FileText size={14}/> <b>{name}</b> <span className="muted">· ver contenido</span></summary>
+    <CodeBlock lang={`${kind}:${name}`} code={code}/>
+  </details>;
+}
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [done, setDone] = useState(false);
@@ -51,6 +60,9 @@ export default function Markdown({ text, onAction, onGenerateImage }: { text: st
             return <InteractionCard rule={card} onSend={onAction}/>;
           } catch { return <CodeBlock lang="mon-card · JSON no válido" code={code}/>; }
         }
+        const named = lang ? /^([\w+#-]+):(.+)$/.exec(lang) : null;
+        const fileName = named ? safePath(named[2]) : lang && /\.[a-z0-9]+$/i.test(lang) ? safePath(lang) : null;
+        if (fileName) return <FileSource name={fileName} kind={named?.[1] ?? fileName.split(".").pop() ?? ""} code={code}/>;
         return lang || code.includes("\n") ? <CodeBlock lang={lang ?? ""} code={code}/> : <code className="inline">{children as ReactNode}</code>;
       }
     }}>{plainMath(text)}</ReactMarkdown></div>;

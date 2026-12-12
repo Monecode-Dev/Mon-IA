@@ -1,3 +1,4 @@
+import { freshImport } from "./freshImport";
 // Convierte una app de Mon Code en una PWA independiente: manifiesto, service worker (funciona sin internet),
 // íconos propios y un LÉEME para subirla gratis a cualquier hosting. Las partes de texto son funciones puras (probadas).
 export interface PwaOptions { name: string; shortName?: string; color: string; background?: string; display: "standalone" | "fullscreen"; description?: string }
@@ -111,7 +112,7 @@ export const iconDataUrl = (o: IconOptions, size: number, maskable = false) => d
 
 /** ZIP listo para subir a cualquier hosting gratuito. */
 export async function zipPwa(files: Record<string, string>, o: PwaOptions, icon: IconOptions): Promise<Blob> {
-  const { default: JSZip } = await import("jszip");
+  const { default: JSZip } = await freshImport(() => import("jszip"));
   const zip = new JSZip(); const root = zip.folder(o.name.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "mi-app")!;
   for (const [p, c] of Object.entries(buildPwa(files, o))) root.file(p, c);
   for (const [p, b] of Object.entries(await iconSet(icon))) root.file(p, b);

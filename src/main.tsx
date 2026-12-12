@@ -4,6 +4,10 @@ import App from "./App";
 import AppShell from "./components/AppShell";
 import ErrorBoundary from "./components/ErrorBoundary";
 import "./styles.css";
+import { reloadForNewVersion } from "./lib/freshImport";
+
+// Si una pestaña vieja pide un archivo de una versión anterior (después de publicar), trae la versión nueva.
+window.addEventListener("vite:preloadError", e => { if (reloadForNewVersion()) e.preventDefault(); });
 
 // /a/{id}: app publicada con Mon Code (se muestra sola, sin la interfaz de Mon IA).
 const appId = /^\/a\/([A-Za-z0-9]{10,40})\/?$/.exec(location.pathname)?.[1];

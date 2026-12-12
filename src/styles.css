@@ -978,3 +978,10 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .research-sources{margin:0;padding-left:20px;display:grid;gap:6px}
 .research-sources a{color:var(--accent);word-break:break-word}
 .research-actions{gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+
+/* Archivo generado: el contenido queda plegado; la tarjeta del archivo va debajo */
+.file-src{margin:8px 0;border:1px solid var(--line2);border-radius:12px;background:var(--panel2, rgba(255,255,255,.03))}
+.file-src>summary{cursor:pointer;padding:9px 12px;display:flex;gap:6px;align-items:center;list-style:none;font-size:.9rem}
+.file-src>summary::-webkit-details-marker{display:none}
+.file-src[open]>summary{border-bottom:1px solid var(--line2)}
+.file-src>.codeblock{margin:0;border:0;border-radius:0 0 12px 12px}
