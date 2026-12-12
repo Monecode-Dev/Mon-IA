@@ -37,6 +37,7 @@ function fn<I, O>(name: string) {
 export interface AdItem { id: string; title: string; text: string; imageUrl: string; url: string; cta: string; status?: "pending" | "approved" | "rejected" | "suspended"; createdAtMs?: number; reviewNote?: string; uid?: string; ownerName?: string; ownerEmail?: string; views?: number; clicks?: number }
 export interface JudgeResult { opinions: { id: string; name: string; text: string; score: number | null }[]; verdict: string; cost: number; usage?: UsageSummary }
 export type MediaKind = "video" | "music";
+export type Score = { title: string; bpm: number; bars: number; tracks: { instrument: string; volume: number; loop: number; notes: number[][] }[] };
 export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit" | "image" | "remix"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
 export type VideoProvider = "veo" | "fal" | "runway";
 export interface MediaStep { provider: VideoProvider; model: string }
@@ -52,6 +53,7 @@ export const call = {
   myMedia: () => post<{ items: MediaJob[] }>("myMedia", {}),
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
+  studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean } = {}) => post<{ code?: string; score?: Score; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
   model3d: (prompt: string, previous?: string, image?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous, ...(image ? { image } : {}) }),
   judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),
   research: (question: string) => post<ResearchResult>("research", { question }),

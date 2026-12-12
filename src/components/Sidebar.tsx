@@ -4,8 +4,8 @@ import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Sear
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
-/** Mon Videos y Mon Música están apagados por ahora (sin proveedor gratis). Pon true para volver a mostrarlos. */
-export const STUDIO_ON = false;
+/** Muestra Mon Videos y Mon Música (se crean en el navegador, sin proveedores externos). */
+export const STUDIO_ON = true;
 export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "games" | "arduino" | "plans" | "ads" | "settings";
 
 interface Props {

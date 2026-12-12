@@ -1,0 +1,132 @@
+import { useEffect, useRef, useState } from "react";
+import { Download, LogIn, Sparkles, Trash2, Wand2, X } from "lucide-react";
+import Mascot from "./Mascot";
+import ErrorCard from "./ErrorCard";
+import VoiceButton from "./VoiceButton";
+import { call, type MediaKind, type Score } from "../lib/api";
+import { renderScore, videoRecorderHtml } from "../lib/studioEngine";
+
+const SECONDS = 8;
+const IDEAS: Record<MediaKind, string[]> = {
+  video: ["Un conejito blanco de peluche saltando en un parque al atardecer", "Un volcán de Guatemala con nubes que pasan y un cielo estrellado", "Una nave espacial redonda volando entre planetas, estilo 3D"],
+  music: ["Marimba alegre con ritmo de cumbia para la municipalidad", "Lo-fi tranquilo para estudiar", "Música épica para la presentación de un proyecto"]
+};
+const EDIT_IDEAS: Record<MediaKind, string[]> = {
+  video: ["Hazlo de noche con estrellas", "Que llueva suavemente", "Más colores y más movimiento", "Que la cámara se acerque poco a poco"],
+  music: ["Más rápida y con batería fuerte", "Con marimba", "Más tranquila", "Agrega una melodía más alegre"]
+};
+const TEXT: Record<MediaKind, { title: string; desc: string; placeholder: string; button: string; noun: string; one: string }> = {
+  video: { title: "Mon Videos", desc: "Describe una escena y los modelos Mon la convierten en un video animado que puedes descargar.", placeholder: "Describe la escena: qué pasa, dónde, los colores y cómo se mueve la cámara…", button: "Crear video", noun: "video", one: "este video" },
+  music: { title: "Mon Música", desc: "Describe el género, el ánimo y los instrumentos, y los modelos Mon componen tu canción para descargarla.", placeholder: "Describe la música: género, ánimo, instrumentos, ritmo…", button: "Crear canción", noun: "canción", one: "esta canción" }
+};
+
+type Item = { id: string; kind: MediaKind; prompt: string; blob: Blob; mime: string; source: string; createdAt: number; vertical?: boolean };
+
+// Guarda lo creado en este dispositivo para que no se pierda al recargar.
+const DB = "mon-studio"; const STORE = "items";
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((res, rej) => { const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "id" }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function loadItems(kind: MediaKind): Promise<Item[]> {
+  try { const db = await openDb(); return await new Promise(res => { const q = db.transaction(STORE).objectStore(STORE).getAll(); q.onsuccess = () => res((q.result as Item[]).filter(x => x.kind === kind).sort((a, b) => b.createdAt - a.createdAt)); q.onerror = () => res([]); }); } catch { return []; }
+}
+async function saveItem(x: Item) { try { const db = await openDb(); db.transaction(STORE, "readwrite").objectStore(STORE).put(x); } catch { /* sin espacio: queda solo en esta sesión */ } }
+async function removeItem(id: string) { try { const db = await openDb(); db.transaction(STORE, "readwrite").objectStore(STORE).delete(id); } catch { /* nada */ } }
+
+export default function MonCreate({ kind, uid, onLogin, onPlans }: { kind: MediaKind; uid: string | null; onLogin: () => void; onPlans: () => void }) {
+  const t = TEXT[kind];
+  if (!uid) return <section className="content-view feature-locked"><div className="studio-hero-mascot"><Mascot kind={kind} size={110} title={kind === "video" ? "Conejito productor de Mon Videos" : "Conejito músico de Mon Música"}/></div><h1>{t.title}</h1>
+    <p>{t.desc} Inicia sesión para empezar.</p>
+    <button className="primary" onClick={onLogin}><LogIn size={15}/> Continuar con Google</button></section>;
+  return <Studio kind={kind} onPlans={onPlans}/>;
+}
+
+function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
+  const t = TEXT[kind];
+  const [prompt, setPrompt] = useState(""); const [vertical, setVertical] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null); const [error, setError] = useState<unknown>(null);
+  const [items, setItems] = useState<Item[]>([]); const [editing, setEditing] = useState<Item | null>(null);
+  const [rec, setRec] = useState<{ html: string; vertical: boolean } | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const urls = useRef(new Map<string, string>());
+  const urlOf = (x: Item) => { let u = urls.current.get(x.id); if (!u) { u = URL.createObjectURL(x.blob); urls.current.set(x.id, u); } return u; };
+  useEffect(() => { void loadItems(kind).then(setItems); const map = urls.current; return () => { map.forEach(u => URL.revokeObjectURL(u)); map.clear(); }; }, [kind]);
+
+  /** Graba la escena en el iframe aislado y devuelve el video. */
+  const record = (code: string, vert: boolean) => new Promise<{ blob: Blob; mime: string }>((resolve, reject) => {
+    const W = vert ? 720 : 1280; const H = vert ? 1280 : 720;
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== frameRef.current?.contentWindow || !e.data || e.data.monStudio !== 1) return;
+      if (e.data.type === "progress") setBusy(`Creando tu video… ${Math.min(99, Math.round((Number(e.data.t) + 1) / SECONDS * 100))}%`);
+      else if (e.data.type === "done") { cleanup(); resolve({ blob: e.data.blob as Blob, mime: String(e.data.mime) }); }
+      else if (e.data.type === "error") { cleanup(); reject(new Error(e.data.message === "recorder" ? "Este navegador no puede crear videos. Prueba con Chrome, Edge o Safari actualizado." : "No se pudo crear el video. Prueba con otra descripción.")); }
+    };
+    const timer = setTimeout(() => { cleanup(); reject(new Error("El video tardó demasiado. Inténtalo de nuevo.")); }, (SECONDS + 25) * 1000);
+    const cleanup = () => { clearTimeout(timer); window.removeEventListener("message", onMsg); setRec(null); };
+    window.addEventListener("message", onMsg);
+    setRec({ html: videoRecorderHtml(code, W, H, SECONDS), vertical: vert });
+  });
+
+  const create = async () => {
+    const p = prompt.trim(); if (p.length < 4 || busy) return;
+    setError(null); setBusy(kind === "video" ? "Preparando la escena…" : "Componiendo tu canción…");
+    try {
+      const vert = editing ? editing.vertical === true : vertical;
+      const res = await call.studioCompose(kind, p, { previous: editing?.source, vertical: vert });
+      let item: Item;
+      const base = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, prompt: editing ? `${editing.prompt} · ${p}` : p, createdAt: Date.now() };
+      if (kind === "video") {
+        if (!res.code) throw new Error("No se pudo crear el video. Prueba con otra descripción.");
+        setBusy("Creando tu video… 0%");
+        const v = await record(res.code, vert);
+        item = { ...base, blob: v.blob, mime: v.mime, source: res.code, vertical: vert };
+      } else {
+        if (!res.score) throw new Error("No se pudo crear la canción. Prueba con otra descripción.");
+        setBusy("Grabando tu canción…");
+        const a = await renderScore(res.score as Score);
+        item = { ...base, blob: a.blob, mime: "audio/wav", source: JSON.stringify(res.score) };
+      }
+      setItems(xs => [item, ...xs]); void saveItem(item); setPrompt(""); setEditing(null);
+    } catch (e) { setError(e instanceof Error && !(e as { code?: string }).code ? e.message : e); }
+    finally { setBusy(null); }
+  };
+
+  const fileName = (x: Item) => {
+    const slug = x.prompt.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "mon";
+    return `${slug}.${x.kind === "video" ? (x.mime.includes("mp4") ? "mp4" : "webm") : "wav"}`;
+  };
+  const del = (x: Item) => { setItems(xs => xs.filter(y => y.id !== x.id)); void removeItem(x.id); if (editing?.id === x.id) setEditing(null); };
+
+  return <section className="content-view studio">
+    <header className="studio-head"><div className="studio-hero-mascot"><Mascot kind={kind} size={64} busy={!!busy} title={kind === "video" ? "Conejito productor de Mon Videos" : "Conejito músico de Mon Música"}/></div><div><h1>{t.title}</h1><p className="muted">{t.desc}</p></div></header>
+    <div className="panel studio-form">
+      {editing && <div className="studio-ref"><span className="studio-ref-chip"><Wand2 size={14}/><span>Cambiando: {editing.prompt.slice(0, 60)}</span>
+        <button className="ghost small" onClick={() => setEditing(null)} aria-label="Dejar de editar"><X size={14}/></button></span></div>}
+      <textarea value={prompt} onChange={e => setPrompt(e.target.value)} placeholder={editing ? `¿Qué quieres cambiar de ${t.one}?` : t.placeholder} rows={3} maxLength={900}
+        onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void create(); }}/>
+      <div className="row between">
+        <div className="row">
+          {kind === "video" && !editing && <label className="studio-toggle"><input type="checkbox" checked={vertical} onChange={e => setVertical(e.target.checked)}/> Vertical (para TikTok o Reels)</label>}
+          <VoiceButton value={prompt} onChange={setPrompt}/>
+        </div>
+        <button className="primary" disabled={!!busy || prompt.trim().length < 4} onClick={() => void create()}>{editing ? <Wand2 size={15}/> : <Sparkles size={15}/>} {busy ? "Creando…" : editing ? "Aplicar cambios" : t.button}</button>
+      </div>
+      <div className="studio-ideas">{(editing ? EDIT_IDEAS[kind] : IDEAS[kind]).map(i => <button key={i} className="chip" onClick={() => setPrompt(i)}>{i}</button>)}</div>
+      <p className="tiny muted">{kind === "video" ? `Cada video dura ${SECONDS} segundos y tarda menos de un minuto. Quédate en esta pantalla mientras se crea.` : "Cada canción tarda menos de un minuto."} Lo que creas se guarda en este dispositivo.</p>
+    </div>
+    {busy && <div className={`panel studio-busy${rec ? " recording" : ""}`}>
+      <div className="studio-wait"><Mascot kind={kind} size={40} busy/> {busy}</div>
+      {rec && <div className={`studio-live${rec.vertical ? " vertical" : ""}`}><iframe ref={frameRef} title="Creando video" sandbox="allow-scripts" srcDoc={rec.html}/></div>}
+    </div>}
+    {error != null && <ErrorCard error={error} onClose={() => setError(null)} onPlans={onPlans}/>}
+    {items.length > 0 && <div className={kind === "video" ? "studio-grid" : "studio-list"}>
+      {items.map(x => <article key={x.id} className="studio-item done">
+        {kind === "video" ? <video src={urlOf(x)} controls playsInline preload="metadata"/> : <audio src={urlOf(x)} controls preload="metadata"/>}
+        <div className="studio-meta"><span>{x.prompt}</span>
+          <button className="ghost small" disabled={!!busy} onClick={() => { setEditing(x); window.scrollTo({ top: 0, behavior: "smooth" }); }} aria-label={`Cambiar ${t.one}`} title={`Cambiar ${t.one}`}><Wand2 size={14}/></button>
+          <a className="ghost small" href={urlOf(x)} download={fileName(x)} aria-label="Descargar" title="Descargar"><Download size={14}/></a>
+          <button className="ghost small" onClick={() => del(x)} aria-label="Borrar" title="Borrar"><Trash2 size={14}/></button></div>
+      </article>)}
+    </div>}
+  </section>;
+}

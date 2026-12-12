@@ -1082,6 +1082,75 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
   }
 });
 
+// ---------- Mon Videos y Mon Música sin proveedores externos ----------
+// El modelo escribe una animación (canvas 2D) o una partitura; la app la graba o la sintetiza en el navegador.
+const VIDEO_SYSTEM = `Eres el director de animación de Mon Videos. Respondes SOLO con el cuerpo de una función de JavaScript, sin explicación ni bloques de código.
+La función se llama una vez por cuadro con (ctx, t, W, H, rand): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), y rand(n) da un número pseudoaleatorio estable entre 0 y 1 para el entero n.
+Dibuja el cuadro COMPLETO cada vez (empieza pintando todo el fondo). Haz una escena cinematográfica, bonita y llena de detalle que cuente lo que pide la persona: cielo o fondo con degradados, varias capas con paralaje, personajes u objetos dibujados con formas (arcos, curvas bezier, elipses), sombras suaves, luces, partículas y movimiento de cámara suave (paneo o zoom con ctx.save/translate/scale/restore). Si pide 3D, simula profundidad con perspectiva, tamaños que cambian con la distancia y sombreado.
+Usa solo matemáticas y la API de canvas 2D. No uses fetch, import, document, window, eval, setTimeout, imágenes externas ni texto visible salvo que lo pidan. Todo debe moverse de forma fluida y continua durante los 8 segundos. Escala todo con W y H para que funcione en horizontal y en vertical. No guardes estado entre cuadros: todo depende de t.`;
+const MUSIC_SYSTEM = `Eres el compositor de Mon Música. Respondes SOLO con un objeto JSON válido, sin explicación ni bloques de código, con esta forma:
+{"title":"nombre corto","bpm":número entre 60 y 170,"bars":número de compases de 4/4 entre 12 y 32,"tracks":[{"instrument":"piano|marimba|pluck|bass|lead|pad|strings|bell|drums","volume":0.1 a 1,"loop":beats que dura el patrón (4, 8 o 16) o 0 si no se repite,"notes":[[inicio_en_beats,duración_en_beats,nota_midi,intensidad_0_a_1],...]}]}
+Compón una pieza completa y musical que siga lo que pide la persona (género, ánimo, instrumentos): progresión de acordes clara, bajo, melodía con frases que respondan, y batería si el género la usa. Usa entre 3 y 6 pistas. En "drums" usa 36 bombo, 38 caja, 42 platillo cerrado, 46 platillo abierto, 49 crash. Usa "loop" para patrones que se repiten (batería, bajo o acordes) y escribe la melodía completa sin loop. Para marimba guatemalteca usa "marimba". Máximo 700 notas en total. Notas MIDI entre 28 y 96.`;
+function cleanAnswer(a: string) { return a.replace(/^\s*```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim(); }
+function parseScore(a: string) {
+  const t = cleanAnswer(a); const i = t.indexOf("{"); const j = t.lastIndexOf("}");
+  if (i < 0 || j <= i) return null;
+  try {
+    const o = JSON.parse(t.slice(i, j + 1)) as { title?: unknown; bpm?: unknown; bars?: unknown; tracks?: unknown };
+    const bpm = Math.min(180, Math.max(50, Number(o.bpm) || 100)); const bars = Math.min(40, Math.max(4, Math.round(Number(o.bars) || 16)));
+    const INSTR = ["piano", "marimba", "pluck", "bass", "lead", "pad", "strings", "bell", "drums"];
+    const tracks = (Array.isArray(o.tracks) ? o.tracks : []).slice(0, 8).map((x: { instrument?: unknown; volume?: unknown; loop?: unknown; notes?: unknown }) => ({
+      instrument: INSTR.includes(String(x?.instrument)) ? String(x.instrument) : "piano",
+      volume: Math.min(1, Math.max(0.05, Number(x?.volume) || 0.6)),
+      loop: [4, 8, 16, 32].includes(Number(x?.loop)) ? Number(x.loop) : 0,
+      notes: (Array.isArray(x?.notes) ? x.notes : []).slice(0, 900).filter((n: unknown) => Array.isArray(n) && n.length >= 3).map((n: number[]) => [Math.max(0, Number(n[0]) || 0), Math.min(16, Math.max(0.05, Number(n[1]) || 0.5)), Math.min(108, Math.max(20, Math.round(Number(n[2]) || 60))), Math.min(1, Math.max(0.05, n[3] === undefined ? 0.8 : Number(n[3]) || 0.8))])
+    })).filter(x => x.notes.length > 0);
+    if (!tracks.length) return null;
+    return { title: typeof o.title === "string" ? o.title.slice(0, 80) : "", bpm, bars, tracks };
+  } catch { return null; }
+}
+export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  const demo = await demoFor(request);
+  const kind = request.data?.kind === "music" ? "music" : "video";
+  const label = kind === "video" ? "Mon Videos" : "Mon Música";
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", `Inicia sesión para usar ${label}.`, { kind: "login_required" });
+  const prompt = cleanMediaPrompt(request.data?.prompt);
+  if (!prompt) throw new HttpsError("invalid-argument", kind === "video" ? "Describe el video que quieres." : "Describe la canción que quieres.");
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const usageUid = familyUsageUid(uid, u, nowMs);
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlanOf(u, nowMs), planLimits: (await loadPlanLimits())[userPlanOf(u, nowMs)] });
+  const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+  if (!r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
+  const previous = str(request.data?.previous, 14000);
+  const vertical = request.data?.vertical === true;
+  try {
+    const ask = kind === "video"
+      ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
+      : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`);
+    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask }];
+    const tools3d = (await mediaSettings()).tools.model3d;
+    const run = () => runRoutes({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens: Math.min(8000, Math.max(3000, access.limits.maxOutputTokens)), messages, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { answer } = await run();
+      if (kind === "video") {
+        const code = cleanAnswer(answer);
+        if (/ctx\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", code); return { code, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) }; } catch { /* reintenta */ } }
+      } else {
+        const score = parseScore(answer);
+        if (score) return { score, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
+      }
+    }
+    throw new HttpsError("unavailable", kind === "video" ? "No se pudo crear el video. Prueba con otra descripción. No se gastó tu mensaje." : "No se pudo crear la canción. Prueba con otra descripción. No se gastó tu mensaje.");
+  } catch (e) {
+    await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("unavailable", `${label} no respondió ahora. No se gastó tu mensaje.`);
+  }
+});
+
 // ---------- Investigación en internet con fuentes (/investigar) ----------
 export const RESEARCH_COST = 3;
 const RESEARCH_SYSTEM = `Eres el investigador de Mon IA. Busca información ACTUAL en internet, contrasta varias fuentes y escribe en español un informe claro en Markdown:

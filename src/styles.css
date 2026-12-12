@@ -1055,3 +1055,9 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .studio-head{min-width:0}.studio-head>div{min-width:0}
 .content-view{min-width:0}
 .key-steps{margin-top:4px;font-size:12.5px}.key-steps summary{cursor:pointer;color:var(--accent)}.key-steps ol{margin:6px 0 2px;padding-left:20px;display:grid;gap:3px}
+/* Mon Videos / Mon Música creados en el navegador */
+.studio-busy{display:flex;flex-direction:column;gap:12px;align-items:stretch;min-width:0}
+.studio-live{position:relative;width:100%;max-width:640px;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#000;margin:0 auto;box-shadow:0 10px 30px #0003}
+.studio-live.vertical{max-width:300px;aspect-ratio:9/16}
+.studio-live iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+.studio-grid video{width:100%;max-height:70vh;background:#000;border-radius:12px}

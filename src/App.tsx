@@ -31,7 +31,7 @@ import { usePaymentAlerts, useRandomReminders } from "./lib/planAlerts";
 const MonCode = lazy(() => import("./components/MonCode"));
 const MonPics = lazy(() => import("./components/MonPics"));
 const MonStickys = lazy(() => import("./components/MonStickys"));
-const MonStudio = lazy(() => import("./components/MonStudio"));
+const MonStudio = lazy(() => import("./components/MonCreate"));
 const Mon3D = lazy(() => import("./components/Mon3D"));
 const Sandbox = lazy(() => import("./components/Sandbox"));
 const ArduinoLab = lazy(() => import("./components/ArduinoLab"));
