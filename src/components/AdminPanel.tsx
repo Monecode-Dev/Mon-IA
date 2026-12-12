@@ -25,7 +25,7 @@ import { STATUS_LABEL, safeUrl, splitList, toGame, useGames } from "../lib/games
 import type { Game, GameStatus, ManualPaymentRequest, ProviderDoc, Route, UserProfile } from "../lib/types";
 
 export type AdminTab = "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
-const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Videos y música"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"]];
+const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"]];
 
 export default function AdminPanel({ onClose, initialTab }: { onClose: () => void; initialTab?: AdminTab }) {
   const [tab, setTab] = useState<AdminTab>(initialTab ?? "manual");
@@ -43,7 +43,7 @@ export default function AdminPanel({ onClose, initialTab }: { onClose: () => voi
         {tab === "knowledge" && <Encyclopedia/>}
         {tab === "chats" && <Operator target={target} setTarget={setTarget} chatsOf={chatsOf} setChatsOf={setChatsOf}/>}
         {tab === "usage" && <UsageAdmin onOpenUserChats={openUserChats}/>}
-        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
+        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin onGo={setTab}/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
       </div></div></div>;
 }
 

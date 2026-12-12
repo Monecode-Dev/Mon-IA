@@ -26,7 +26,7 @@ import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cl
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
-import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type VideoProvider } from "./media.js";
+import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanVideoSource, editRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -751,7 +751,9 @@ export const judge = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
   const planModels = modelsForPlan(access.plan);
   const wanted = str(request.data?.model, 60);
-  const model = planModels.includes(wanted) && wanted !== "Mon-2.4-Picture" ? wanted : DEFAULT_MODEL;
+  // Si el administrador eligió modelos para /judge en «Modelos por función», esos mandan (principal y respaldos).
+  const judgeTools = (await mediaSettings()).tools.judge;
+  const model = judgeTools[0] ?? (planModels.includes(wanted) && wanted !== "Mon-2.4-Picture" ? wanted : DEFAULT_MODEL);
   let reserved = 0; let last: Awaited<ReturnType<typeof reserveUserMessage>> | null = null;
   const refundAll = async () => { for (let i = 0; i < reserved; i++) await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined); };
   for (let i = 0; i < JUDGE_COST; i++) {
@@ -760,7 +762,7 @@ export const judge = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
     reserved++; last = r;
   }
   const maxTokens = Math.min(900, access.limits.maxOutputTokens);
-  const fallbackModels = planModels.filter(m => m !== "Mon-2.4-Picture");
+  const fallbackModels = [...judgeTools.slice(1), ...planModels.filter(m => m !== "Mon-2.4-Picture" && !judgeTools.includes(m))];
   try {
     const opinions = await Promise.all(JUDGE_ROLES.map(role => runRoutes({ model, maxTokens, fallbackModels,
       messages: [{ role: "system", content: roleSystem(role) }, { role: "user", content: question }] }).then(r => r.answer.trim())));
@@ -804,19 +806,63 @@ async function providerFetch(provider: VideoProvider, key: string, url: string, 
   }
   return data;
 }
+type MediaMode = "create" | "edit";
+/** Pasos (principal y respaldos) para cada tipo de trabajo, en el orden que eligió el administrador. */
+function mediaSteps(s: MediaSettings, kind: MediaKind, mode: MediaMode): MediaStep[] {
+  if (kind === "music") return s.musicChain.map(model => ({ provider: "fal" as const, model }));
+  if (mode === "edit") return s.editChain.map(model => ({ provider: "fal" as const, model }));
+  return s.videoChain;
+}
+/** Envía el trabajo al primer paso que funcione desde «from». Devuelve los campos del trabajo o lanza el último error. */
+async function startOnChain(steps: MediaStep[], from: number, kind: MediaKind, mode: MediaMode, prompt: string, vertical: boolean, videoUrl: string | null, isAdmin: boolean) {
+  let lastErr: HttpsError | null = null; const missing: string[] = [];
+  for (let i = from; i < steps.length; i++) {
+    const { provider, model: modelId } = steps[i];
+    const key = await mediaKeyFor(provider);
+    if (!key) { missing.push(MEDIA_KEYS[provider]); continue; }
+    try {
+      const req = kind === "music" ? musicRequest(modelId, prompt) : mode === "edit" && videoUrl ? editRequest(modelId, prompt, videoUrl) : videoRequest(provider, modelId, prompt, vertical);
+      const res = await providerFetch(provider, key, req.url, req.body);
+      const job: Record<string, unknown> = { provider, model: modelId, step: i };
+      if (provider === "fal") { job.statusUrl = safeProviderUrl(res.status_url); job.responseUrl = safeProviderUrl(res.response_url); }
+      else if (provider === "runway") job.taskId = typeof res.id === "string" ? res.id.replace(/[^a-z0-9-]/gi, "").slice(0, 64) : "";
+      else job.operation = veoOperationUrl(res.name);
+      if (!job.statusUrl && !job.taskId && !job.operation) throw new HttpsError("unavailable", "El proveedor no devolvió un trabajo válido.");
+      if (i > from) console.warn("media fallback", kind, mode, "→", provider, modelId);
+      return job;
+    } catch (e) {
+      lastErr = e instanceof HttpsError ? e : new HttpsError("unavailable", "No se pudo conectar con el proveedor.");
+      console.error("media step failed", provider, modelId, lastErr.message);
+    }
+  }
+  if (lastErr) throw lastErr;
+  throw new HttpsError("failed-precondition", isAdmin ? (missing.length ? `Falta la clave ${[...new Set(missing)].join(" o ")} en el panel (Manual y instalación).` : "No hay modelos configurados para esto en «Modelos por función».") : "Esta sección todavía no está lista. El equipo de Mon IA la está configurando.");
+}
+const PUBLIC_ORIGIN = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "mon-ia-system.vercel.app"}`;
 export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   const uid = requireAuth(request);
   const kind: MediaKind = request.data?.kind === "music" ? "music" : "video";
+  const mode: MediaMode = kind === "video" && request.data?.mode === "edit" ? "edit" : "create";
   const demo = await demoFor(request);
   if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear videos y música.", { kind: "login_required" });
   const prompt = cleanMediaPrompt(request.data?.prompt);
-  if (!prompt) throw new HttpsError("invalid-argument", "Describe con más detalle lo que quieres crear.");
+  if (!prompt) throw new HttpsError("invalid-argument", mode === "edit" ? "Escribe qué quieres cambiar del video." : "Describe con más detalle lo que quieres crear.");
   const s = await mediaSettings();
   const isAdmin = request.auth?.token.admin === true;
-  if (kind === "video" ? !s.video.enabled : !s.music.enabled) throw new HttpsError("unavailable", "Esta sección está apagada por ahora.");
-  const provider: VideoProvider = kind === "music" ? "fal" : s.video.provider;
-  const key = await mediaKeyFor(provider);
-  if (!key) throw new HttpsError("failed-precondition", isAdmin ? `Falta la clave ${MEDIA_KEYS[provider]} en el panel (Manual y instalación).` : "Esta sección todavía no está lista. El equipo de Mon IA la está configurando.");
+  if (kind === "video" ? !s.video.enabled || (mode === "edit" && !s.editEnabled) : !s.music.enabled) throw new HttpsError("unavailable", "Esta sección está apagada por ahora.");
+  // Video a editar: uno de los tuyos de Mon Videos, un enlace https o un archivo subido (data URI, máx. ~3 MB).
+  let videoUrl: string | null = null; let sourceJob: string | null = null;
+  if (mode === "edit") {
+    const fromJob = str(request.data?.sourceId, 40).replace(/[^a-zA-Z0-9]/g, "");
+    if (fromJob) {
+      const src = (await db.doc(`mediaJobs/${fromJob}`).get()).data();
+      if (!src || src.uid !== uid || src.status !== "done" || typeof src.url !== "string") throw new HttpsError("not-found", "No encontré ese video.");
+      videoUrl = src.url.startsWith("/api/mediaFile?") ? `${PUBLIC_ORIGIN()}${src.url}` : cleanVideoSource(src.url);
+      sourceJob = fromJob;
+    } else videoUrl = cleanVideoSource(request.data?.video);
+    if (!videoUrl) throw new HttpsError("invalid-argument", "Elige un video tuyo o sube uno (MP4 de máximo 10 segundos y 3 MB).");
+  }
+  const steps = mediaSteps(s, kind, mode);
   const nowMs = Date.now();
   const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
@@ -829,19 +875,15 @@ export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   });
   try {
     const vertical = request.data?.vertical === true;
-    const modelId = kind === "music" ? s.music.falModel : provider === "fal" ? s.video.falModel : provider === "runway" ? s.video.runwayModel : s.video.veoModel;
-    const req = kind === "music" ? musicRequest(modelId, prompt) : videoRequest(provider, modelId, prompt, vertical);
-    const res = await providerFetch(provider, key, req.url, req.body);
-    const job: Record<string, unknown> = { uid, kind, provider, model: modelId, prompt, status: "running", createdAt: FieldValue.serverTimestamp() };
-    if (provider === "fal") { job.statusUrl = safeProviderUrl(res.status_url); job.responseUrl = safeProviderUrl(res.response_url); }
-    else if (provider === "runway") job.taskId = typeof res.id === "string" ? res.id.replace(/[^a-z0-9-]/gi, "").slice(0, 64) : "";
-    else job.operation = veoOperationUrl(res.name);
-    if (!job.statusUrl && !job.taskId && !job.operation) throw new HttpsError("unavailable", "El proveedor no devolvió un trabajo válido.");
+    const started = await startOnChain(steps, 0, kind, mode, prompt, vertical, videoUrl, isAdmin);
+    // El data URI no se guarda (es grande): si el principal falla después, el respaldo solo aplica a videos con enlace.
+    const job: Record<string, unknown> = { uid, kind, mode, prompt, vertical, status: "running", createdAt: FieldValue.serverTimestamp(), ...started,
+      ...(videoUrl && !videoUrl.startsWith("data:") ? { videoUrl } : {}), ...(sourceJob ? { sourceJob } : {}) };
     const ref = await db.collection("mediaJobs").add(job);
-    return { id: ref.id, kind, provider };
+    return { id: ref.id, kind, provider: started.provider };
   } catch (e) {
     await counter.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
-    if (e instanceof HttpsError) throw e;
+    if (e instanceof HttpsError) throw new HttpsError(e.code, `${e.message} No se gastó tu intento.`, e.details);
     console.error("mediaStart", e);
     throw new HttpsError("unavailable", "No se pudo conectar con el proveedor. No se gastó tu intento.");
   }
@@ -877,6 +919,17 @@ export const mediaStatus = onCall({ timeoutSeconds: 60 }, async request => {
   }
   if (url) { await ref.update({ status: "done", url, doneAt: FieldValue.serverTimestamp() }); return out({ ...j, status: "done", url }); }
   if (failed) {
+    // Respaldo: si el modelo principal falló, el mismo trabajo pasa al siguiente modelo configurado.
+    const mode: MediaMode = j.mode === "edit" ? "edit" : "create";
+    const canRetry = mode === "create" || typeof j.videoUrl === "string";
+    if (canRetry && typeof j.step === "number") {
+      try {
+        const steps = mediaSteps(await mediaSettings(), j.kind as MediaKind, mode);
+        const next = await startOnChain(steps, j.step + 1, j.kind as MediaKind, mode, String(j.prompt), j.vertical === true, typeof j.videoUrl === "string" ? j.videoUrl : null, false);
+        await ref.update({ ...next, statusUrl: next.statusUrl ?? FieldValue.delete(), responseUrl: next.responseUrl ?? FieldValue.delete(), taskId: next.taskId ?? FieldValue.delete(), operation: next.operation ?? FieldValue.delete(), fellBackFrom: `${provider}:${j.model}` });
+        return out(j);
+      } catch { /* no quedan respaldos: se marca como fallido */ }
+    }
     await ref.update({ status: "failed", error: failed });
     await db.doc(`mediaUsage/${j.uid}_${j.kind}_d${dayKey(tsMs(j.createdAt) ?? Date.now())}`).set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
     return out({ ...j, status: "failed", error: `${failed} No se gastó tu intento.` });
@@ -886,7 +939,7 @@ export const mediaStatus = onCall({ timeoutSeconds: 60 }, async request => {
 export const myMedia = onCall(async request => {
   const uid = requireAuth(request);
   const snap = await db.collection("mediaJobs").where("uid", "==", uid).limit(60).get();
-  return { items: snap.docs.map(d => ({ id: d.id, kind: d.get("kind"), status: d.get("status"), url: d.get("url") ?? null, error: d.get("error") ?? null, prompt: d.get("prompt") ?? "", createdAtMs: tsMs(d.get("createdAt")) ?? 0 }))
+  return { items: snap.docs.map(d => ({ id: d.id, kind: d.get("kind"), mode: d.get("mode") === "edit" ? "edit" : "create", status: d.get("status"), url: d.get("url") ?? null, error: d.get("error") ?? null, prompt: d.get("prompt") ?? "", createdAtMs: tsMs(d.get("createdAt")) ?? 0 }))
     .sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 30) };
 });
 /** Descarga del video de Veo a través del servidor (la URL de Google pide la clave). Solo GET /api/mediaFile. */
@@ -905,7 +958,11 @@ export const adminMedia = onCall(async request => {
   requireAdminClaim(request);
   const s = await mediaSettings();
   const keys = Object.fromEntries(await Promise.all((Object.entries(MEDIA_KEYS) as [VideoProvider, string][]).map(async ([p, name]) => [p, { name, set: !!(await secretValue(name)).value }])));
-  return { settings: s, keys };
+  // Resumen de lo que ya se elige en otras pestañas (Modelos Mon y Mon Pics), para ver todo en un solo lugar.
+  const routes = ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>;
+  const chat = Object.fromEntries(Object.entries(routes).map(([mon, list]) => [mon, (Array.isArray(list) ? list : []).slice(0, 5).map(r => `${r.providerId} · ${r.modelId}`)]));
+  const img = await imageSettings();
+  return { settings: s, keys, chat, images: img.chains };
 });
 export const adminSetMedia = onCall(async request => {
   const uid = requireAdminClaim(request);
@@ -934,7 +991,8 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
   const previous = str(request.data?.previous, 12000);
   try {
     const messages: ChatMsg[] = [{ role: "system", content: MODEL3D_SYSTEM }, { role: "user", content: previous ? `Este es el código actual:\n${previous}\n\nCámbialo así: ${prompt}` : `Crea en 3D: ${prompt}` }];
-    const { answer } = await runRoutes({ model: DEFAULT_MODEL, maxTokens: Math.min(6000, Math.max(2500, access.limits.maxOutputTokens)), messages, fallbackModels: modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture") });
+    const tools3d = (await mediaSettings()).tools.model3d;
+    const { answer } = await runRoutes({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens: Math.min(6000, Math.max(2500, access.limits.maxOutputTokens)), messages, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
     const code = answer.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
     if (!/return\s+group/.test(code)) throw new HttpsError("unavailable", "Mon 3D no pudo armar el modelo. Inténtalo con otra descripción.");
     return { code, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
@@ -976,7 +1034,8 @@ export const research = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, as
   // Modelo de Gemini que ya usa Mon IA (del mapa de modelos); si no hay, uno conocido.
   const routes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
   const fromMap = Object.values(routes).flat().filter(r => r?.providerId === "gemini" && typeof r.modelId === "string").map(r => r.modelId.replace(/^models\//, ""));
-  const candidates = [...new Set([...fromMap.filter(m => /flash/i.test(m) && !/image|tts|live|lite/i.test(m)), ...fromMap, "gemini-2.5-flash"])].slice(0, 3);
+  const chosen = (await mediaSettings()).tools.research.map(m => m.replace(/^models\//, ""));
+  const candidates = [...new Set([...chosen, ...fromMap.filter(m => /flash/i.test(m) && !/image|tts|live|lite/i.test(m)), ...fromMap, "gemini-2.5-flash"])].slice(0, Math.max(3, chosen.length + 1));
   const today = new Date(nowMs).toISOString().slice(0, 10);
   try {
     let lastErr = "";

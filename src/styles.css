@@ -985,3 +985,17 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .file-src>summary::-webkit-details-marker{display:none}
 .file-src[open]>summary{border-bottom:1px solid var(--line2)}
 .file-src>.codeblock{margin:0;border:0;border-radius:0 0 12px 12px}
+
+/* Panel · Modelos por función */
+.chain{display:grid;gap:8px;margin:8px 0}
+.chain-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.chain-tag{font-size:.72rem;padding:3px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--muted);min-width:82px;text-align:center}
+.chain-tag.main{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.chain-input{display:flex;gap:6px;flex:1;min-width:200px;flex-wrap:wrap;align-items:center}
+.chain-input input{flex:1;min-width:160px}.chain-input select{width:auto}
+.chain-real{flex-basis:100%}
+.func-grid{display:grid;gap:6px;margin-top:6px}
+.func-row{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line)}
+.func-row span{word-break:break-word}
+@media(max-width:700px){.func-row{grid-template-columns:1fr;gap:2px}.chain-tag{min-width:0}.chain-input{min-width:100%}}
+.studio-modes{margin:0 0 10px}.studio-source{margin-bottom:10px}.studio-source select{flex:1;min-width:180px}

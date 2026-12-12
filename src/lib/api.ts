@@ -37,17 +37,20 @@ function fn<I, O>(name: string) {
 export interface AdItem { id: string; title: string; text: string; imageUrl: string; url: string; cta: string; status?: "pending" | "approved" | "rejected" | "suspended"; createdAtMs?: number; reviewNote?: string; uid?: string; ownerName?: string; ownerEmail?: string; views?: number; clicks?: number }
 export interface JudgeResult { opinions: { id: string; name: string; text: string; score: number | null }[]; verdict: string; cost: number; usage?: UsageSummary }
 export type MediaKind = "video" | "music";
-export interface MediaJob { id: string; kind: MediaKind; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
-export interface MediaSettings { video: { enabled: boolean; provider: "veo" | "fal" | "runway"; veoModel: string; falModel: string; runwayModel: string }; music: { enabled: boolean; falModel: string }; perDay: { guest: number; free: number; paid: number } }
+export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
+export type VideoProvider = "veo" | "fal" | "runway";
+export interface MediaStep { provider: VideoProvider; model: string }
+export interface MediaSettings { video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string }; music: { enabled: boolean; falModel: string }; perDay: { guest: number; free: number; paid: number };
+  videoChain: MediaStep[]; editChain: string[]; editEnabled: boolean; musicChain: string[]; tools: { model3d: string[]; judge: string[]; research: string[] } }
 export const call = {
   updateProfile: (d: { displayName?: string; username?: string }) => fn<typeof d, { ok: true }>("updateProfile")(d),
   deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
   redeemPromoCode: (code: string) => fn<{ code: string }, { ok: true }>("redeemPromoCode")({ code }),
   getMyUsage: async () => (await fn<Record<string, never>, MyUsage>("getMyUsage")({})).data,
-  mediaStart: (kind: MediaKind, prompt: string, vertical = false) => post<{ id: string; kind: MediaKind }>("mediaStart", { kind, prompt, vertical }),
+  mediaStart: (kind: MediaKind, prompt: string, vertical = false, edit?: { sourceId?: string; video?: string }) => post<{ id: string; kind: MediaKind }>("mediaStart", { kind, prompt, vertical, ...(edit ? { mode: "edit", ...edit } : {}) }),
   mediaStatus: (id: string) => post<MediaJob>("mediaStatus", { id }),
   myMedia: () => post<{ items: MediaJob[] }>("myMedia", {}),
-  adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }> }>("adminMedia", {}),
+  adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
   model3d: (prompt: string, previous?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous }),
   judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),

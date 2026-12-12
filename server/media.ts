@@ -4,17 +4,30 @@
 export type VideoProvider = "veo" | "fal" | "runway";
 export type MediaKind = "video" | "music";
 
+export interface MediaStep { provider: VideoProvider; model: string }
 export interface MediaSettings {
   video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string };
   music: { enabled: boolean; falModel: string };
   perDay: { guest: number; free: number; paid: number };
+  /** Modelo principal y respaldos, en orden: si uno falla o no tiene clave, se usa el siguiente. */
+  videoChain: MediaStep[];
+  /** Editar videos (fal.ai): principal y respaldos. */
+  editChain: string[]; editEnabled: boolean;
+  musicChain: string[];
+  /** Modelos Mon para Mon 3D y /judge, y modelos de Gemini para /investigar (el primero es el principal). */
+  tools: { model3d: string[]; judge: string[]; research: string[] };
 }
 
 export const DEFAULT_MEDIA: MediaSettings = {
   video: { enabled: true, provider: "fal", veoModel: "veo-3.1-fast-generate-preview", falModel: "fal-ai/veo3/fast", runwayModel: "gen4.5" },
   music: { enabled: true, falModel: "fal-ai/lyria2" },
-  perDay: { guest: 1, free: 2, paid: 10 }
+  perDay: { guest: 1, free: 2, paid: 10 },
+  videoChain: [{ provider: "fal", model: "fal-ai/veo3/fast" }],
+  editChain: ["google/gemini-omni-flash/edit"], editEnabled: true,
+  musicChain: ["fal-ai/lyria2"],
+  tools: { model3d: [], judge: [], research: [] }
 };
+export const MAX_CHAIN = 5;
 
 /** Claves que piden estas secciones (se guardan en «Manual y instalación» del panel o en Vercel). */
 export const MEDIA_KEYS: Record<VideoProvider, string> = { veo: "GEMINI_API_KEY", fal: "FAL_KEY", runway: "RUNWAY_API_KEY" };
@@ -23,7 +36,35 @@ const MODEL_RE = /^[a-z0-9][a-z0-9._/-]{1,119}$/i;
 const model = (v: unknown, def: string) => (typeof v === "string" && MODEL_RE.test(v.trim()) && !v.includes("..") ? v.trim() : def);
 const num = (v: unknown, def: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : def);
 
+const isProvider = (v: unknown): v is VideoProvider => v === "veo" || v === "fal" || v === "runway";
+/** Lista de modelos sin repetidos ni vacíos (máximo MAX_CHAIN). */
+function modelList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.map(x => model(x, "")).filter(Boolean))].slice(0, MAX_CHAIN);
+}
+
 export function normalizeMedia(raw: unknown): MediaSettings {
+  const base = normalizeMediaBase(raw);
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const seen = new Set<string>();
+  const chain = (Array.isArray(r.videoChain) ? r.videoChain : []).map(x => x as Record<string, unknown>)
+    .map(x => ({ provider: isProvider(x?.provider) ? x.provider : null, model: model(x?.model, "") }))
+    .filter((x): x is MediaStep => !!x.provider && !!x.model && !seen.has(`${x.provider}|${x.model}`) && !!seen.add(`${x.provider}|${x.model}`)).slice(0, MAX_CHAIN);
+  // Configuraciones guardadas antes de existir la cadena: el proveedor elegido pasa a ser el principal.
+  const legacy: MediaStep = { provider: base.video.provider, model: base.video.provider === "fal" ? base.video.falModel : base.video.provider === "runway" ? base.video.runwayModel : base.video.veoModel };
+  const t = (r.tools && typeof r.tools === "object" ? r.tools : {}) as Record<string, unknown>;
+  const edit = modelList(r.editChain); const music = modelList(r.musicChain);
+  return {
+    ...base,
+    videoChain: chain.length ? chain : [legacy],
+    editChain: Array.isArray(r.editChain) ? edit : DEFAULT_MEDIA.editChain,
+    editEnabled: r.editEnabled !== false,
+    musicChain: music.length ? music : [base.music.falModel],
+    tools: { model3d: modelList(t.model3d), judge: modelList(t.judge), research: modelList(t.research) }
+  };
+}
+
+function normalizeMediaBase(raw: unknown): Pick<MediaSettings, "video" | "music" | "perDay"> {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, Record<string, unknown> | undefined>;
   const v = r.video ?? {}; const m = r.music ?? {}; const p = r.perDay ?? {};
   const provider = v.provider === "veo" || v.provider === "runway" || v.provider === "fal" ? v.provider : DEFAULT_MEDIA.video.provider;
@@ -73,6 +114,17 @@ export function videoRequest(provider: VideoProvider, modelId: string, prompt: s
   if (provider === "fal") return { url: `https://queue.fal.run/${modelId}`, body: { prompt, aspect_ratio: vertical ? "9:16" : "16:9" } };
   if (provider === "runway") return { url: "https://api.dev.runwayml.com/v1/text_to_video", body: { model: modelId, promptText: prompt.slice(0, 1000), ratio: vertical ? "720:1280" : "1280:720", duration: 5 } };
   return { url: `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:predictLongRunning`, body: { instances: [{ prompt }], parameters: { aspectRatio: vertical ? "9:16" : "16:9" } } };
+}
+/** Editar un video (Gemini Omni Flash en fal.ai y modelos parecidos): instrucción + URL o data URI del video. */
+export function editRequest(modelId: string, prompt: string, videoUrl: string) {
+  const keep = /igual|same/i.test(prompt) ? "" : " Mantén todo lo demás igual.";
+  return { url: `https://queue.fal.run/${modelId}`, body: { prompt: `${prompt}${keep}`.slice(0, 1000), video_url: videoUrl } };
+}
+/** Video que se puede mandar a editar: https público o un archivo subido como data URI (máx. ~3 MB). */
+export function cleanVideoSource(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  if (/^data:video\/(mp4|webm|quicktime);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 4_300_000) return v;
+  try { const u = new URL(v); return u.protocol === "https:" && v.length <= 2000 && !/^(localhost|127\.|10\.|192\.168\.)/.test(u.hostname) ? u.toString() : null; } catch { return null; }
 }
 export function musicRequest(modelId: string, prompt: string) {
   return { url: `https://queue.fal.run/${modelId}`, body: { prompt } };
