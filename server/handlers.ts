@@ -1046,7 +1046,27 @@ export const adminSetMedia = onCall(async request => {
 });
 const MODEL3D_SYSTEM = `Eres Mon 3D, el generador de modelos 3D de Mon IA. Respondes SOLO con el cuerpo de una función de JavaScript, sin explicación ni bloques de código.
 La función recibe (THREE, group) y debe construir el modelo dentro de "group" con primitivas de three.js (BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry, TorusGeometry, CapsuleGeometry, LatheGeometry, ExtrudeGeometry con THREE.Shape) y MeshStandardMaterial con colores, roughness y metalness bien elegidos.
-Reglas: el modelo cabe en un cubo de 2 unidades centrado en el origen y apoyado en y=0; usa entre 8 y 60 piezas bien proporcionadas y detalladas; agrupa partes con THREE.Group; nombra cada malla con .name en español; no uses fetch, import, document, window, eval, ni texturas externas; no animes nada; termina con "return group;".`;
+Reglas: el modelo cabe en un cubo de 2 unidades centrado en el origen y apoyado en y=0; usa entre 8 y 60 piezas bien proporcionadas y detalladas; agrupa partes con THREE.Group; nombra cada malla con .name en español; no uses fetch, import, document, window, eval, ni texturas externas; no animes nada; termina con "return group;".
+Sé compacto: máximo 140 líneas; usa bucles y funciones auxiliares para piezas repetidas (patas, ruedas, dedos). Una "textura" se logra con colores, roughness, metalness y piezas pequeñas de detalle, nunca con imágenes.`;
+/** Saca el código de la respuesta y lo repara si vino cortado: quita texto extra, recorta hasta la última línea que compila y agrega "return group;". */
+function repair3d(answer: string): string | null {
+  let code = answer.trim();
+  const fence = code.match(/```[a-z]*\s*\n([\s\S]*?)(```|$)/i);
+  if (fence) code = fence[1];
+  code = code.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
+  const fn = code.match(/^(?:function\s*\w*\s*\(\s*THREE\s*,\s*group\s*\)|\(\s*THREE\s*,\s*group\s*\)\s*=>)\s*\{([\s\S]*)\}\s*;?$/);
+  if (fn) code = fn[1].trim();
+  const compiles = (c: string) => { try { new Function("THREE", "group", c); return true; } catch { return false; } };
+  if (/return\s+group/.test(code) && compiles(code)) return code;
+  const lines = code.replace(/\breturn\s+group\s*;?/g, "").split("\n");
+  for (let n = lines.length; n > 0 && lines.length - n < 400; n--) {
+    const body = lines.slice(0, n).join("\n").trimEnd();
+    if (!/THREE\./.test(body)) break;
+    const c = `${body}\nreturn group;`;
+    if (compiles(c)) return c;
+  }
+  return null;
+}
 export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
   const uid = requireAuth(request);
   const demo = await demoFor(request);
@@ -1071,14 +1091,25 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
     }
     const messages: ChatMsg[] = [{ role: "system", content: MODEL3D_SYSTEM }, { role: "user", content: (previous ? `Este es el código actual:\n${previous}\n\nCámbialo así: ${prompt}` : `Crea en 3D: ${prompt}`) + refNote }];
     const tools3d = (await mediaSettings()).tools.model3d;
-    const { answer } = await runRoutes({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens: Math.min(6000, Math.max(2500, access.limits.maxOutputTokens)), messages, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
-    const code = answer.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
-    if (!/return\s+group/.test(code)) throw new HttpsError("unavailable", "Mon 3D no pudo armar el modelo. Inténtalo con otra descripción.");
+    const fallbackModels = [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))];
+    const maxTokens = Math.min(7000, Math.max(3000, access.limits.maxOutputTokens));
+    const started = Date.now();
+    let code: string | null = null;
+    try { code = repair3d((await runRoutes({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens, messages, fallbackModels })).answer); }
+    catch (e) { console.warn("model3d primer intento", (e as Error).message); }
+    // Segundo intento, más corto, con el siguiente modelo si el primero falló o vino incompleto.
+    if (!code && Date.now() - started < 30_000) {
+      const order = [...tools3d, ...fallbackModels]; const next = order[1] ?? order[0] ?? DEFAULT_MODEL;
+      const short: ChatMsg[] = [messages[0], { role: "user", content: `${messages[1].content as string}\n\nHazlo en una versión compacta: máximo 70 líneas y entre 10 y 30 piezas.` }];
+      try { code = repair3d((await runRoutes({ model: next, maxTokens: 3500, messages: short, fallbackModels: order.filter(m => m !== next) })).answer); }
+      catch (e) { console.warn("model3d segundo intento", (e as Error).message); }
+    }
+    if (!code) throw new HttpsError("aborted", "Mon 3D no pudo terminar este modelo. Vuelve a intentarlo o descríbelo con menos detalles. No se gastó tu mensaje.");
     return { code, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
   } catch (e) {
     await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
     if (e instanceof HttpsError) throw e;
-    throw new HttpsError("unavailable", "Mon 3D no respondió ahora. No se gastó tu mensaje.");
+    throw new HttpsError("aborted", "Mon 3D está muy ocupado ahora. Vuelve a intentarlo en un momento. No se gastó tu mensaje.");
   }
 });
 

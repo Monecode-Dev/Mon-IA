@@ -280,6 +280,7 @@ export function describeError(e: unknown): ErrorInfo {
     case "invalid-argument": case "failed-precondition": case "already-exists": case "not-found":
       return r("No se pudo completar", err.message ?? "Revisa lo que escribiste e inténtalo de nuevo.", "warn");
     case "unavailable": return r("Sin conexión con Mon IA", "Revisa tu internet e inténtalo otra vez.", "warn", "retry");
+    case "aborted": return r("No se pudo terminar", err.message ?? "Vuelve a intentarlo en un momento.", "warn", "retry");
     case "resource-exhausted": return r("Se alcanzó un límite", err.message ?? "Inténtalo de nuevo en unos minutos.", "warn", "retry");
     case "internal": return r("Algo falló de nuestro lado", "No es tu culpa. Inténtalo otra vez en un momento.", "error", "retry");
   }
