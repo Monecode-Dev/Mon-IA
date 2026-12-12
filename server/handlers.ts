@@ -24,7 +24,7 @@ import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validT
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
-import { familyUsageUid as getFamilyUsageUid, normalizeFamilyMemberUids } from "./family.js";
+import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids } from "./family.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
 // Con los emuladores locales basta el id del proyecto.
@@ -33,6 +33,7 @@ if (!getApps().length) {
   initializeApp(sa ? { credential: cert(JSON.parse(sa)) } : { projectId: process.env.GCLOUD_PROJECT || process.env.VITE_FIREBASE_PROJECT_ID });
 }
 const db = getFirestore();
+const adminAuth = getAuth();
 const adminPhrase = defineSecret("MON_ADMIN_PHRASE");
 
 // ───────────────────────── utilidades ─────────────────────────
@@ -682,8 +683,19 @@ export const requestFamilyPlan = onCall(async request => {
   if (!isPlanId(plan) || plan === "free") throw new HttpsError("invalid-argument", "Selecciona un plan de pago.");
   const reference = str(request.data?.paymentReference, 120);
   if (!reference) throw new HttpsError("invalid-argument", "Escribe la referencia del pago.");
-  const familyUids = normalizeFamilyMemberUids(uid, request.data?.memberUids);
-  if (!familyUids) throw new HttpsError("invalid-argument", "Revisa los UID: máximo 3 cuentas adicionales, sin repetir ni incluir el UID del titular.");
+  const familyUids = await resolveFamilyMemberUids(uid, request.data?.memberAccounts ?? request.data?.memberUids, async email => {
+    try { return (await adminAuth.getUserByEmail(email)).uid; }
+    catch (error) {
+      if ((error as { code?: string })?.code === "auth/user-not-found") {
+        throw new HttpsError("not-found", "No encontramos una cuenta de Mon IA con uno de esos correos. La persona debe iniciar sesión en Mon IA primero.");
+      }
+      if ((error as { code?: string })?.code === "auth/invalid-email") {
+        throw new HttpsError("invalid-argument", "Uno de los correos invitados no es válido.");
+      }
+      throw new HttpsError("unavailable", "No se pudo verificar uno de los correos invitados. Inténtalo de nuevo.");
+    }
+  });
+  if (!familyUids) throw new HttpsError("invalid-argument", "Revisa los UID o correos: máximo 3 cuentas adicionales, sin repetir ni incluir tu propia cuenta.");
   const members = familyUids.slice(1);
   const nowMs = Date.now();
   const [ownerSnap, ...memberSnaps] = await Promise.all([

@@ -19,7 +19,7 @@ Agrega estas variables y luego **Redeploy** (Deployments → ⋯ → Redeploy):
 | `FIREBASE_SERVICE_ACCOUNT` | **obligatoria**: todo el contenido del archivo `.json` del paso 1.5 (ábrelo con el Bloc de notas y copia todo) |
 | `MON_ADMIN_BOOTSTRAP_UID` | **obligatoria**: tu UID (varios: `UID1,UID2`) |
 | `MON_ADMIN_PHRASE` | opcional desde v1.6: también puedes ponerla en el panel |
-| `GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `SAMBANOVA_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` | **opcionales desde v1.6**: pégalas en el panel → «Manual y instalación» → «Claves de API» y funcionan al momento, sin Redeploy. Si una está en Vercel y en el panel, manda la de Vercel. |
+| `GEMINI_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `SAMBANOVA_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` | **opcionales desde v1.6**: pégalas en el panel → «Manual y instalación» → «Claves de API» y funcionan al momento, sin Redeploy. Si una está en Vercel y en el panel, manda la de Vercel. |
 
 Si subiste una versión anterior, vuelve a subir esta (v1.6): incluye el servidor, el modo sin cuenta, las imágenes, el logo nuevo y la personalización.
 
@@ -30,9 +30,12 @@ Si subiste una versión anterior, vuelve a subir esta (v1.6): incluye el servido
 4. Para nombrar otro administrador sin hacerlo creador: panel → **Usuarios** → busca su correo → **Hacer administrador** (esa persona debe cerrar sesión y volver a entrar).
 
 ## 4. Encender la IA (en el panel)
-1. **Proveedores IA** → Crear fichas → en Gemini: pega sus límites gratuitos, marca «es gratuito» y «Activado» → Guardar → **Verificar clave y modelos**.
-2. **Modelos Mon** → conecta **los 9 modelos** (empezando por **Mon-5.5**) a un modelo de Gemini «flash» (los de Gemini entienden imágenes) → Guardar asignación.
-3. **Juegos** → carga tus juegos.
+1. **Manual y instalación → Claves de API** → pega la clave de Gemini o Mistral y guárdala. Para Mistral usa una cuenta y clave cuyo uso esté confirmado como gratuito y sin facturación.
+2. **Proveedores IA** → **Actualizar catálogo de proveedores** → en Gemini o Mistral revisa y guarda los límites reales de la consola, confirma el nivel gratuito y pulsa **Verificar clave y modelos**. El proveedor queda apagado hasta que completes esos controles.
+3. **Modelos Mon** → conecta **los 9 modelos** (empezando por **Mon-5.5**) al modelo verificado que prefieras → Guardar asignación. Activa «Visión probada» solo para modelos que hayas comprobado que aceptan imágenes.
+4. **Juegos** → carga tus juegos.
+
+Para añadir a una familia, el titular puede pegar el UID o el Gmail asociado a cada cuenta en **Planes → Plan Familiar**. Las cuentas invitadas deben haber iniciado sesión en Mon IA y no tener un plan individual activo.
 
 ## Si algo falla
 - Botón de Google da error → falta el paso 1.2.

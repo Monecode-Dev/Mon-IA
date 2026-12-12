@@ -62,9 +62,17 @@ export function AdminGate({ onOpen, onClose }: { onOpen: () => void; onClose: ()
 
 function Providers() {
   const items = useProviders(); const [msg, setMsg] = useState("");
+  const [seeding, setSeeding] = useState(false);
+  async function seed() {
+    setSeeding(true); setMsg("");
+    try { await call.seedProviders(); setMsg("Catálogo actualizado; se agregaron proveedores que faltaban."); }
+    catch (e) { setMsg(explainError(e)); }
+    finally { setSeeding(false); }
+  }
   return <div>
-    <div className="notice">Regla de oro: Mon IA solo usa un proveedor si <b>tú</b> confirmas que su nivel es gratuito (sin facturación) y declaras sus límites reales, copiados de la consola del proveedor. Sin eso, el enrutador lo ignora. Para Gemini usa una clave de un proyecto de Google <b>sin facturación vinculada</b>.</div>
-    {!items.length && <div className="empty-state tiny-pad"><p>No hay proveedores creados.</p><button className="primary" onClick={() => void call.seedProviders().catch(e => setMsg(explainError(e)))}>Crear fichas de proveedores</button></div>}
+    <div className="notice">Regla de oro: Mon IA solo usa un proveedor si <b>tú</b> confirmas que su nivel es gratuito (sin facturación) y declaras sus límites reales, copiados de la consola del proveedor. Sin eso, el enrutador lo ignora. Para Gemini y Mistral, verifica que la clave no active facturación.</div>
+    <div className="row"><button className="secondary small" disabled={seeding} onClick={() => void seed()}>{seeding ? "Actualizando…" : "Actualizar catálogo de proveedores"}</button></div>
+    {!items.length && <div className="empty-state tiny-pad"><p>No hay proveedores creados todavía.</p></div>}
     {msg && <div className="error">{msg}</div>}
     {items.map(p => <ProviderCard key={p.id} p={p}/>)}
   </div>;

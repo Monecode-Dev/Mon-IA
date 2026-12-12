@@ -66,6 +66,7 @@ export function normalizeConfig(raw: unknown, env: Partial<Record<string, string
 /** Claves que se pueden guardar desde el panel (además de en Vercel). Las de Firebase y el UID de creador NO: son la raíz de la seguridad. */
 export const PANEL_SECRETS: { name: string; label: string; help: string; url: string }[] = [
   { name: "GEMINI_API_KEY", label: "Google Gemini", help: "La IA principal (texto e imágenes que se analizan).", url: "https://aistudio.google.com/apikey" },
+  { name: "MISTRAL_API_KEY", label: "Mistral AI", help: "API de modelos de Mistral AI; revisa sus cuotas y condiciones antes de activarla.", url: "https://console.mistral.ai/api-keys" },
   { name: "GROQ_API_KEY", label: "Groq", help: "Proveedor extra gratuito, muy rápido.", url: "https://console.groq.com/keys" },
   { name: "CEREBRAS_API_KEY", label: "Cerebras", help: "Proveedor extra gratuito.", url: "https://cloud.cerebras.ai" },
   { name: "SAMBANOVA_API_KEY", label: "SambaNova", help: "Proveedor extra gratuito.", url: "https://cloud.sambanova.ai" },

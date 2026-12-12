@@ -21,7 +21,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
   const [ref_, setRef] = useState("");
   const [picked, setPicked] = useState<"pro" | "coding" | "max" | null>(null);
   const [familyPlan, setFamilyPlan] = useState<"pro" | "coding" | "max">("pro");
-  const [familyUids, setFamilyUids] = useState<string[]>([]);
+  const [familyAccounts, setFamilyAccounts] = useState<string[]>([]);
   const [familyRef, setFamilyRef] = useState("");
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
@@ -34,7 +34,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
   useEffect(() => {
     if (!usage?.family?.isOwner) return;
     setFamilyPlan(usage.family.plan === "free" ? "pro" : usage.family.plan);
-    setFamilyUids(usage.family.members.filter(id => id !== user?.uid));
+    setFamilyAccounts(usage.family.members.filter(id => id !== user?.uid));
   }, [usage?.family?.ownerUid, usage?.family?.members.join(","), usage?.plan, user?.uid]);
   useEffect(() => {
     if (reqs.some(r => r.isFamily && r.status === "confirmed")) reloadUsage?.();
@@ -57,7 +57,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
     if (!user || !familyRef.trim()) return;
     setBusy(true); setMsg("");
     try {
-      await call.requestFamilyPlan({ plan: familyPlan, memberUids: familyUids.map(id => id.trim()).filter(Boolean), paymentReference: familyRef.trim().slice(0, 120) });
+      await call.requestFamilyPlan({ plan: familyPlan, memberAccounts: familyAccounts.map(id => id.trim()).filter(Boolean), paymentReference: familyRef.trim().slice(0, 120) });
       setMsg("Solicitud familiar enviada. El creador confirmará el pago antes de activar el plan compartido.");
       setFamilyRef(""); reloadUsage?.();
     } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
@@ -76,22 +76,22 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
         {usage?.family?.isOwner && <p className="tiny muted">Los integrantes se mantienen fijos mientras el plan está activo; podrás cambiarlos cuando venza.</p>}
       </div> : null}
       {(!familyActive || usage?.family?.isOwner) && <div className="family-request-form">
-        <p className="tiny muted">Elige el nivel y agrega hasta 3 UID de cuentas que ya hayan iniciado sesión en Mon IA y no tengan un plan individual activo. Mensajes diarios, mensuales e imágenes se descuentan de la misma bolsa. El precio es el del plan seleccionado.</p>
+        <p className="tiny muted">Elige el nivel y agrega hasta 3 UID o Gmail de cuentas que ya hayan iniciado sesión en Mon IA y no tengan un plan individual activo. Mensajes diarios, mensuales e imágenes se descuentan de la misma bolsa. El precio es el del plan seleccionado.</p>
         <div className="family-form">
           <label className="field">Plan<select value={familyPlan} onChange={e => setFamilyPlan(e.target.value as "pro" | "coding" | "max")} disabled={familyActive}>
             {PLANS.filter(p => p.id !== "free").map(p => <option key={p.id} value={p.id}>{p.name} · Q{p.monthlyPriceQ}/mes</option>)}</select></label>
-          <div className="family-uid-list">{familyUids.map((value, i) => (
+          <div className="family-uid-list">{familyAccounts.map((value, i) => (
             <div className="field family-uid" key={i}>
-              <label htmlFor={`family-uid-${i}`}>UID de otra cuenta</label>
-              <span className="row"><input id={`family-uid-${i}`} value={value} onChange={e => setFamilyUids(current => current.map((x, k) => k === i ? e.target.value : x))} disabled={familyActive} maxLength={128} placeholder="Pega el UID de la cuenta"/>
-                {!familyActive && <button className="ghost small" onClick={() => setFamilyUids(current => current.filter((_, k) => k !== i))} aria-label="Quitar cuenta"><Trash2 size={14}/></button>}
+              <label htmlFor={`family-uid-${i}`}>UID o Gmail de otra cuenta</label>
+              <span className="row"><input id={`family-uid-${i}`} type="text" inputMode="email" autoCapitalize="none" autoCorrect="off" value={value} onChange={e => setFamilyAccounts(current => current.map((x, k) => k === i ? e.target.value : x))} disabled={familyActive} maxLength={254} placeholder="UID o correo de Google"/>
+                {!familyActive && <button className="ghost small" onClick={() => setFamilyAccounts(current => current.filter((_, k) => k !== i))} aria-label="Quitar cuenta"><Trash2 size={14}/></button>}
               </span>
             </div>
           ))}</div>
-        {!familyActive && familyUids.length < 3 && <button className="ghost small family-add" onClick={() => setFamilyUids(current => [...current, ""])}><Plus size={14}/> Agregar cuenta ({familyUids.length}/3)</button>}
+        {!familyActive && familyAccounts.length < 3 && <button className="ghost small family-add" onClick={() => setFamilyAccounts(current => [...current, ""])}><Plus size={14}/> Agregar cuenta ({familyAccounts.length}/3)</button>}
         {user && <p className="tiny muted family-own-uid">UID titular: <code>{user.uid}</code> <button className="ghost small" onClick={() => { void navigator.clipboard.writeText(user.uid); setMsg("UID copiado."); }}><Copy size={12}/> Copiar</button></p>}
         <label className="field">Referencia del pago<input value={familyRef} onChange={e => setFamilyRef(e.target.value)} maxLength={120} placeholder="Número de boleta o referencia"/></label>
-        <div className="row between"><span className="muted tiny">Q{PLANS.find(p => p.id === familyPlan)?.monthlyPriceQ}/mes · titular + {familyUids.filter(x => x.trim()).length} cuenta(s)</span>
+        <div className="row between"><span className="muted tiny">Q{PLANS.find(p => p.id === familyPlan)?.monthlyPriceQ}/mes · titular + {familyAccounts.filter(x => x.trim()).length} cuenta(s)</span>
           <button className="primary" disabled={!user || busy || hasPending || !familyRef.trim()} onClick={() => void requestFamily()}>{hasPending ? "Hay una solicitud pendiente" : "Solicitar Plan Familiar"}</button></div>
         </div>
       </div>}

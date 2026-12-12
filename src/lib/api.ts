@@ -39,7 +39,7 @@ export const call = {
   deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
   redeemPromoCode: (code: string) => fn<{ code: string }, { ok: true }>("redeemPromoCode")({ code }),
   getMyUsage: async () => (await fn<Record<string, never>, MyUsage>("getMyUsage")({})).data,
-  requestFamilyPlan: (d: { plan: string; memberUids: string[]; paymentReference: string }) => post<{ id: string }>("requestFamilyPlan", d),
+  requestFamilyPlan: (d: { plan: string; memberAccounts: string[]; paymentReference: string }) => post<{ id: string }>("requestFamilyPlan", d),
   grantAdminRole: (uid: string) => fn<{ uid: string }, { ok: true }>("grantAdminRole")({ uid }),
   setAdmin: (d: { uid: string; admin: boolean }) => fn<typeof d, { ok: true }>("adminSetAdmin")(d),
   knowledge: {

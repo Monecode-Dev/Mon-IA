@@ -24,7 +24,8 @@ describe("ajustes en vivo y claves del panel", () => {
     expect(c.imageLibrary).toEqual([{ id: "a", name: "Foto", url: "https://cdn.example/a.png" }]);
   });
   it("solo se pueden guardar claves conocidas y nunca se muestran completas", () => {
-    expect(isPanelSecret("GEMINI_API_KEY")).toBe(true); expect(isPanelSecret("FIREBASE_SERVICE_ACCOUNT")).toBe(false); expect(isPanelSecret("MON_ADMIN_BOOTSTRAP_UID")).toBe(false);
+    expect(isPanelSecret("GEMINI_API_KEY")).toBe(true); expect(isPanelSecret("MISTRAL_API_KEY")).toBe(true);
+    expect(isPanelSecret("FIREBASE_SERVICE_ACCOUNT")).toBe(false); expect(isPanelSecret("MON_ADMIN_BOOTSTRAP_UID")).toBe(false);
     expect(mask("AIzaSyABCDEF1234")).toBe("••••••••1234"); expect(mask("")).toBe("");
   });
 });

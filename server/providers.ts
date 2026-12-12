@@ -1,9 +1,10 @@
 import { defineSecret } from "./shim.js";
 
-// Las claves viven SOLO en las variables de entorno del servidor en Vercel (nunca en el navegador ni en VITE_*).
+// Las claves solo viven en el servidor: variables de entorno de Vercel o el almacén privado del panel (nunca en VITE_*).
 // Si un proveedor no se usa, no crees su variable (o ponle DISABLED).
 const SECRETS = {
   gemini: defineSecret("GEMINI_API_KEY"),
+  mistral: defineSecret("MISTRAL_API_KEY"),
   groq: defineSecret("GROQ_API_KEY"),
   cerebras: defineSecret("CEREBRAS_API_KEY"),
   sambanova: defineSecret("SAMBANOVA_API_KEY"),
@@ -17,6 +18,7 @@ export interface ProviderDef { id: keyof typeof SECRETS; name: string; baseUrl: 
 // de verdad con "Verificar" (llama a /models con la clave real).
 export const PROVIDER_DEFS: ProviderDef[] = [
   { id: "gemini", name: "Google Gemini API", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", capability: "texto, visión" },
+  { id: "mistral", name: "Mistral AI", baseUrl: "https://api.mistral.ai/v1", capability: "texto, código, visión según el modelo" },
   { id: "groq", name: "Groq", baseUrl: "https://api.groq.com/openai/v1", capability: "texto, código" },
   { id: "cerebras", name: "Cerebras", baseUrl: "https://api.cerebras.ai/v1", capability: "texto, código" },
   { id: "sambanova", name: "SambaNova", baseUrl: "https://api.sambanova.ai/v1", capability: "texto, código" },

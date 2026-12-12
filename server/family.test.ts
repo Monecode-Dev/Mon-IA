@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { familyUsageUid, normalizeFamilyMemberUids } from "./family.js";
+import { familyUsageUid, normalizeFamilyMemberInputs, resolveFamilyMemberUids } from "./family.js";
 
 describe("planes familiares", () => {
   it("comparte el contador con el titular mientras la membresía está vigente", () => {
@@ -8,10 +8,20 @@ describe("planes familiares", () => {
     expect(familyUsageUid("member", undefined, 2000, 1000)).toBe("member");
   });
 
-  it("normaliza hasta tres UID adicionales sin permitir repeticiones ni al titular", () => {
-    expect(normalizeFamilyMemberUids("owner", [" first ", "second"])).toEqual(["owner", "first", "second"]);
-    for (const invalid of [["owner"], ["same", "same"], ["x", "y", "z", "fourth"], ["bad/id"]]) {
-      expect(normalizeFamilyMemberUids("owner", invalid)).toBeNull();
+  it("acepta hasta tres UID o correos y normaliza correos", () => {
+    expect(normalizeFamilyMemberInputs("owner", [" first ", "Friend@GMAIL.com"])).toEqual(["owner", "first", "friend@gmail.com"]);
+  });
+
+  it("rechaza entradas duplicadas, inválidas, al titular y más de tres integrantes", () => {
+    for (const invalid of [["owner"], ["same", "same"], ["Friend@gmail.com", "friend@gmail.com"], ["x", "y", "z", "fourth"], ["bad/id"], ["not-an-email@gmail"]]) {
+      expect(normalizeFamilyMemberInputs("owner", invalid)).toBeNull();
     }
+  });
+
+  it("resuelve correos a UID y rechaza cuentas duplicadas después de resolver", async () => {
+    const resolve = async (email: string) => email === "friend@gmail.com" ? "friend-uid" : null;
+    await expect(resolveFamilyMemberUids("owner", [" friend@gmail.com ", "other-uid"], resolve)).resolves.toEqual(["owner", "friend-uid", "other-uid"]);
+    await expect(resolveFamilyMemberUids("owner", ["friend@gmail.com", "friend-uid"], resolve)).resolves.toBeNull();
+    await expect(resolveFamilyMemberUids("owner", ["missing@gmail.com"], resolve)).resolves.toBeNull();
   });
 });
