@@ -3128,7 +3128,7 @@ export const listPublications = onCall(async request => {
 /** Publica un video, una imagen de Mon Pics o una canción. Los videos se suben después en trozos (uploadPubChunk + finishPublish). */
 export const publishMedia = onCall(async request => {
   const p = await publisher(request);
-  const kind = request.data?.kind;
+  const kind = request.data?.kind as unknown;
   if (kind !== "video" && kind !== "pic" && kind !== "music") throw new HttpsError("invalid-argument", "No se puede publicar eso.");
   const title = cleanTitle(request.data?.title, kind === "video" ? "Video Mon" : kind === "pic" ? "Pintura Mon" : "Canción Mon");
   const mineCount = (await readIndex(kind, true)).filter(e => e.owner === p.uid).length;
