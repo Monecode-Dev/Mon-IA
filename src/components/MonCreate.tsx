@@ -40,10 +40,10 @@ export default function MonCreate({ kind, uid, onLogin, onPlans }: { kind: Media
   if (!uid) return <section className="content-view feature-locked"><div className="studio-hero-mascot"><Mascot kind={kind} size={110} title={kind === "video" ? "Conejito productor de Mon Videos" : "Conejito músico de Mon Música"}/></div><h1>{t.title}</h1>
     <p>{t.desc} Inicia sesión para empezar.</p>
     <button className="primary" onClick={onLogin}><LogIn size={15}/> Continuar con Google</button></section>;
-  return <Studio kind={kind} onPlans={onPlans}/>;
+  return <Studio kind={kind} onPlans={onPlans} onLogin={onLogin}/>;
 }
 
-function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
+function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => void; onLogin: () => void }) {
   const t = TEXT[kind];
   const [prompt, setPrompt] = useState(""); const [vertical, setVertical] = useState(false);
   const [busy, setBusy] = useState<string | null>(null); const [error, setError] = useState<unknown>(null);
