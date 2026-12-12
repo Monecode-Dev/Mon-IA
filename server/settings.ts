@@ -71,6 +71,8 @@ export const PANEL_SECRETS: { name: string; label: string; help: string; url: st
   { name: "CEREBRAS_API_KEY", label: "Cerebras", help: "Proveedor extra gratuito.", url: "https://cloud.cerebras.ai" },
   { name: "SAMBANOVA_API_KEY", label: "SambaNova", help: "Proveedor extra gratuito.", url: "https://cloud.sambanova.ai" },
   { name: "OPENROUTER_API_KEY", label: "OpenRouter", help: "Solo se usan sus modelos «:free».", url: "https://openrouter.ai/keys" },
+  { name: "FAL_KEY", label: "fal.ai", help: "Para Mon Videos y Mon Música (Veo 3, Kling, Lyria y más).", url: "https://fal.ai/dashboard/keys" },
+  { name: "RUNWAY_API_KEY", label: "Runway", help: "Para Mon Videos con modelos de Runway.", url: "https://dev.runwayml.com" },
   { name: "CLOUDFLARE_ACCOUNT_ID", label: "Cloudflare: Account ID", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com" },
   { name: "CLOUDFLARE_AI_TOKEN", label: "Cloudflare: token de Workers AI", help: "Para Mon Pics y Mon Stickys (imágenes).", url: "https://dash.cloudflare.com/profile/api-tokens" }
 ];

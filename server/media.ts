@@ -1,0 +1,93 @@
+// Mon Videos y Mon Música: proveedores externos (Google Veo, fal.ai, Runway). Lógica pura y comprobable.
+// Las claves NUNCA salen del servidor: se leen de Vercel o del almacén privado del panel.
+
+export type VideoProvider = "veo" | "fal" | "runway";
+export type MediaKind = "video" | "music";
+
+export interface MediaSettings {
+  video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string };
+  music: { enabled: boolean; falModel: string };
+  perDay: { guest: number; free: number; paid: number };
+}
+
+export const DEFAULT_MEDIA: MediaSettings = {
+  video: { enabled: true, provider: "fal", veoModel: "veo-3.1-fast-generate-preview", falModel: "fal-ai/veo3/fast", runwayModel: "gen4.5" },
+  music: { enabled: true, falModel: "fal-ai/lyria2" },
+  perDay: { guest: 1, free: 2, paid: 10 }
+};
+
+/** Claves que piden estas secciones (se guardan en «Manual y instalación» del panel o en Vercel). */
+export const MEDIA_KEYS: Record<VideoProvider, string> = { veo: "GEMINI_API_KEY", fal: "FAL_KEY", runway: "RUNWAY_API_KEY" };
+
+const MODEL_RE = /^[a-z0-9][a-z0-9._/-]{1,119}$/i;
+const model = (v: unknown, def: string) => (typeof v === "string" && MODEL_RE.test(v.trim()) && !v.includes("..") ? v.trim() : def);
+const num = (v: unknown, def: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : def);
+
+export function normalizeMedia(raw: unknown): MediaSettings {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, Record<string, unknown> | undefined>;
+  const v = r.video ?? {}; const m = r.music ?? {}; const p = r.perDay ?? {};
+  const provider = v.provider === "veo" || v.provider === "runway" || v.provider === "fal" ? v.provider : DEFAULT_MEDIA.video.provider;
+  return {
+    video: {
+      enabled: v.enabled !== false, provider,
+      veoModel: model(v.veoModel, DEFAULT_MEDIA.video.veoModel),
+      falModel: model(v.falModel, DEFAULT_MEDIA.video.falModel),
+      runwayModel: model(v.runwayModel, DEFAULT_MEDIA.video.runwayModel)
+    },
+    music: { enabled: m.enabled !== false, falModel: model(m.falModel, DEFAULT_MEDIA.music.falModel) },
+    perDay: { guest: num(p.guest, DEFAULT_MEDIA.perDay.guest), free: num(p.free, DEFAULT_MEDIA.perDay.free), paid: num(p.paid, DEFAULT_MEDIA.perDay.paid) }
+  };
+}
+
+/** Busca la URL del resultado en la respuesta de cualquier modelo (cada uno la pone en un sitio distinto). */
+export function findMediaUrl(out: unknown, kind: MediaKind): string | null {
+  const ext = kind === "video" ? /\.(mp4|webm|mov)(\?|$)/i : /\.(mp3|wav|ogg|m4a|flac)(\?|$)/i;
+  const keys = kind === "video" ? ["video", "videos", "output"] : ["audio", "audio_file", "audio_url", "output"];
+  const seen = new Set<unknown>();
+  const httpsUrl = (s: unknown) => typeof s === "string" && /^https:\/\/[^\s"'<>]+$/.test(s) ? s : null;
+  let fallback: string | null = null;
+  const walk = (o: unknown, depth: number, hinted: boolean): string | null => {
+    if (depth > 6 || o === null || o === undefined || seen.has(o)) return null;
+    const u = httpsUrl(o);
+    if (u) { if (ext.test(u) || hinted) return u; fallback ??= u; return null; }
+    if (typeof o !== "object") return null;
+    seen.add(o);
+    if (Array.isArray(o)) { for (const x of o) { const f = walk(x, depth + 1, hinted); if (f) return f; } return null; }
+    const rec = o as Record<string, unknown>;
+    for (const k of keys) if (k in rec) { const f = walk(rec[k], depth + 1, true); if (f) return f; }
+    if (hinted && typeof rec.url === "string") { const f = httpsUrl(rec.url); if (f) return f; }
+    for (const [k, x] of Object.entries(rec)) if (!keys.includes(k)) { const f = walk(x, depth + 1, false); if (f) return f; }
+    return null;
+  };
+  return walk(out, 0, false) ?? fallback;
+}
+
+export function cleanPrompt(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/\s+/g, " ").trim().slice(0, 900);
+  return s.length >= 4 ? s : null;
+}
+
+/** Cuerpo para enviar a cada proveedor. */
+export function videoRequest(provider: VideoProvider, modelId: string, prompt: string, vertical: boolean) {
+  if (provider === "fal") return { url: `https://queue.fal.run/${modelId}`, body: { prompt, aspect_ratio: vertical ? "9:16" : "16:9" } };
+  if (provider === "runway") return { url: "https://api.dev.runwayml.com/v1/text_to_video", body: { model: modelId, promptText: prompt.slice(0, 1000), ratio: vertical ? "720:1280" : "1280:720", duration: 5 } };
+  return { url: `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:predictLongRunning`, body: { instances: [{ prompt }], parameters: { aspectRatio: vertical ? "9:16" : "16:9" } } };
+}
+export function musicRequest(modelId: string, prompt: string) {
+  return { url: `https://queue.fal.run/${modelId}`, body: { prompt } };
+}
+
+/** Solo seguimos URLs de estado de los mismos proveedores (nunca una URL cualquiera guardada). */
+export function safeProviderUrl(u: unknown): string | null {
+  if (typeof u !== "string") return null;
+  try {
+    const p = new URL(u);
+    return p.protocol === "https:" && ["queue.fal.run", "api.dev.runwayml.com", "generativelanguage.googleapis.com"].includes(p.hostname) ? p.toString() : null;
+  } catch { return null; }
+}
+
+/** Veo: nombre de la operación → URL de estado. */
+export function veoOperationUrl(name: unknown): string | null {
+  return typeof name === "string" && /^models\/[a-z0-9.-]+\/operations\/[a-z0-9_-]+$/i.test(name) ? `https://generativelanguage.googleapis.com/v1beta/${name}` : null;
+}

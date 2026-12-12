@@ -26,6 +26,7 @@ import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cl
 import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
+import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -776,6 +777,171 @@ export const judge = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
     await refundAll();
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", "Los Mons no pudieron responder ahora. No se gastaron tus mensajes; inténtalo de nuevo.");
+  }
+});
+
+// ---------- Mon Videos, Mon Música y Mon 3D ----------
+async function mediaSettings(): Promise<MediaSettings> {
+  return cached("mediaModels", CACHE_MS, async () => normalizeMedia((await db.doc("config/mediaModels").get()).data()));
+}
+const mediaKeyFor = async (provider: VideoProvider) => (await secretValue(MEDIA_KEYS[provider])).value;
+async function providerFetch(provider: VideoProvider, key: string, url: string, body?: unknown): Promise<Record<string, unknown>> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (provider === "fal") headers.Authorization = `Key ${key}`;
+  else if (provider === "runway") { headers.Authorization = `Bearer ${key}`; headers["X-Runway-Version"] = "2024-11-06"; }
+  else headers["x-goog-api-key"] = key;
+  const r = await fetch(url, { method: body === undefined ? "GET" : "POST", headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(25_000) });
+  const text = await r.text();
+  let data: Record<string, unknown> = {};
+  try { data = text ? JSON.parse(text) as Record<string, unknown> : {}; } catch { /* respuesta no JSON */ }
+  if (!r.ok) {
+    const e = data.error as { message?: string } | string | undefined;
+    const msg = typeof e === "string" ? e : e?.message ?? (typeof data.detail === "string" ? data.detail : "") ?? "";
+    console.error("media provider", provider, r.status, String(msg).slice(0, 300));
+    if (r.status === 401 || r.status === 403) throw new HttpsError("failed-precondition", "La clave del proveedor no es válida o no tiene permiso. Revísala en el panel.");
+    if (r.status === 402 || r.status === 429) throw new HttpsError("resource-exhausted", "El proveedor no tiene saldo o está saturado ahora mismo. Inténtalo más tarde.");
+    throw new HttpsError("unavailable", `El proveedor rechazó la solicitud${msg ? `: ${String(msg).slice(0, 160)}` : "."}`);
+  }
+  return data;
+}
+export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
+  const uid = requireAuth(request);
+  const kind: MediaKind = request.data?.kind === "music" ? "music" : "video";
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear videos y música.", { kind: "login_required" });
+  const prompt = cleanMediaPrompt(request.data?.prompt);
+  if (!prompt) throw new HttpsError("invalid-argument", "Describe con más detalle lo que quieres crear.");
+  const s = await mediaSettings();
+  const isAdmin = request.auth?.token.admin === true;
+  if (kind === "video" ? !s.video.enabled : !s.music.enabled) throw new HttpsError("unavailable", "Esta sección está apagada por ahora.");
+  const provider: VideoProvider = kind === "music" ? "fal" : s.video.provider;
+  const key = await mediaKeyFor(provider);
+  if (!key) throw new HttpsError("failed-precondition", isAdmin ? `Falta la clave ${MEDIA_KEYS[provider]} en el panel (Manual y instalación).` : "Esta sección todavía no está lista. El equipo de Mon IA la está configurando.");
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const limit = isAdmin || u.unlimited === true ? Infinity : isGuest(request) ? s.perDay.guest : userPlanOf(u, nowMs) === "free" ? s.perDay.free : s.perDay.paid;
+  const counter = db.doc(`mediaUsage/${uid}_${kind}_d${dayKey(nowMs)}`);
+  await db.runTransaction(async t => {
+    const used = Number((await t.get(counter)).data()?.count ?? 0);
+    if (used >= limit) throw new HttpsError("resource-exhausted", `Ya usaste tus ${limit} ${kind === "video" ? "videos" : "canciones"} de hoy. Mañana tienes más.`, { kind: "user_limit" });
+    t.set(counter, { count: used + 1, uid }, { merge: true });
+  });
+  try {
+    const vertical = request.data?.vertical === true;
+    const modelId = kind === "music" ? s.music.falModel : provider === "fal" ? s.video.falModel : provider === "runway" ? s.video.runwayModel : s.video.veoModel;
+    const req = kind === "music" ? musicRequest(modelId, prompt) : videoRequest(provider, modelId, prompt, vertical);
+    const res = await providerFetch(provider, key, req.url, req.body);
+    const job: Record<string, unknown> = { uid, kind, provider, model: modelId, prompt, status: "running", createdAt: FieldValue.serverTimestamp() };
+    if (provider === "fal") { job.statusUrl = safeProviderUrl(res.status_url); job.responseUrl = safeProviderUrl(res.response_url); }
+    else if (provider === "runway") job.taskId = typeof res.id === "string" ? res.id.replace(/[^a-z0-9-]/gi, "").slice(0, 64) : "";
+    else job.operation = veoOperationUrl(res.name);
+    if (!job.statusUrl && !job.taskId && !job.operation) throw new HttpsError("unavailable", "El proveedor no devolvió un trabajo válido.");
+    const ref = await db.collection("mediaJobs").add(job);
+    return { id: ref.id, kind, provider };
+  } catch (e) {
+    await counter.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+    if (e instanceof HttpsError) throw e;
+    console.error("mediaStart", e);
+    throw new HttpsError("unavailable", "No se pudo conectar con el proveedor. No se gastó tu intento.");
+  }
+});
+export const mediaStatus = onCall({ timeoutSeconds: 60 }, async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40).replace(/[^a-zA-Z0-9]/g, "");
+  const ref = db.doc(`mediaJobs/${id}`); const snap = id ? await ref.get() : null;
+  const j = snap?.data();
+  if (!j || (j.uid !== uid && request.auth?.token.admin !== true)) throw new HttpsError("not-found", "No encontré ese trabajo.");
+  const out = (x: FirebaseFirestore.DocumentData) => ({ id, kind: x.kind, status: x.status, url: x.url ?? null, error: x.error ?? null, prompt: x.prompt ?? "" });
+  if (j.status !== "running") return out(j);
+  const provider = j.provider as VideoProvider;
+  const key = await mediaKeyFor(provider);
+  if (!key) return out({ ...j, status: "running" });
+  let url: string | null = null; let failed: string | null = null;
+  if (provider === "fal") {
+    const st = await providerFetch("fal", key, String(j.statusUrl));
+    if (st.status === "COMPLETED") url = findMediaUrl(await providerFetch("fal", key, String(j.responseUrl)), j.kind as MediaKind) ?? (failed = "El modelo terminó pero no devolvió el archivo.", null);
+    else if (st.status !== "IN_QUEUE" && st.status !== "IN_PROGRESS") failed = "El proveedor no pudo completar el trabajo.";
+  } else if (provider === "runway") {
+    const st = await providerFetch("runway", key, `https://api.dev.runwayml.com/v1/tasks/${j.taskId}`);
+    if (st.status === "SUCCEEDED") url = findMediaUrl(st.output, "video") ?? (Array.isArray(st.output) && typeof st.output[0] === "string" ? st.output[0] : null);
+    else if (st.status === "FAILED" || st.status === "CANCELLED") failed = typeof st.failure === "string" ? st.failure.slice(0, 200) : "Runway no pudo crear el video.";
+  } else {
+    const st = await providerFetch("veo", key, String(j.operation));
+    if (st.done === true) {
+      if (st.error) failed = "Google Veo no pudo crear el video.";
+      else if (findMediaUrl(st.response, "video") || JSON.stringify(st.response ?? {}).includes("uri")) url = `/api/mediaFile?id=${id}`;
+      else failed = "Google Veo terminó sin video (puede haberlo bloqueado su filtro).";
+      if (!failed) await ref.update({ veoResponse: JSON.stringify(st.response ?? {}).slice(0, 4000) });
+    }
+  }
+  if (url) { await ref.update({ status: "done", url, doneAt: FieldValue.serverTimestamp() }); return out({ ...j, status: "done", url }); }
+  if (failed) {
+    await ref.update({ status: "failed", error: failed });
+    await db.doc(`mediaUsage/${j.uid}_${j.kind}_d${dayKey(tsMs(j.createdAt) ?? Date.now())}`).set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+    return out({ ...j, status: "failed", error: `${failed} No se gastó tu intento.` });
+  }
+  return out(j);
+});
+export const myMedia = onCall(async request => {
+  const uid = requireAuth(request);
+  const snap = await db.collection("mediaJobs").where("uid", "==", uid).limit(60).get();
+  return { items: snap.docs.map(d => ({ id: d.id, kind: d.get("kind"), status: d.get("status"), url: d.get("url") ?? null, error: d.get("error") ?? null, prompt: d.get("prompt") ?? "", createdAtMs: tsMs(d.get("createdAt")) ?? 0 }))
+    .sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 30) };
+});
+/** Descarga del video de Veo a través del servidor (la URL de Google pide la clave). Solo GET /api/mediaFile. */
+export async function mediaFile(id: string): Promise<Response | null> {
+  const clean = id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 40); if (!clean) return null;
+  const j = (await db.doc(`mediaJobs/${clean}`).get()).data();
+  if (!j || j.provider !== "veo" || j.status !== "done") return null;
+  let parsed: unknown = null; try { parsed = JSON.parse(String(j.veoResponse ?? "{}")); } catch { return null; }
+  const m = /"uri"\s*:\s*"(https:\/\/generativelanguage\.googleapis\.com\/[^"]+)"/.exec(JSON.stringify(parsed));
+  const key = await mediaKeyFor("veo");
+  if (!m || !key) return null;
+  const r = await fetch(m[1], { headers: { "x-goog-api-key": key }, redirect: "follow" });
+  return r.ok ? r : null;
+}
+export const adminMedia = onCall(async request => {
+  requireAdminClaim(request);
+  const s = await mediaSettings();
+  const keys = Object.fromEntries(await Promise.all((Object.entries(MEDIA_KEYS) as [VideoProvider, string][]).map(async ([p, name]) => [p, { name, set: !!(await secretValue(name)).value }])));
+  return { settings: s, keys };
+});
+export const adminSetMedia = onCall(async request => {
+  const uid = requireAdminClaim(request);
+  const settings = normalizeMedia(request.data?.settings);
+  await db.doc("config/mediaModels").set({ ...settings, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid });
+  configCache.delete("mediaModels");
+  await audit("media_settings", uid, {});
+  return { settings };
+});
+const MODEL3D_SYSTEM = `Eres Mon 3D, el generador de modelos 3D de Mon IA. Respondes SOLO con el cuerpo de una función de JavaScript, sin explicación ni bloques de código.
+La función recibe (THREE, group) y debe construir el modelo dentro de "group" con primitivas de three.js (BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry, TorusGeometry, CapsuleGeometry, LatheGeometry, ExtrudeGeometry con THREE.Shape) y MeshStandardMaterial con colores, roughness y metalness bien elegidos.
+Reglas: el modelo cabe en un cubo de 2 unidades centrado en el origen y apoyado en y=0; usa entre 8 y 60 piezas bien proporcionadas y detalladas; agrupa partes con THREE.Group; nombra cada malla con .name en español; no uses fetch, import, document, window, eval, ni texturas externas; no animes nada; termina con "return group;".`;
+export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para usar Mon 3D.", { kind: "login_required" });
+  const prompt = cleanMediaPrompt(request.data?.prompt);
+  if (!prompt) throw new HttpsError("invalid-argument", "Describe el objeto que quieres en 3D.");
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const usageUid = familyUsageUid(uid, u, nowMs);
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlanOf(u, nowMs), planLimits: (await loadPlanLimits())[userPlanOf(u, nowMs)] });
+  const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+  if (!r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
+  const previous = str(request.data?.previous, 12000);
+  try {
+    const messages: ChatMsg[] = [{ role: "system", content: MODEL3D_SYSTEM }, { role: "user", content: previous ? `Este es el código actual:\n${previous}\n\nCámbialo así: ${prompt}` : `Crea en 3D: ${prompt}` }];
+    const { answer } = await runRoutes({ model: DEFAULT_MODEL, maxTokens: Math.min(6000, Math.max(2500, access.limits.maxOutputTokens)), messages, fallbackModels: modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture") });
+    const code = answer.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
+    if (!/return\s+group/.test(code)) throw new HttpsError("unavailable", "Mon 3D no pudo armar el modelo. Inténtalo con otra descripción.");
+    return { code, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
+  } catch (e) {
+    await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("unavailable", "Mon 3D no respondió ahora. No se gastó tu mensaje.");
   }
 });
 

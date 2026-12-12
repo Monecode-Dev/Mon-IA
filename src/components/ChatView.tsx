@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { readTableFile } from "../lib/tabular";
 import { ArrowUp, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
 import Markdown from "./Markdown";
 import { DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
@@ -90,7 +91,12 @@ export default function ChatView(p: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   async function pick(f?: File | null) {
     setImgErr(""); if (!f) return;
-    try { setImage(await compressImage(f)); } catch (e) { setImgErr((e as Error).message); }
+    try {
+      if (f.type.startsWith("image/")) { setImage(await compressImage(f)); return; }
+      const data = await readTableFile(f, 3200);
+      setText(t => `${data}\n\n${t || "Analiza este archivo: dame un resumen, las tendencias más importantes, una gráfica y un informe breve con recomendaciones."}`);
+      setTimeout(() => inputRef.current?.focus(), 0);
+    } catch (e) { setImgErr((e as Error).message); }
   }
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -170,7 +176,7 @@ export default function ChatView(p: Props) {
 
   const composer = p.canChat ? <div className={`composer${image ? " has-image" : ""}`}>
       {image && <div className="attach-preview"><img src={image} alt="Imagen para enviar"/><button className="ghost small" onClick={() => setImage("")} aria-label="Quitar imagen"><X size={14}/></button></div>}
-      {!p.localMode && <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { void pick(e.target.files?.[0]); e.target.value = ""; }}/>} 
+      {!p.localMode && <input ref={fileRef} type="file" accept="image/*,.csv,.tsv,.xlsx,.txt,.json,.md" hidden onChange={e => { void pick(e.target.files?.[0]); e.target.value = ""; }}/>} 
       <textarea onPaste={e => { if (p.localMode) return; const f = [...e.clipboardData.files].find(x => x.type.startsWith("image/")); if (f) { e.preventDefault(); void pick(f); } }} ref={inputRef} value={text} onChange={e => setText(e.target.value)} rows={1}
         placeholder={empty ? "¿En qué te ayudo hoy? (escribe / para ver comandos)" : "Responde a Mon IA…"} aria-label="Mensaje"
         onKeyDown={e => {
@@ -184,7 +190,7 @@ export default function ChatView(p: Props) {
           <code>{s.label}</code><span>{s.desc}</span></button>)}
         <small className="cmd-hint">↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA</small></div>}
       <div className="composer-bar">
-        {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
+        {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
         {!p.localMode && <button className="tool" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
         {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         {!p.localMode && <EffortMenu effort={p.effort} allowed={allowedEfforts} onPick={e => { if (allowedEfforts.includes(e)) p.setEffort(e); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}

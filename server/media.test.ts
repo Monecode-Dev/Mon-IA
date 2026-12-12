@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_MEDIA, findMediaUrl, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest } from "./media.js";
+
+describe("media", () => {
+  it("normaliza ajustes", () => {
+    expect(normalizeMedia(undefined)).toEqual(DEFAULT_MEDIA);
+    const s = normalizeMedia({ video: { provider: "runway", falModel: "../x" }, perDay: { free: 500 } });
+    expect(s.video.provider).toBe("runway"); expect(s.video.falModel).toBe(DEFAULT_MEDIA.video.falModel); expect(s.perDay.free).toBe(100);
+  });
+  it("encuentra la URL del resultado", () => {
+    expect(findMediaUrl({ video: { url: "https://v3.fal.media/files/a/b.mp4" } }, "video")).toBe("https://v3.fal.media/files/a/b.mp4");
+    expect(findMediaUrl({ audio: { url: "https://x.fal.media/a" } }, "music")).toBe("https://x.fal.media/a");
+    expect(findMediaUrl(["https://dnznrvs05pmza.cloudfront.net/x.mp4?t=1"], "video")).toBe("https://dnznrvs05pmza.cloudfront.net/x.mp4?t=1");
+    expect(findMediaUrl({ nothing: 1 }, "video")).toBeNull();
+  });
+  it("solo sigue URLs de los proveedores", () => {
+    expect(safeProviderUrl("https://queue.fal.run/fal-ai/veo3/requests/1/status")).toBeTruthy();
+    expect(safeProviderUrl("https://evil.example/x")).toBeNull();
+    expect(veoOperationUrl("models/veo-3/operations/abc123")).toContain("generativelanguage.googleapis.com");
+    expect(veoOperationUrl("https://evil")).toBeNull();
+  });
+  it("arma el cuerpo de cada proveedor", () => {
+    expect(videoRequest("runway", "gen4.5", "hola mundo", true).body).toMatchObject({ ratio: "720:1280", duration: 5 });
+    expect(videoRequest("fal", "fal-ai/veo3/fast", "hola", false).url).toBe("https://queue.fal.run/fal-ai/veo3/fast");
+  });
+});
