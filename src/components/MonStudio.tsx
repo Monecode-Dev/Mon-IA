@@ -39,7 +39,7 @@ async function readVideo(f: File): Promise<string> {
 }
 
 function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
-  const t = TEXT[kind]; const mk = kind === "video" ? "video" : "music";
+  const t = TEXT[kind];
   const [prompt, setPrompt] = useState(""); const [vertical, setVertical] = useState(false);
   const [mode, setMode] = useState<"create" | "edit">("create");
   const [sourceId, setSourceId] = useState(""); const [upload, setUpload] = useState<{ name: string; data: string } | null>(null);
