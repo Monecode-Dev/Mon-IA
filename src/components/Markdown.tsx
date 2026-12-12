@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, FileText, ImagePlus } from "lucide-react";
-import { safePath } from "../lib/files";
+import { extractFiles, safePath } from "../lib/files";
 import PollWidget from "./PollWidget";
 import InteractionCard from "./InteractionCard";
 import type { SpecialInteraction } from "../lib/publicConfig";
@@ -39,6 +39,8 @@ function MonImageRequest({ raw, onGenerate }: { raw: string; onGenerate?: (promp
 }
 
 export default function Markdown({ text, onAction, onGenerateImage }: { text: string; onAction?: (prompt: string) => void; onGenerateImage?: (prompt: string) => void | Promise<boolean> }) {
+  // Archivos que salen en su tarjeta (aunque el nombre esté en la línea anterior): su contenido queda plegado.
+  const fileByContent = useMemo(() => new Map(extractFiles(text).map(f => [f.content.trim(), f.path])), [text]);
   return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}
     components={{
       a: ({ href, children }) => /^https?:\/\//i.test(href ?? "") ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <>{children}</>,
@@ -62,6 +64,8 @@ export default function Markdown({ text, onAction, onGenerateImage }: { text: st
         }
         const named = lang ? /^([\w+#-]+):(.+)$/.exec(lang) : null;
         const fileName = named ? safePath(named[2]) : lang && /\.[a-z0-9]+$/i.test(lang) ? safePath(lang) : null;
+        const asFile = fileByContent.get(code.trim());
+        if (!fileName && asFile && code.includes("\n")) return <FileSource name={asFile} kind={lang ?? asFile.split(".").pop() ?? ""} code={code}/>;
         if (fileName) return <FileSource name={fileName} kind={named?.[1] ?? fileName.split(".").pop() ?? ""} code={code}/>;
         return lang || code.includes("\n") ? <CodeBlock lang={lang ?? ""} code={code}/> : <code className="inline">{children as ReactNode}</code>;
       }

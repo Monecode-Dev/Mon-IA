@@ -1,7 +1,7 @@
 // Archivos reales a partir de las respuestas de la IA: detección de bloques con nombre, rutas seguras,
 // ZIP con carpetas y exportación a PDF, Word, PowerPoint, Excel, CSV, Markdown y texto. Todo en el navegador.
 
-import { freshImport } from "./freshImport";
+import { freshImport, isChunkError } from "./freshImport";
 
 export interface ProjectFile { path: string; content: string; lang: string }
 
@@ -88,7 +88,7 @@ export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], r
     try {
       const b = await convert(f);
       base.file(b.type.includes("wav") && extOf(p) === "mp3" ? p.replace(/\.mp3$/i, ".wav") : p, b);
-    } catch { base.file(`${p}.txt`, f.content); }
+    } catch (e) { if (isChunkError(e)) throw e; base.file(`${p}.txt`, f.content); }
   }
   return zip.generateAsync({ type: "blob", compression: "DEFLATE" });
 }
