@@ -24,6 +24,8 @@ function assertHttps(url: string) {
 /** Adaptador para APIs compatibles con OpenAI (/chat/completions con streaming SSE). */
 export async function* streamChat(opts: {
   baseUrl: string; apiKey: string; model: string; messages: ChatMsg[]; maxTokens: number; signal?: AbortSignal;
+  /** 0 a 1: más baja = respuestas más estables (Mon IA usa 0.3–0.4). Si falta, decide el proveedor. */
+  temperature?: number;
   /** Milisegundos de espera hasta la primera palabra (por defecto FIRST_TOKEN_TIMEOUT_MS). */
   firstTokenMs?: number;
 }): AsyncGenerator<StreamEvent> {
@@ -45,7 +47,7 @@ export async function* streamChat(opts: {
       res = await race(fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
-        body: JSON.stringify({ model: opts.model, messages: opts.messages, max_tokens: opts.maxTokens, stream: true }),
+        body: JSON.stringify({ model: opts.model, messages: opts.messages, max_tokens: opts.maxTokens, stream: true, ...(typeof opts.temperature === "number" ? { temperature: opts.temperature } : {}) }),
         signal: ctrl.signal
       }));
     } catch (e) { if (timedOut) throw tooSlow(); throw e; }

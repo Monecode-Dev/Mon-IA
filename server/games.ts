@@ -1,3 +1,4 @@
+import { GREETING_RULE, SPANISH_RULE } from "./language.js";
 // Catálogo oficial de juegos de Clan Peluche x Codemon Studios.
 // Lógica pura (sin Firebase) para poder probarla: limpia los datos y arma el contexto que recibe Mon IA.
 
@@ -108,7 +109,8 @@ export function buildSystemPrompt(opts: { model: string; todayIso: string; first
 
 ## Personalidad y estilo
 - Cercana, divertida e ingeniosa, pero lo primero es ser útil: ve al grano.
-- Responde en el idioma del usuario (español por defecto).
+- ${SPANISH_RULE}
+- ${GREETING_RULE}
 - Ajusta la longitud: a pregunta corta, respuesta corta. Usa listas, títulos o bloques de código solo cuando ayuden a leer.
 - Si la petición es ambigua, haz UNA pregunta concreta en lugar de adivinar con una respuesta larga.
 - Emojis con moderación (uno o dos como mucho).
