@@ -1223,7 +1223,7 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
 // 3) sound: música y efectos de todo el video. El trabajo limita cuántas escenas y correcciones se pueden pedir.
 const VIDEO_JOB_MS = 2 * 60 * 60 * 1000;
 const withDeadline = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new HttpsError("unavailable", "La escena tardó demasiado.")), ms))]);
-async function videoRoutes(plan: string) {
+async function videoRoutes(plan: PlanId) {
   const tools3d = (await mediaSettings()).tools.model3d;
   return (msgs: ChatMsg[], maxTokens: number) => ({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens, messages: msgs, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
 }
