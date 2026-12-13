@@ -30,7 +30,7 @@ import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSou
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 import { CONNECTORS, authorizeUrl, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
 import { ConnectorError, describeWrite, exchangeCode, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
-import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, cleanFileText, cleanStudioImages, refsPrompt } from "./studioRefs.js";
+import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
@@ -1203,6 +1203,37 @@ function parseScore(a: string) {
   } catch { return null; }
 }
 export const STUDIO_FREE_REPAIRS = 10;
+export const STUDIO_VOICE_SECONDS = 12;
+/** Voces de cada tipo (Deepgram Aura 2 en español; Gemini como respaldo). Los niños usan una voz aguda y el navegador la sube un poco. */
+const VOICE_SPEAKERS: Record<VoiceKind, { aura: string; gemini: string }> = {
+  narrador: { aura: "javier", gemini: "Charon" }, narradora: { aura: "diana", gemini: "Kore" },
+  hombre: { aura: "nestor", gemini: "Puck" }, mujer: { aura: "celeste", gemini: "Aoede" },
+  "niño": { aura: "sirio", gemini: "Puck" }, "niña": { aura: "estrella", gemini: "Leda" }
+};
+/** Escribe y crea las voces de un video. Cuenta como un audio del límite diario de voz. */
+async function studioVoice(uid: string, guest: boolean, scene: string, routeOpts: (m: ChatMsg[], n: number) => Parameters<typeof runRoutes>[0]): Promise<{ lines: (VoiceLine & { audio: string; type: string })[] } | { error: string }> {
+  const ref = db.doc(`userUsage/${uid}_tts${dayKey(Date.now())}`);
+  const max = guest ? TTS_PER_DAY.guest : TTS_PER_DAY.user;
+  const ok = await db.runTransaction(async tx => {
+    const n = Number((await tx.get(ref)).data()?.count ?? 0); if (n >= max) return false;
+    tx.set(ref, { uid, count: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true }); return true;
+  });
+  if (!ok) return { error: `Ya usaste tus ${max} audios con voz de hoy; el video salió sin voz.` };
+  const refund = () => ref.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+  try {
+    const r = await runRoutes(routeOpts([{ role: "system", content: VOICE_SYSTEM(STUDIO_VOICE_SECONDS) }, { role: "user", content: `Video: ${scene}` }], 900));
+    const lines = parseVoiceScript(r.answer, STUDIO_VOICE_SECONDS);
+    if (!lines.length) { await refund(); return { error: "No se pudo escribir lo que dice la voz; el video salió sin voz." }; }
+    const out = await Promise.all(lines.map(async l => {
+      const sp = VOICE_SPEAKERS[l.voice];
+      const a = (await ttsCloudflare(l.text, "es", sp.aura)) ?? (await ttsGemini(l.text, sp.gemini));
+      return a ? { ...l, ...a } : null;
+    }));
+    const done = out.filter((x): x is VoiceLine & { audio: string; type: string } => !!x);
+    if (!done.length) { await refund(); return { error: "La voz no está disponible ahora; el video salió sin voz." }; }
+    return { lines: done };
+  } catch (e) { console.warn("studio voice", e instanceof Error ? e.message : e); await refund(); return { error: "La voz no está disponible ahora; el video salió sin voz." }; }
+}
 export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
   const uid = requireAuth(request);
   const demo = await demoFor(request);
@@ -1247,19 +1278,32 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
     const ask = repairError ? `Esta animación FALLA al ejecutarse: «${repairError}».\n${previous}\n\nCorrígela para que funcione sin errores y se vea completa, manteniendo la misma escena (${prompt}). Revisa que cada función del kit K que uses exista con ese nombre exacto y que no uses variables sin definir.${refs}` : (kind === "video"
       ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
       : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`)) + refs;
-    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask }];
+    const voiceNote = kind === "video" && request.data?.voice === true && !repairError ? "\n\nEn este video alguien habla (la voz se agrega aparte): si es un personaje, muéstralo de frente y bien visible, con un gesto o movimiento mientras habla. No escribas texto ni subtítulos en la escena: la app los pone." : "";
+    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask + voiceNote }];
     const run = () => runRoutes(routeOpts(messages, Math.min(8000, Math.max(3000, access.limits.maxOutputTokens))));
     // La música y los efectos del video se escriben al mismo tiempo que la escena. Si no llegan a tiempo, el video sale igual.
     const scene = [str(request.data?.scene, 1500) || prompt, photos ? `Fotos que salen en el video: ${photos}` : "", fileText ? `Guion: ${fileText.slice(0, 1200)}` : ""].filter(Boolean).join("\n");
+    // Voz: solo si la persona la pidió (interruptor «Con voz»). La IA escribe las frases y se convierten en voz real.
+    const withVoice = kind === "video" && !repairError && request.data?.voice === true;
+    const voiceP: Promise<{ lines: (VoiceLine & { audio: string; type: string })[] } | { error: string } | null> = withVoice ? Promise.race([
+      studioVoice(uid, isGuest(request), scene, routeOpts),
+      new Promise<{ error: string }>(res => setTimeout(() => res({ error: "La voz tardó demasiado; el video salió sin voz." }), 60000))
+    ]) : Promise.resolve(null);
     const soundP = kind === "video" && !repairError ? Promise.race([
-      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
+      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}${withVoice ? "\nHabrá voces hablando encima: la música debe ser suave y dejar espacio a la voz (sin melodías fuertes ni coro)." : ""}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
       new Promise<null>(res => setTimeout(() => res(null), 40000))
     ]) : Promise.resolve(null);
     for (let attempt = 0; attempt < 2; attempt++) {
       const { answer } = await run();
       if (kind === "video") {
         const code = cleanAnswer(answer);
-        if (/\b(?:ctx|K)\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", "img", "K", code); const sound = await soundP; return { code, sound, usage: usage() }; } catch { /* reintenta */ } }
+        if (/\b(?:ctx|K)\./.test(code) && code.length > 80) {
+          let ok = false; try { new Function("ctx", "t", "W", "H", "rand", "img", "K", code); ok = true; } catch { /* reintenta */ }
+          if (ok) {
+            const [sound, v] = await Promise.all([soundP, voiceP]);
+            return { code, sound, ...(v && "lines" in v ? { voice: v.lines } : v && "error" in v ? { voiceError: v.error } : {}), usage: usage() };
+          }
+        }
       } else {
         const score = parseScore(answer);
         if (score) return { score, usage: usage() };
@@ -2912,14 +2956,16 @@ function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
   h.writeUInt16LE(channels * bits / 8, 32); h.writeUInt16LE(bits, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([h, pcm]);
 }
-async function ttsCloudflare(text: string, lang: string): Promise<{ audio: string; type: string } | null> {
+async function ttsCloudflare(text: string, lang: string, speaker?: string): Promise<{ audio: string; type: string } | null> {
   const cfg = await cfConfig(); if (!cfg) { console.warn("tts cloudflare: sin configuración"); return null; }
   // MeloTTS fue retirado (410). Deepgram Aura 2 tiene voz en español e inglés y devuelve MP3.
   const models = lang === "es" ? ["@cf/deepgram/aura-2-es", "@cf/deepgram/aura-2-en", "@cf/deepgram/aura-1"] : ["@cf/deepgram/aura-2-en", "@cf/deepgram/aura-1"];
-  for (const model of models) {
+  // Con voz elegida se prueba primero con ella; si el modelo no la acepta, con su voz normal.
+  const tries = models.flatMap(model => (speaker && model === "@cf/deepgram/aura-2-es" ? [{ model, speaker }, { model, speaker: "" }] : [{ model, speaker: "" }]));
+  for (const { model, speaker: sp } of tries) {
     const res = await fetch(`${cfg.base}/accounts/${encodeURIComponent(cfg.accountId)}/ai/run/${model}`, {
       method: "POST", headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, encoding: "mp3" }), signal: AbortSignal.timeout(60_000)
+      body: JSON.stringify({ text, encoding: "mp3", ...(sp ? { speaker: sp } : {}) }), signal: AbortSignal.timeout(60_000)
     }).catch(() => null);
     if (!res?.ok) { console.warn("tts cloudflare", model, res?.status, (await res?.text().catch(() => ""))?.slice(0, 160)); continue; }
     const ct = res.headers.get("content-type") ?? "";
@@ -2935,11 +2981,11 @@ async function ttsCloudflare(text: string, lang: string): Promise<{ audio: strin
   }
   return null;
 }
-async function ttsGemini(text: string): Promise<{ audio: string; type: string } | null> {
+async function ttsGemini(text: string, voiceName = "Kore"): Promise<{ audio: string; type: string } | null> {
   const key = await apiKeyFor("gemini"); if (!key) { console.warn("tts gemini: sin clave"); return null; }
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
     method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } } }),
+    body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } } } }),
     signal: AbortSignal.timeout(90_000)
   }).catch(() => null);
   if (!res?.ok) { console.warn("tts gemini", res?.status); return null; }

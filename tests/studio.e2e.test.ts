@@ -123,3 +123,43 @@ describe("video real disponible", () => {
     await expect(h.mediaAvailable({ data: {} } as never)).rejects.toThrow();
   });
 });
+
+describe("Mon Videos con voz", () => {
+  const PCM = Buffer.alloc(4800).toString("base64");
+  function fakeVoice(script: string) {
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
+      seen.push(url);
+      if (url.includes("generativelanguage.googleapis.com")) {
+        const voice = JSON.parse(String(init?.body)).generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName;
+        seen.push(`voz:${voice}`);
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { data: PCM, mimeType: "audio/L16;rate=24000" } }] } }] }), { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as Call["body"]; const sys = String(body.messages?.[0]?.content ?? "");
+      if (sys.includes("guionista de voz")) return sse(script);
+      if (sys.includes("diseñador de sonido")) { seen.push(`sonido:${String(body.messages[1].content).includes("dejar espacio a la voz")}`); return sse('{"music":null,"sfx":[{"t":0,"d":8,"type":"wind","vol":0.3}]}'); }
+      seen.push(`escena:${String(body.messages[1].content).includes("alguien habla")}`);
+      return sse(SCENE);
+    }));
+    return seen;
+  }
+  it("con «Con voz» escribe las frases y devuelve el audio de cada una", async () => {
+    const seen = fakeVoice('{"lines":[{"t":0.5,"voice":"narradora","text":"Había una vez un conejito."},{"t":3,"voice":"niño","text":"¡Hola, amigos!"}]}');
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Un conejito que saluda y dice hola", voice: true })) as { voice?: { text: string; voice: string; audio: string; type: string }[] };
+    expect(r.voice?.map(v => v.text)).toEqual(["Había una vez un conejito.", "¡Hola, amigos!"]);
+    expect(r.voice?.[0].type).toBe("audio/wav"); expect(r.voice?.[0].audio.length).toBeGreaterThan(100);
+    expect(seen).toContain("voz:Kore"); expect(seen).toContain("voz:Puck");
+    expect(seen).toContain("sonido:true"); expect(seen).toContain("escena:true");
+  });
+  it("sin pedirlo no se crea ninguna voz", async () => {
+    const seen = fakeVoice('{"lines":[{"t":0.5,"voice":"narrador","text":"No debería oírse."}]}');
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Un conejito saltando" })) as { voice?: unknown };
+    expect(r.voice).toBeUndefined();
+    expect(seen.some(u => u.startsWith("voz:"))).toBe(false); expect(seen).toContain("escena:false");
+  });
+  it("si la voz falla, el video sale igual y avisa", async () => {
+    fakeVoice("no es json");
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Un narrador cuenta", voice: true })) as { code?: string; voice?: unknown; voiceError?: string };
+    expect(r.code).toBeTruthy(); expect(r.voice).toBeUndefined(); expect(r.voiceError).toContain("sin voz");
+  });
+});

@@ -45,3 +45,23 @@ ${kind === "video" ? "Úsalo como guion o historia del video: muestra lo que cue
   }
   return parts.length ? `\n\n${parts.join("\n\n")}` : "";
 }
+
+// ───────── Voces en Mon Videos (solo si la persona lo pide) ─────────
+export const VOICE_KINDS = ["narrador", "narradora", "hombre", "mujer", "niño", "niña"] as const;
+export type VoiceKind = typeof VOICE_KINDS[number];
+export interface VoiceLine { t: number; text: string; voice: VoiceKind }
+export const VOICE_SYSTEM = (seconds: number) => `Eres el guionista de voz de Mon Videos. Escribes SOLO lo que se dice en voz alta en un video de ${seconds} segundos, en español natural y con buena ortografía (signos ¿? ¡! y acentos, para que la voz lo lea bien).
+Respondes SOLO con JSON, sin explicación: {"lines":[{"t":segundo en que empieza,"voice":"narrador|narradora|hombre|mujer|niño|niña","text":"lo que dice"}]}
+Reglas: entre 1 y 4 líneas; en total como máximo ${Math.round(seconds * 2.3)} palabras para que quepa sin prisa; cada línea es una frase corta y completa. Si la persona escribió las palabras exactas, úsalas tal cual. Si es un personaje que habla usa hombre, mujer, niño o niña según quién sea; si es una voz que cuenta o explica usa narrador o narradora. Empieza la primera línea entre 0.3 y 1 segundo. No pongas acotaciones, emojis, nombres de quien habla ni efectos dentro del texto.`;
+export function parseVoiceScript(answer: string, seconds: number): VoiceLine[] {
+  const m = /\{[\s\S]*\}/.exec(answer); if (!m) return [];
+  let j: unknown; try { j = JSON.parse(m[0]); } catch { return []; }
+  const lines = (j as { lines?: unknown }).lines;
+  if (!Array.isArray(lines)) return [];
+  return lines.slice(0, 4).map(x => {
+    const o = (x && typeof x === "object" ? x : {}) as { t?: unknown; text?: unknown; voice?: unknown };
+    const text = String(o.text ?? "").replace(/<[^>]*>/g, "").replace(/[\u0000-\u001f<>*_#`[\]{}]/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
+    const voice = (VOICE_KINDS as readonly string[]).includes(String(o.voice)) ? o.voice as VoiceKind : "narrador";
+    return { t: Math.min(seconds - 1, Math.max(0, Number(o.t) || 0)), text, voice };
+  }).filter(l => l.text.length >= 2).sort((a, b) => a.t - b.t);
+}

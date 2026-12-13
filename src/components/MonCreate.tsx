@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, FileText, LogIn, Paperclip, Send, Sparkles, Trash2, Wand2, X } from "lucide-react";
+import { Download, FileText, LogIn, Mic, Paperclip, Send, Sparkles, Trash2, Wand2, X } from "lucide-react";
 import PublishMedia from "./PublishMedia";
 import { publishVideo } from "../lib/pubs";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import VoiceButton from "./VoiceButton";
 import { call, type MediaKind, type Score } from "../lib/api";
-import { renderScore, renderSoundtrack, videoMimeWithAudio, videoRecorderHtml, type Soundtrack } from "../lib/studioEngine";
+import { mixWithVoices, placeVoices, renderScore, renderSoundtrack, videoMimeWithAudio, videoRecorderHtml, type Caption, type Soundtrack } from "../lib/studioEngine";
+import { voiceIntent } from "../lib/voiceIntent";
 import { MAX_PHOTOS, joinTexts, readAttachment, type Attachment } from "../lib/studioFiles";
 
-const SECONDS = 8;
+const SECONDS = 8; const BASE_SECONDS = SECONDS;
 const IDEAS: Record<MediaKind, string[]> = {
   video: ["Un conejito blanco de peluche saltando en un parque al atardecer", "Un volcán de Guatemala con nubes que pasan y un cielo estrellado", "Una nave espacial redonda volando entre planetas, estilo 3D"],
   music: ["Marimba alegre con ritmo de cumbia para la municipalidad", "Lo-fi tranquilo para estudiar", "Música épica para la presentación de un proyecto"]
@@ -87,11 +88,14 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
   const urlOf = (x: Item) => { if (x.remote && !x.blob.size) return x.remote; let u = urls.current.get(x.id); if (!u) { u = URL.createObjectURL(x.blob); urls.current.set(x.id, u); } return u; };
   const [real, setReal] = useState<RealVideo | null>(null); const [useReal, setUseReal] = useState(true);
   const [note, setNote] = useState<string | null>(null);
+  // «Con voz»: se enciende solo si la descripción pide que alguien hable; la persona puede cambiarlo a mano.
+  const [voice, setVoice] = useState(false); const voiceTouched = useRef(false);
+  useEffect(() => { if (kind === "video" && !voiceTouched.current) setVoice(voiceIntent(prompt) ?? false); }, [prompt, kind]);
   useEffect(() => { setReal(null); if (kind === "video") call.mediaAvailable().then(setReal).catch(() => setReal(null)); }, [kind]);
   useEffect(() => { void loadItems(kind).then(setItems); const map = urls.current; return () => { map.forEach(u => URL.revokeObjectURL(u)); map.clear(); }; }, [kind]);
 
   /** Graba la escena en el iframe aislado y devuelve el video. Con sonido, la app recibe cada cuadro y lo graba junto con el audio. */
-  const record = (code: string, vert: boolean, snd: { ac: AudioContext; buf: AudioBuffer } | null, imgs: string[] = []) => new Promise<{ blob: Blob; mime: string }>((resolve, reject) => {
+  const record = (code: string, vert: boolean, snd: { ac: AudioContext; buf: AudioBuffer } | null, imgs: string[] = [], SECONDS = BASE_SECONDS, caps: Caption[] = []) => new Promise<{ blob: Blob; mime: string }>((resolve, reject) => {
     const W = vert ? 720 : 1280; const H = vert ? 1280 : 720;
     let relay = !!snd && typeof createImageBitmap === "function" && typeof MediaRecorder !== "undefined";
     let canvas: HTMLCanvasElement | null = null; let c2: CanvasRenderingContext2D | null = null;
@@ -136,7 +140,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
       }
       else if (d.type === "ready") {
         if (relay && startRelay()) frameRef.current?.contentWindow?.postMessage({ monStudio: 1, type: "go" }, "*");
-        else { relay = false; teardownRelay(); setRec({ html: videoRecorderHtml(code, W, H, SECONDS, false, imgs), vertical: vert }); }
+        else { relay = false; teardownRelay(); setRec({ html: videoRecorderHtml(code, W, H, SECONDS, false, imgs, caps), vertical: vert }); }
       }
       else if (d.type === "progress") setBusy(`Creando tu video… ${Math.min(99, Math.round((Number(d.t) + 1) / SECONDS * 100))}%`);
       else if (d.type === "end") { if (d.bad) fail("No se pudo crear el video. Prueba con otra descripción."); else if (relay && (!recorder || recorder.state === "inactive")) fail("No se pudo crear el video. Inténtalo de nuevo."); else setTimeout(() => { try { recorder?.stop(); } catch { fail("No se pudo crear el video. Inténtalo de nuevo."); } }, 150); }
@@ -147,7 +151,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
     const timer = setTimeout(() => fail("El video tardó demasiado. Inténtalo de nuevo."), (SECONDS + 30) * 1000);
     const cleanup = () => { clearTimeout(timer); window.removeEventListener("message", onMsg); teardownRelay(); setRec(null); };
     window.addEventListener("message", onMsg);
-    setRec({ html: videoRecorderHtml(code, W, H, SECONDS, relay, imgs), vertical: vert });
+    setRec({ html: videoRecorderHtml(code, W, H, SECONDS, relay, imgs, caps), vertical: vert });
   });
 
   /** Video real con un proveedor de IA. Devuelve null si no se puede ahora (entonces se hace la animación). */
@@ -158,7 +162,9 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
     else if (imgs.length) { if (!real.image) return null; extra = { mode: "image", image: imgs[0] }; }
     setBusy("Enviando tu escena al modelo de video…");
     let id: string;
-    try { id = (await call.mediaStart("video", editing ? `${editing.prompt}. Cambio: ${p}` : p, vert, extra)).id; }
+    // Los modelos de video real a veces agregan voces solos: se les dice explícitamente según «Con voz».
+    const spoken = voice ? " Con diálogo o narración hablada en español, clara y bien audible sobre la música." : " Sin voces, diálogos ni narración: solo música y sonido ambiente.";
+    try { id = (await call.mediaStart("video", `${editing ? `${editing.prompt}. Cambio: ${p}` : p}.${spoken}`, vert, extra)).id; }
     catch (e) {
       const code = (e as { code?: string }).code ?? "";
       if (!FALLBACK_CODES.includes(code)) throw e;
@@ -205,18 +211,39 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
         if (realItem) { setItems(xs => [realItem, ...xs]); void saveItem(realItem); setPrompt(""); setEditing(null); setAtts([]); return; }
         if (editing?.job && !editing.source) throw new Error("Para cambiar este video real hace falta el editor de video, que no está disponible ahora. Crea uno nuevo describiendo el cambio.");
       }
-      const res = await call.studioCompose(kind, p, { previous: editing?.source, vertical: vert, scene, ...(fresh.length ? { images: fresh } : imgs.length ? { imageCount: imgs.length } : {}), ...joinTexts(atts) });
+      const res = await call.studioCompose(kind, p, { previous: editing?.source, vertical: vert, scene, ...(fresh.length ? { images: fresh } : imgs.length ? { imageCount: imgs.length } : {}), ...joinTexts(atts), ...(kind === "video" && voice ? { voice: true } : {}) });
       let item: Item;
       if (kind === "video") {
         if (!res.code) throw new Error("No se pudo crear el video. Prueba con otra descripción.");
         let snd: { ac: AudioContext; buf: AudioBuffer } | null = null;
-        if (res.sound && ac) {
-          setBusy("Preparando el sonido…");
-          try { if (ac.state !== "running") await ac.resume(); const buf = await renderSoundtrack(res.sound as Soundtrack, SECONDS); if (ac.state === "running") snd = { ac, buf }; } catch { snd = null; }
+        let secs = SECONDS; let caps: Caption[] = [];
+        if (res.voiceError) setNote(res.voiceError);
+        if ((res.sound || res.voice?.length) && ac) {
+          setBusy(res.voice?.length ? "Grabando las voces y mezclando el sonido…" : "Preparando el sonido…");
+          try {
+            if (ac.state !== "running") await ac.resume();
+            // Voces: se decodifican, se ordenan sin encimarse y el video dura lo que necesiten (máx. 15 s).
+            const voices: { start: number; buf: AudioBuffer; rate?: number; text: string }[] = [];
+            if (res.voice?.length) {
+              const dec = await Promise.all(res.voice.map(async v => {
+                try { const bin = Uint8Array.from(atob(v.audio), ch => ch.charCodeAt(0)); return { v, buf: await ac.decodeAudioData(bin.buffer) }; } catch { return null; }
+              }));
+              const ok = dec.filter((x): x is NonNullable<typeof x> => !!x);
+              const rate = (who: string) => (who === "niño" || who === "niña" ? 1.1 : 1);
+              const placed = placeVoices(ok.map(x => ({ t: x.v.t, dur: x.buf.duration / rate(x.v.voice) })), SECONDS, 15);
+              secs = placed.seconds;
+              ok.forEach((x, i) => voices.push({ start: placed.starts[i], buf: x.buf, rate: rate(x.v.voice), text: x.v.text }));
+              caps = voices.map(v => ({ t: v.start, d: v.buf.duration / (v.rate ?? 1), text: v.text }));
+              if (!ok.length) setNote("No se pudo reproducir la voz en este navegador; el video salió sin voz.");
+            }
+            const bed = res.sound ? await renderSoundtrack(res.sound as Soundtrack, secs) : null;
+            const buf = voices.length ? await mixWithVoices(bed, voices, secs) : bed;
+            if (buf && ac.state === "running") snd = { ac, buf };
+          } catch { snd = null; }
         }
         setBusy("Creando tu video… 0%");
         let code = res.code; let v: { blob: Blob; mime: string };
-        try { v = await record(code, vert, snd, imgs); }
+        try { v = await record(code, vert, snd, imgs, secs, caps); }
         catch (e) {
           // La prueba previa encontró un error o la pantalla vacía: la IA la corrige una vez (sin gastar mensaje).
           const why = (e as { repair?: string }).repair; if (!why) throw e;
@@ -224,7 +251,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
           const fix = await call.studioCompose(kind, p, { previous: code, vertical: vert, scene, repairError: why, ...(imgs.length ? { imageCount: imgs.length } : {}) });
           if (!fix.code) throw new Error("No se pudo crear el video. Prueba con otra descripción.");
           code = fix.code; setBusy("Creando tu video… 0%");
-          try { v = await record(code, vert, snd, imgs); }
+          try { v = await record(code, vert, snd, imgs, secs, caps); }
           catch (e2) { if ((e2 as { repair?: string }).repair) throw new Error("No se pudo crear el video. Prueba con otra descripción."); throw e2; }
         }
         item = { ...base, blob: v.blob, mime: v.mime, source: code, vertical: vert, ...(imgs.length ? { images: imgs } : {}) };
@@ -270,6 +297,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
       <div className="row between">
         <div className="row">
           {kind === "video" && !editing && <label className="studio-toggle"><input type="checkbox" checked={vertical} onChange={e => setVertical(e.target.checked)}/> Vertical (para TikTok o Reels)</label>}
+          {kind === "video" && <label className="studio-toggle" title="La voz se agrega solo si la enciendes (o si tu descripción pide que alguien hable). Puedes escribir las palabras exactas entre comillas."><input type="checkbox" checked={voice} onChange={e => { voiceTouched.current = true; setVoice(e.target.checked); }}/> <Mic size={13}/> Con voz</label>}
           {kind === "video" && real?.video && <label className="studio-toggle" title="Video real hecho por un modelo de IA de video. Si lo apagas, se hace una animación al instante."><input type="checkbox" checked={useReal} onChange={e => setUseReal(e.target.checked)}/> Video real con IA</label>}
           <VoiceButton value={prompt} onChange={setPrompt}/>
           <button className="ghost small" disabled={!!busy} onClick={() => fileInput.current?.click()} title={ATTACH_HINT[kind]} aria-label="Adjuntar fotos o archivos"><Paperclip size={15}/> Adjuntar</button>

@@ -31,3 +31,16 @@ describe("adjuntos de Mon Videos y Mon Música", () => {
     expect(DESCRIBE_PHOTOS(1, "music")).toMatch(/Ánimo:/);
   });
 });
+
+import { VOICE_SYSTEM, parseVoiceScript } from "./studioRefs.js";
+describe("voces de Mon Videos", () => {
+  it("lee el guion, limpia el texto y ordena las líneas", () => {
+    const out = parseVoiceScript('Aquí va: {"lines":[{"t":4,"voice":"niño","text":"¡Hola, amigos!"},{"t":0.5,"voice":"robot","text":"<b>Había</b> una vez…"},{"t":2,"voice":"mujer","text":""}]}', 12);
+    expect(out).toEqual([{ t: 0.5, voice: "narrador", text: "Había una vez…" }, { t: 4, voice: "niño", text: "¡Hola, amigos!" }]);
+    expect(parseVoiceScript("sin json", 12)).toEqual([]);
+    expect(parseVoiceScript('{"lines":[{"t":99,"text":"tarde"}]}', 12)[0].t).toBe(11);
+  });
+  it("pide pocas palabras para que quepan sin prisa", () => {
+    expect(VOICE_SYSTEM(12)).toContain("28 palabras");
+  });
+});
