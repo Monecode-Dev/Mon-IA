@@ -24,7 +24,12 @@ const TEXT: Record<MediaKind, { title: string; desc: string; placeholder: string
 };
 
 /** images: fotos adjuntas que salen en el video (se guardan con él para poder cambiarlo después). */
-type Item = { id: string; kind: MediaKind; prompt: string; blob: Blob; mime: string; source: string; createdAt: number; vertical?: boolean; images?: string[] };
+/** job/remote: video real de un proveedor (job = su trabajo en el servidor; remote = su enlace si no se pudo descargar aquí). */
+type Item = { id: string; kind: MediaKind; prompt: string; blob: Blob; mime: string; source: string; createdAt: number; vertical?: boolean; images?: string[]; job?: string; remote?: string };
+type RealVideo = { video: boolean; image: boolean; edit: boolean };
+/** Errores con los que conviene hacer la animación en su lugar (sin proveedor listo o sin videos reales hoy). */
+const FALLBACK_CODES = ["functions/unavailable", "functions/failed-precondition", "functions/resource-exhausted"];
+const REAL_WAIT_MS = 8 * 60_000;
 const ATTACH_HINT: Record<MediaKind, string> = {
   video: "Adjunta hasta 4 fotos (salen en el video) o un guion en texto o Word.",
   music: "Adjunta una foto para inspirar la canción, o la letra en texto o Word."
@@ -79,7 +84,10 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
   };
   const audioRef = useRef<AudioContext | null>(null);
   const urls = useRef(new Map<string, string>());
-  const urlOf = (x: Item) => { let u = urls.current.get(x.id); if (!u) { u = URL.createObjectURL(x.blob); urls.current.set(x.id, u); } return u; };
+  const urlOf = (x: Item) => { if (x.remote && !x.blob.size) return x.remote; let u = urls.current.get(x.id); if (!u) { u = URL.createObjectURL(x.blob); urls.current.set(x.id, u); } return u; };
+  const [real, setReal] = useState<RealVideo | null>(null); const [useReal, setUseReal] = useState(true);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => { setReal(null); if (kind === "video") call.mediaAvailable().then(setReal).catch(() => setReal(null)); }, [kind]);
   useEffect(() => { void loadItems(kind).then(setItems); const map = urls.current; return () => { map.forEach(u => URL.revokeObjectURL(u)); map.clear(); }; }, [kind]);
 
   /** Graba la escena en el iframe aislado y devuelve el video. Con sonido, la app recibe cada cuadro y lo graba junto con el audio. */
@@ -142,9 +150,42 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
     setRec({ html: videoRecorderHtml(code, W, H, SECONDS, relay, imgs), vertical: vert });
   });
 
+  /** Video real con un proveedor de IA. Devuelve null si no se puede ahora (entonces se hace la animación). */
+  const makeReal = async (p: string, vert: boolean, imgs: string[], base: Omit<Item, "blob" | "mime" | "source">): Promise<Item | null> => {
+    if (!real?.video || !useReal) return null;
+    let extra: Parameters<typeof call.mediaStart>[3];
+    if (editing) { if (!editing.job || !real.edit) return null; extra = { mode: "edit", sourceId: editing.job }; }
+    else if (imgs.length) { if (!real.image) return null; extra = { mode: "image", image: imgs[0] }; }
+    setBusy("Enviando tu escena al modelo de video…");
+    let id: string;
+    try { id = (await call.mediaStart("video", editing ? `${editing.prompt}. Cambio: ${p}` : p, vert, extra)).id; }
+    catch (e) {
+      const code = (e as { code?: string }).code ?? "";
+      if (!FALLBACK_CODES.includes(code)) throw e;
+      setNote(code === "functions/resource-exhausted" ? "Ya usaste tus videos reales de hoy, así que se hizo una animación. Mañana tienes más." : "El video real no está disponible ahora, así que se hizo una animación.");
+      return null;
+    }
+    const until = Date.now() + REAL_WAIT_MS; const t0 = Date.now();
+    for (;;) {
+      await new Promise(r => setTimeout(r, 5000));
+      setBusy(`Creando tu video real con IA… ${Math.round((Date.now() - t0) / 1000)} s (suele tardar 1 a 3 minutos)`);
+      const j = await call.mediaStatus(id);
+      if (j.status === "failed") throw new Error(j.error ?? "El modelo no pudo crear el video.");
+      if (j.status === "done" && j.url) {
+        setBusy("Descargando tu video…");
+        try {
+          const r = await fetch(j.url); if (!r.ok) throw new Error("descarga");
+          const blob = await r.blob();
+          return { ...base, blob, mime: blob.type || "video/mp4", source: "", vertical: vert, job: id };
+        } catch { return { ...base, blob: new Blob([]), mime: "video/mp4", source: "", vertical: vert, job: id, remote: j.url }; }
+      }
+      if (Date.now() > until) throw new Error("El video está tardando mucho. Aparecerá en tu historial de videos cuando termine.");
+    }
+  };
+
   const create = async () => {
     const p = prompt.trim() || (atts.length && !editing ? DEFAULT_ASK[kind] : ""); if (p.length < 4 || busy) return;
-    setError(null); setBusy(kind === "video" ? "Preparando la escena…" : "Componiendo tu canción…");
+    setError(null); setNote(null); setBusy(kind === "video" ? "Preparando la escena…" : "Componiendo tu canción…");
     // El sonido del video se prepara aquí, dentro del toque, para que el teléfono lo permita.
     let ac: AudioContext | null = null;
     if (kind === "video") {
@@ -158,9 +199,14 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
       const scene = editing ? `${editing.prompt}. Cambio: ${p}` : p;
       // Fotos nuevas: la IA las mira. Al cambiar un video sin fotos nuevas, se reusan las que ya tenía.
       const fresh = photosOf(atts); const imgs = fresh.length ? fresh : editing?.images ?? [];
+      const base = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, prompt: editing ? `${editing.prompt} · ${p}` : p, createdAt: Date.now() };
+      if (kind === "video") {
+        const realItem = await makeReal(p, vert, imgs, base);
+        if (realItem) { setItems(xs => [realItem, ...xs]); void saveItem(realItem); setPrompt(""); setEditing(null); setAtts([]); return; }
+        if (editing?.job && !editing.source) throw new Error("Para cambiar este video real hace falta el editor de video, que no está disponible ahora. Crea uno nuevo describiendo el cambio.");
+      }
       const res = await call.studioCompose(kind, p, { previous: editing?.source, vertical: vert, scene, ...(fresh.length ? { images: fresh } : imgs.length ? { imageCount: imgs.length } : {}), ...joinTexts(atts) });
       let item: Item;
-      const base = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, prompt: editing ? `${editing.prompt} · ${p}` : p, createdAt: Date.now() };
       if (kind === "video") {
         if (!res.code) throw new Error("No se pudo crear el video. Prueba con otra descripción.");
         let snd: { ac: AudioContext; buf: AudioBuffer } | null = null;
@@ -195,7 +241,11 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
 
   const [pub, setPub] = useState<Item | null>(null);
   const publish = async (x: Item, title: string, progress: (p: number) => void) => {
-    if (x.kind === "video") return publishVideo(x.blob, x.mime, title, !!x.vertical, progress);
+    if (x.kind === "video") {
+      let blob = x.blob;
+      if (!blob.size && x.remote) { const r = await fetch(x.remote).catch(() => null); if (!r?.ok) throw new Error("No se pudo leer este video para publicarlo. Descárgalo y vuelve a subirlo."); blob = await r.blob(); }
+      return publishVideo(blob, blob.type || x.mime, title, !!x.vertical, progress);
+    }
     return call.publishMedia({ kind: "music", title, score: JSON.parse(x.source) as Score });
   };
   const fileName = (x: Item) => {
@@ -220,6 +270,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
       <div className="row between">
         <div className="row">
           {kind === "video" && !editing && <label className="studio-toggle"><input type="checkbox" checked={vertical} onChange={e => setVertical(e.target.checked)}/> Vertical (para TikTok o Reels)</label>}
+          {kind === "video" && real?.video && <label className="studio-toggle" title="Video real hecho por un modelo de IA de video. Si lo apagas, se hace una animación al instante."><input type="checkbox" checked={useReal} onChange={e => setUseReal(e.target.checked)}/> Video real con IA</label>}
           <VoiceButton value={prompt} onChange={setPrompt}/>
           <button className="ghost small" disabled={!!busy} onClick={() => fileInput.current?.click()} title={ATTACH_HINT[kind]} aria-label="Adjuntar fotos o archivos"><Paperclip size={15}/> Adjuntar</button>
           <input ref={fileInput} type="file" multiple hidden accept="image/*,.txt,.md,.csv,.tsv,.json,.srt,.vtt,.lrc,.docx,.html,.htm,.rtf,text/*" onChange={e => void addFiles(e.target.files)}/>
@@ -228,12 +279,13 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
       </div>
       <div className="studio-ideas">{(editing ? EDIT_IDEAS[kind] : IDEAS[kind]).map(i => <button key={i} className="chip" onClick={() => setPrompt(i)}>{i}</button>)}</div>
       <p className="tiny muted">{ATTACH_HINT[kind]} También puedes arrastrarlas aquí o pegarlas.</p>
-      <p className="tiny muted">{kind === "video" ? `Cada video dura ${SECONDS} segundos y tarda menos de un minuto. Quédate en esta pantalla mientras se crea.` : "Cada canción tarda menos de un minuto."} Lo que creas se guarda en este dispositivo.{kind === "music" && <> Instrumentos grabados del banco FluidR3 GM de Frank Wen (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC BY 3.0</a>).</>}</p>
+      <p className="tiny muted">{kind === "video" ? (real?.video && useReal ? "El video real tarda de 1 a 3 minutos; quédate en esta pantalla mientras se crea." : `Cada video dura ${SECONDS} segundos y tarda menos de un minuto. Quédate en esta pantalla mientras se crea.`) : "Cada canción tarda menos de un minuto."} Lo que creas se guarda en este dispositivo.{kind === "music" && <> Instrumentos grabados del banco FluidR3 GM de Frank Wen (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC BY 3.0</a>).</>}</p>
     </div>
     {busy && <div className={`panel studio-busy${rec ? " recording" : ""}`}>
       <div className="studio-wait"><Mascot kind={kind} size={40} busy/> {busy}</div>
       {rec && <div className={`studio-live${rec.vertical ? " vertical" : ""}`}><iframe ref={frameRef} title="Creando video" sandbox="allow-scripts" srcDoc={rec.html}/></div>}
     </div>}
+    {note && <p className="panel tiny muted studio-note">{note}</p>}
     {error != null && <ErrorCard error={error} onClose={() => setError(null)} onPlans={onPlans}/>}
     {items.length > 0 && <div className={kind === "video" ? "studio-grid" : "studio-list"}>
       {items.map(x => <article key={x.id} className="studio-item done">

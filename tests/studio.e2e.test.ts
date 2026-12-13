@@ -105,3 +105,21 @@ describe("corrección automática de una escena que falla", () => {
     expect(r.code).toMatch(/^K\.sky/);
   });
 });
+
+describe("video real disponible", () => {
+  it("solo se ofrece cuando el proveedor del video tiene su clave, sin revelarla", async () => {
+    delete process.env.FAL_KEY;
+    const off = await h.mediaAvailable(as("estudio", {})) as { video: boolean; image: boolean; edit: boolean };
+    expect(off).toEqual({ video: false, image: false, edit: false });
+    process.env.FAL_KEY = "fal_test";
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 61_000);
+    try {
+      const on = await h.mediaAvailable(as("estudio", {}));
+      expect(on).toEqual({ video: true, image: true, edit: true });
+      expect(JSON.stringify(on)).not.toContain("fal_test");
+    } finally { vi.useRealTimers(); delete process.env.FAL_KEY; }
+  });
+  it("pide iniciar sesión", async () => {
+    await expect(h.mediaAvailable({ data: {} } as never)).rejects.toThrow();
+  });
+});

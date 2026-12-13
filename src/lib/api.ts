@@ -59,6 +59,7 @@ export const call = {
   mediaStart: (kind: MediaKind, prompt: string, vertical = false, extra?: { mode?: "edit" | "image" | "remix"; sourceId?: string; video?: string; image?: string; audio?: string }) => post<{ id: string; kind: MediaKind }>("mediaStart", { kind, prompt, vertical, ...(extra ?? {}) }),
   mediaStatus: (id: string) => post<MediaJob>("mediaStatus", { id }),
   myMedia: () => post<{ items: MediaJob[] }>("myMedia", {}),
+  mediaAvailable: () => post<{ video: boolean; image: boolean; edit: boolean }>("mediaAvailable", {}),
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
   studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean; scene?: string; images?: string[]; imageCount?: number; fileText?: string; fileName?: string; repairError?: string } = {}) => post<{ code?: string; score?: Score; sound?: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),

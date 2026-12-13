@@ -1017,6 +1017,16 @@ export const myMedia = onCall(async request => {
   return { items: snap.docs.map(d => ({ id: d.id, kind: d.get("kind"), mode: ["edit", "image", "remix"].includes(d.get("mode")) ? d.get("mode") : "create", status: d.get("status"), url: d.get("url") ?? null, error: d.get("error") ?? null, prompt: d.get("prompt") ?? "", createdAtMs: tsMs(d.get("createdAt")) ?? 0 }))
     .sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 30) };
 });
+/** ¿Hay video real (con un proveedor y su clave)? Mon Videos lo usa para elegir entre video real y animación. No revela claves. */
+export const mediaAvailable = onCall(async request => {
+  requireAuth(request);
+  return cached("mediaAvailable", 60_000, async () => {
+    const s = await mediaSettings();
+    const keyed = async (steps: MediaStep[]) => { for (const st of steps) if (await mediaKeyFor(st.provider)) return true; return false; };
+    const video = s.video.enabled && await keyed(s.videoChain);
+    return { video, image: video && await keyed(mediaSteps(s, "video", "image")), edit: video && s.editEnabled && await keyed(mediaSteps(s, "video", "edit")) };
+  });
+});
 /** Descarga del video de Veo a través del servidor (la URL de Google pide la clave). Solo GET /api/mediaFile. */
 export async function mediaFile(id: string): Promise<Response | null> {
   const clean = id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 40); if (!clean) return null;
