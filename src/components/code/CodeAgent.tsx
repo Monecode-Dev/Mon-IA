@@ -165,7 +165,14 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     for (let r = 0; r < reviews && JSON.stringify(start) !== JSON.stringify(cur); r++) {
       setStatus(`Revisando el código como un revisor exigente${reviews > 1 ? ` (vuelta ${r + 1} de ${reviews})` : ""}`);
       const before = cur; const beforeCheck = lastCheck; const beforeReport = report; const beforeShot = shot;
-      const reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report, screenshot: shot });
+      let reply = "";
+      try { reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report, screenshot: shot }); }
+      catch (e) {
+        // La revisión es un extra: si los modelos están ocupados, el trabajo de los pasos ya quedó aplicado y probado.
+        if ((e as Error).name === "AbortError") throw e;
+        add({ role: "assistant", text: "🔎 No pude hacer la revisión final ahora (los modelos están ocupados). Lo demás quedó aplicado y probado; puedes pedirme «revisa el código» más tarde." });
+        break;
+      }
       if (reviewClean(reply)) { add({ role: "assistant", text: "🔎 Revisé el código contra lo que pediste: no encontré fallos." }); break; }
       const { notes, changes } = parseAgentReply(reply, cur);
       if (!changes.length) { add({ role: "assistant", text: `🔎 ${notes || "Revisé el código."}` }); break; }
@@ -177,7 +184,8 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       // Si la revisión rompió algo que antes pasaba la prueba, una corrección; si sigue roto, se deja la versión anterior.
       if (lastCheck && checkFailed(lastCheck) && !(beforeCheck && checkFailed(beforeCheck))) {
         setStatus("La revisión rompió algo: lo corrijo");
-        await round("Corrección tras la revisión", { report, screenshot: shot }, steps.length);
+        try { await round("Corrección tras la revisión", { report, screenshot: shot }, steps.length); }
+        catch (e) { if ((e as Error).name === "AbortError") throw e; }
         if (lastCheck && checkFailed(lastCheck)) {
           onApply(before, "Antes de deshacer la revisión", true); cur = before; lastCheck = beforeCheck; report = beforeReport; shot = beforeShot; lastReport.current = report;
           add({ role: "assistant", text: "↩️ La revisión empeoró la prueba, así que dejé la versión anterior, que funcionaba." });
