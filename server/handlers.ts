@@ -23,7 +23,7 @@ import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
-import { CODE_PLAN_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
+import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
@@ -1801,9 +1801,9 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
   const userText = `${projectText}${errors ? `Errores de la consola al ejecutar:\n${errors}\n\n` : ""}${codeTaskText(task, instruction)}`;
   // Captura de la última prueba: solo la ven las rutas con visión verificada; las demás reciben el informe en texto.
   const shot = task.phase === "plan" ? "" : (() => { try { return readImage(request.data?.screenshot); } catch { return ""; } })();
-  const system = [CODE_SYSTEM, aiNote, CODE_WORKFLOW, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort), task.phase === "plan" ? CODE_PLAN_PHASE : ""].filter(Boolean).join("\n\n");
+  const system = [CODE_SYSTEM, aiNote, CODE_WORKFLOW, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort), task.phase === "plan" ? CODE_PLAN_PHASE : task.phase === "review" ? CODE_REVIEW_PHASE : ""].filter(Boolean).join("\n\n");
   const textOnly: ChatMsg[] = [{ role: "system", content: system }, { role: "user", content: userText }];
-  response?.sendChunk({ status: task.phase === "plan" ? "Planeando los pasos" : task.phase === "step" ? `Paso ${task.step} de ${task.total}` : "Analizando proyecto" });
+  response?.sendChunk({ status: task.phase === "plan" ? "Planeando los pasos" : task.phase === "step" ? `Paso ${task.step} de ${task.total}` : task.phase === "review" ? "Revisando el código" : "Analizando proyecto" });
   try {
     const r = await runRoutes({
       model, maxTokens: codeMaxTokens(task, effortTokens(effort, access.limits.maxOutputTokens)),

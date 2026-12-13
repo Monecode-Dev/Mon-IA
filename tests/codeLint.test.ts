@@ -1,6 +1,6 @@
 // Mon Code: revisión estática del proyecto (errores típicos de los modelos de IA).
 import { describe, expect, it } from "vitest";
-import { lintProject, resolvePath } from "../src/lib/codeLint";
+import { lintProject, parseRequirements, resolvePath, reviewClean } from "../src/lib/codeLint";
 import { checkFailed, describeCheck, type CheckReport } from "../src/lib/codeEdits";
 
 const html = (body: string, head = "") => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`;
@@ -54,5 +54,20 @@ describe("revisión del código sin ejecutarlo", () => {
 describe("sin avisos falsos", () => {
   it("una URL con // no es un comentario", () => {
     expect(lintProject({ "a.js": 'const u = "https://x.com/resto del código igual";\n' })).toEqual([]);
+  });
+});
+describe("revisión final de Mon Code", () => {
+  it("avisa de botones o marcadores que el código nunca usa, sin forzar corrección", () => {
+    const idle = lintProject({ "index.html": `<html><body><span id="record">0</span><p id="best">0</p><button onclick="x()" id="b2">b</button><script src="main.js"></script></body></html>`, "main.js": `function x(){}` });
+    expect(idle).toHaveLength(1); expect(idle[0]).toMatch(/^Aviso:.*#record, #best/);
+    const base: CheckReport = { logs: [], shots: [], timedOut: false };
+    expect(checkFailed({ ...base, lint: idle })).toBe(false);
+    expect(describeCheck({ ...base, lint: idle })).toContain("#record");
+  });
+  it("lee los requisitos del plan y la respuesta «SIN CAMBIOS»", () => {
+    expect(parseRequirements("## Idea\nx\n## Plan\n1. a\n2. b\n## Requisitos\n- **Tres** vidas\n- Botón reiniciar\n")).toEqual(["Tres vidas", "Botón reiniciar"]);
+    expect(parseRequirements("## Plan\n1. a")).toEqual([]);
+    expect(reviewClean("SIN CAMBIOS. Todo cumple.")).toBe(true);
+    expect(reviewClean("Fallo: el botón no reinicia")).toBe(false);
   });
 });

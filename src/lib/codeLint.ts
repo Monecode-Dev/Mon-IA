@@ -97,5 +97,26 @@ export function lintProject(files: Record<string, string>): string[] {
       if (d > 0 && !/[;})\]]/.test(last)) out.push(`${p} parece cortado: quedan ${d} llave(s) «{» sin cerrar al final. Entrégalo completo.`);
     }
   }
+  // 5. Aviso (no cuenta como error): botones o marcadores del HTML que el código nunca usa
+  // (un botón sin acción, un «Récord» que nunca cambia). La revisión final lo mira; no fuerza correcciones.
+  const htmlSrc = paths.filter(p => /\.html?$/i.test(p)).map(p => files[p]).join("\n");
+  const jsSrc = paths.filter(p => /\.(?:m?js|tsx?|jsx)$/i.test(p)).map(p => files[p]).join("\n")
+    + "\n" + [...htmlSrc.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]).join("\n");
+  if (htmlSrc && jsSrc.trim()) {
+    const idle = [...htmlSrc.matchAll(/<(?:button|span|output|progress|meter|p)\b([^>]*?)\bid\s*=\s*["']([\w-]+)["']([^>]*)>/gi)]
+      .filter(m => !/\bon\w+\s*=|\btype\s*=\s*["']submit/i.test(m[1] + m[3]))
+      .map(m => m[2])
+      .filter(id => !jsSrc.includes(id) && !(id.includes("-") && jsSrc.includes(id.replace(/-(\w)/g, (_x, c: string) => c.toUpperCase()))));
+    if (idle.length) out.push(`Aviso: hay elementos en el HTML que el código nunca usa (botones sin acción o datos que nunca se llenan): ${idle.slice(0, 6).map(i => `#${i}`).join(", ")}.`);
+  }
   return [...new Set(out)].slice(0, 12);
 }
+
+/** Requisitos del plan: la lista de la sección «## Requisitos». Máximo 8. */
+export function parseRequirements(text: string): string[] {
+  const sec = /##\s*Requisitos[^\n]*\n([\s\S]*?)(?=\n##\s|$)/i.exec(text)?.[1] ?? "";
+  return sec.split("\n").map(l => /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/.exec(l)?.[1]?.replace(/\*\*/g, "").trim() ?? "").filter(Boolean).map(r => r.slice(0, 200)).slice(0, 8);
+}
+
+/** ¿La revisión dijo que no hacía falta cambiar nada? */
+export const reviewClean = (reply: string) => /^\s*\**\s*SIN CAMBIOS\b/im.test(reply);

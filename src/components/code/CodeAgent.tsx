@@ -7,7 +7,7 @@ import { EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib
 import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
 import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } from "../../lib/codeEdits";
 import { runCheck } from "../../lib/codeCheck";
-import { lintProject } from "../../lib/codeLint";
+import { lintProject, parseRequirements, reviewClean } from "../../lib/codeLint";
 import { wantsAppAi } from "../../lib/appAi";
 import { FileCards, bundleHtml } from "../FileCards";
 import { notify } from "../../lib/notify";
@@ -23,7 +23,7 @@ interface Turn {
   role: "user" | "assistant" | "shots" | "plan"; text: string;
   /** archivos que propuso la IA (modo revisar: artefactos antes de aplicar) */ files?: ProjectFile[]; project?: ProjectFile[];
   /** cambios aplicados en modo «trabajar solo» */ changed?: { path: string; kind: string; added: number; removed: number }[];
-  shots?: Shot[]; problems?: number; steps?: string[]; undo?: Record<string, string>;
+  shots?: Shot[]; problems?: number; steps?: string[]; reqs?: string[]; undo?: Record<string, string>;
 }
 interface Build { steps: string[]; done: number; current: number; label: string }
 interface Log { type: "error" | "warn" | "log"; msg: string }
@@ -59,7 +59,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   const [live, setLive] = useState(""); const [error, setError] = useState<unknown>(null); const [autoFix, setAutoFix] = useState(true);
   const [review, setReview] = useState<{ notes: string; changes: AgentChange[]; accepted: string[]; instruction: string; fix: boolean } | null>(null);
   const [build, setBuild] = useState<Build | null>(null); const [zoom, setZoom] = useState<Shot | null>(null);
-  const [resume, setResume] = useState<{ instruction: string; steps: string[]; next: number; report: string; shot: string; start: Record<string, string> } | null>(null);
+  const [resume, setResume] = useState<{ instruction: string; steps: string[]; reqs: string[]; next: number; report: string; shot: string; start: Record<string, string> } | null>(null);
   const abort = useRef<AbortController | null>(null); const logRef = useRef<HTMLDivElement>(null);
   const filesNow = useRef(files); filesNow.current = files; const lastReport = useRef("");
   /** Pedido que lleva IA dentro y espera a que se elija su modelo; aiNow: el modelo de ese trabajo ("none" = sin IA). */
@@ -68,7 +68,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   const add = (t: Turn) => setTurns(x => [...x, t]);
 
   /** Una llamada al agente. phase: plan (solo pasos), step (un paso del plan) o single (todo de una vez). */
-  async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }) {
+  async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }) {
     let acc = "";
     const list = Object.entries(current).map(([path, content]) => ({ path, content }));
     const r = await streamCall<{ text: string }>("monCode", { instruction, files: list, model, effort, mode, ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
@@ -111,16 +111,18 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   async function work(instruction: string, errors: string, from?: NonNullable<typeof resume>) {
     const start = from?.start ?? { ...filesNow.current };
     let cur = { ...filesNow.current }; let snapped = !!from;
-    let steps = from?.steps ?? [];
+    let steps = from?.steps ?? []; let reqs = from?.reqs ?? [];
     if (!from && !errors && wantsSteps(mode, instruction, cur, STARTER)) {
       setStatus("Planeando los pasos");
-      const planText = await callAgent(instruction, cur, { phase: "plan" });
-      steps = parsePlan(planText);
-      const idea = /##\s*Idea[^\n]*\n([\s\S]*?)(?=\n##|$)/i.exec(planText)?.[1]?.trim() ?? "";
-      if (steps.length >= 2) add({ role: "plan", text: idea, steps });
-      else steps = [];
+      const planReply = await callAgent(instruction, cur, { phase: "plan" });
+      steps = parsePlan(planReply); reqs = parseRequirements(planReply);
+      const idea = /##\s*Idea[^\n]*\n([\s\S]*?)(?=\n##|$)/i.exec(planReply)?.[1]?.trim() ?? "";
+      if (steps.length >= 2) add({ role: "plan", text: idea, steps, reqs });
+      else { steps = []; reqs = []; }
     }
     const total = Math.max(1, steps.length);
+    const reqText = reqs.length ? `\n\nRequisitos que debe cumplir:\n${reqs.map(r => `- ${r}`).join("\n")}` : "";
+    const planText = steps.map((s, k) => `${k + 1}. ${s}`).join("\n") + reqText;
     let report = from?.report ?? ""; let shot = from?.shot ?? ""; let lastCheck = null as CheckReport | null;
     const apply = (changes: AgentChange[], note: string) => {
       const next = { ...cur };
@@ -144,9 +146,9 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       for (let i = from?.next ?? 0; i < steps.length; i++) {
         setStatus(`Paso ${i + 1} de ${total}: ${steps[i]}`);
         try {
-          await round(`Paso ${i + 1} de ${total} · ${steps[i]}`, { phase: "step", plan: steps.map((s, k) => `${k + 1}. ${s}`).join("\n"), step: i + 1, total, report, screenshot: shot, errors: i === 0 ? errors : "" }, i);
+          await round(`Paso ${i + 1} de ${total} · ${steps[i]}`, { phase: "step", plan: planText, step: i + 1, total, report, screenshot: shot, errors: i === 0 ? errors : "" }, i);
         } catch (e) {
-          if ((e as Error).name !== "AbortError") setResume({ instruction, steps, next: i, report, shot, start });
+          if ((e as Error).name !== "AbortError") setResume({ instruction, steps, reqs, next: i, report, shot, start });
           throw e;
         }
       }
@@ -156,6 +158,51 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       setStatus(`Corrigiendo lo que encontró la prueba (vuelta ${fixes + 1} de 2)`);
       const { changes } = await round(`Corrección ${fixes + 1}`, { report, screenshot: shot }, steps.length);
       if (!changes.length) break;
+    }
+    // Revisión final, como la haría un programador con experiencia: compara el código con lo pedido y corrige
+    // fallos que la prueba no ve. Con esfuerzo Medio solo en trabajos por pasos; con Alto una vuelta, con Máximo dos.
+    const reviews = effort === "maximo" ? 2 : effort === "alto" || (effort === "medio" && steps.length > 0) ? 1 : 0;
+    for (let r = 0; r < reviews && JSON.stringify(start) !== JSON.stringify(cur); r++) {
+      setStatus(`Revisando el código como un revisor exigente${reviews > 1 ? ` (vuelta ${r + 1} de ${reviews})` : ""}`);
+      const before = cur; const beforeCheck = lastCheck; const beforeReport = report; const beforeShot = shot;
+      let reply = "";
+      // La revisión es un extra: si los modelos gratis están ocupados (muchas llamadas seguidas), espera un poco y
+      // lo intenta una vez más; si sigue sin modelo, el trabajo de los pasos ya quedó aplicado y probado.
+      for (let attempt = 0; attempt < 2 && !reply; attempt++) {
+        try { reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report, screenshot: attempt ? "" : shot }); }
+        catch (e) {
+          if ((e as Error).name === "AbortError") throw e;
+          if (attempt) break;
+          setStatus("Los modelos están ocupados: espero unos segundos para revisar el código");
+          await new Promise<void>((ok, fail) => {
+            const t = setTimeout(ok, 35000);
+            abort.current?.signal.addEventListener("abort", () => { clearTimeout(t); fail(new DOMException("Cancelado", "AbortError")); }, { once: true });
+          });
+        }
+      }
+      if (!reply) {
+        add({ role: "assistant", text: "🔎 No pude hacer la revisión final ahora (los modelos están ocupados). Lo demás quedó aplicado y probado; puedes pedirme «revisa el código» más tarde." });
+        break;
+      }
+      if (reviewClean(reply)) { add({ role: "assistant", text: "🔎 Revisé el código contra lo que pediste: no encontré fallos." }); break; }
+      const { notes, changes } = parseAgentReply(reply, cur);
+      if (!changes.length) { add({ role: "assistant", text: `🔎 ${notes || "Revisé el código."}` }); break; }
+      apply(changes, `Antes de la revisión: ${instruction.slice(0, 100)}`);
+      lastCheck = await check(cur);
+      add({ role: "assistant", text: `🔎 ${notes || "Corregí lo que encontró la revisión."}`, changed: changes.map(c => ({ path: c.path, kind: c.kind, added: c.added, removed: c.removed })) });
+      report = lastCheck ? describeCheck(lastCheck) : ""; shot = lastShot(lastCheck); lastReport.current = report;
+      if (lastCheck?.shots.length) add({ role: "shots", text: "Después de la revisión", shots: lastCheck.shots, problems: errorsOf(lastCheck).length });
+      // Si la revisión rompió algo que antes pasaba la prueba, una corrección; si sigue roto, se deja la versión anterior.
+      if (lastCheck && checkFailed(lastCheck) && !(beforeCheck && checkFailed(beforeCheck))) {
+        setStatus("La revisión rompió algo: lo corrijo");
+        try { await round("Corrección tras la revisión", { report, screenshot: shot }, steps.length); }
+        catch (e) { if ((e as Error).name === "AbortError") throw e; }
+        if (lastCheck && checkFailed(lastCheck)) {
+          onApply(before, "Antes de deshacer la revisión", true); cur = before; lastCheck = beforeCheck; report = beforeReport; shot = beforeShot; lastReport.current = report;
+          add({ role: "assistant", text: "↩️ La revisión empeoró la prueba, así que dejé la versión anterior, que funcionaba." });
+          break;
+        }
+      }
     }
     setBuild(null);
     const errs = errorsOf(lastCheck);
@@ -189,7 +236,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       const errs = errorsOf(r); if (r) lastReport.current = describeCheck(r);
       if (r?.shots.length) add({ role: "shots", text: "Así quedó", shots: r.shots, problems: errs.length });
       if (!r || !checkFailed(r)) { setStatus("Trabajo terminado ✓ probado sin errores"); return; }
-      setStatus(`La prueba encontró ${errs.length ? `${errs.length} error(es)` : r.lint?.length ? `${r.lint.length} problema(s) en el código` : "la pantalla vacía"}`);
+      setStatus(`La prueba encontró ${errs.length ? `${errs.length} error(es)` : r.lint?.some(i => !i.startsWith("Aviso:")) ? `${r.lint.filter(i => !i.startsWith("Aviso:")).length} problema(s) en el código` : "la pantalla vacía"}`);
       if (autoFix && !wasFix) { setBusy(false); void send("Corrige los problemas que encontró la prueba sin cambiar lo que ya funciona.", describeCheck(r), true); }
     } finally { setBusy(false); }
   }
@@ -207,7 +254,8 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     <div className="mc-agent-log" ref={logRef}>
       {!turns.length && !busy && <div className="code-empty"><p>Pídele al agente que cree o cambie tu proyecto. Planea por pasos, escribe los archivos, los prueba en la vista previa y te manda capturas de cómo va.</p>
         <div className="chips">{["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Una página para mi canal con mis juegos y un formulario de contacto", "Añade sonidos y controles táctiles"].map(s => <button key={s} className="chip" onClick={() => void send(s)}>{s}</button>)}</div></div>}
-      {turns.map((t, i) => t.role === "plan" ? <div key={i} className="code-turn assistant mc-plan"><b>Mi plan</b>{t.text && <p className="tiny">{t.text}</p>}<ol>{t.steps!.map(s => <li key={s}>{s}</li>)}</ol></div>
+      {turns.map((t, i) => t.role === "plan" ? <div key={i} className="code-turn assistant mc-plan"><b>Mi plan</b>{t.text && <p className="tiny">{t.text}</p>}<ol>{t.steps!.map(s => <li key={s}>{s}</li>)}</ol>
+            {t.reqs && t.reqs.length > 0 && <><b className="tiny">Lo que voy a comprobar al final</b><ul className="tiny">{t.reqs.map(r => <li key={r}>{r}</li>)}</ul></>}</div>
         : t.role === "shots" ? <div key={i} className="mc-shots"><div className="tiny"><Camera size={12}/> <b>{t.text}</b>{t.problems ? <span className="bad"> · {t.problems} error(es)</span> : <span className="ok"> · sin errores</span>}</div>
             <div className="mc-shots-row">{t.shots!.map((s, k) => <button key={k} onClick={() => setZoom(s)} title="Ver grande"><img src={s.src} alt={`Captura: ${s.caption}`}/><small>{s.caption}</small></button>)}</div></div>
         : t.undo ? <div key={i} className="mc-undo"><button className="ghost small" disabled={busy} onClick={() => { if (confirm("¿Volver el proyecto a como estaba antes de este trabajo? La versión actual se guarda en el historial.")) onApply(t.undo!, "Antes de deshacer el trabajo del agente", true); }}><RotateCcw size={13}/> Deshacer todo este trabajo</button></div>
@@ -250,7 +298,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
           : <button className="send" onClick={() => void send()} disabled={!text.trim()} aria-label="Enviar"><ArrowUp size={17}/></button>}
       </div>
     </div>
-    <label className="check tiny"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)}/> Trabajar solo: aplicar, probar y corregir sin preguntarme (cada paso usa un mensaje de tu plan; puedes deshacerlo)</label>
+    <label className="check tiny"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)}/> Trabajar solo: aplicar, probar, revisar y corregir sin preguntarme (cada paso y cada revisión usan un mensaje de tu plan; puedes deshacerlo)</label>
     {!auto && <label className="check tiny"><input type="checkbox" checked={autoFix} onChange={e => setAutoFix(e.target.checked)}/> Si la prueba encuentra errores, pedir una corrección automática (una vez)</label>}
     <p className="tiny muted"><Bot size={11}/> Tus archivos se envían a la IA solo cuando le pides algo. Mientras trabaja, mejor no edites los archivos.</p>
     {zoom && <div className="modal-wrap" onClick={() => setZoom(null)}><div className="modal mc-zoom" onClick={e => e.stopPropagation()} role="dialog" aria-label="Captura">
