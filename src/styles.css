@@ -1095,3 +1095,18 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .pub-listed{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:.9rem}
 .pub-progress{height:8px;border-radius:8px;background:var(--line2);overflow:hidden}.pub-progress>span{display:block;height:100%;background:var(--accent,#3b9cff);transition:width .2s}
 @media (max-width:520px){.pubs-grid{grid-template-columns:1fr 1fr;gap:8px}.pubs-grid.app,.pubs-grid.music{grid-template-columns:1fr}.pub-card{padding:8px}.pubs-head h1{font-size:1.4rem}}
+/* IA en tu página web */
+.siteai{display:flex;flex-direction:column;gap:12px;max-width:820px}
+.siteai-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--line2);border-radius:14px;background:var(--panel)}
+.siteai-card strong{display:inline-flex;align-items:center;gap:6px;word-break:break-all}
+.siteai-form h2,.siteai-h2{margin:0;font-size:1.05rem}
+.siteai-form .field input,.siteai-form .field textarea,.siteai-edit .field input{width:100%}
+.siteai-tools{border:0;padding:0;margin:6px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}.siteai-tools legend{font-size:13px;color:var(--muted);margin-bottom:6px}
+.siteai-tool{display:flex;gap:9px;align-items:flex-start;padding:9px 10px;border:1px solid var(--line);border-radius:12px;cursor:pointer;font-size:13px}.siteai-tool input{width:auto;margin-top:3px}.siteai-tool span{display:flex;flex-direction:column;gap:2px}
+.siteai-snippet{margin:0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--text) 7%,transparent);font-size:12px;white-space:pre-wrap;word-break:break-all;user-select:all}
+.siteai-usage{position:relative;height:22px;border-radius:999px;background:color-mix(in srgb,var(--text) 7%,transparent);overflow:hidden}.siteai-usage>div{position:absolute;inset:0 auto 0 0;background:color-mix(in srgb,var(--accent) 35%,transparent)}.siteai-usage span{position:relative;display:block;padding:3px 10px}
+.siteai-actions{flex-wrap:wrap;gap:6px}.siteai-actions button{display:inline-flex;align-items:center;gap:5px}
+.siteai-edit{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px dashed var(--line2)}
+.siteai-note{font-style:italic}.siteai-list{display:flex;flex-direction:column;gap:10px}
+.siteai .small{font-size:12px}
+@media(max-width:600px){.siteai-card{padding:12px}.siteai-tools{grid-template-columns:1fr}.siteai-actions button{flex:1 1 auto;justify-content:center}}

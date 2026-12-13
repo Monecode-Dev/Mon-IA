@@ -23,6 +23,14 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.setHeader("Cache-Control", "no-store");
   res.end(JSON.stringify(body));
 }
+// Freno contra ráfagas: si una misma IP manda demasiadas solicitudes en un minuto (en esta instancia), se frena un momento.
+const FLOOD_LIMIT = 600; const FLOOD_SITE_LIMIT = 30;
+const flood = new Map<string, { at: number; n: number }>();
+function tooMany(key: string, limit: number): boolean {
+  const now = Date.now(); const e = flood.get(key);
+  if (!e || now - e.at > 60_000) { if (flood.size > 20_000) flood.clear(); flood.set(key, { at: now, n: 1 }); return false; }
+  e.n++; return e.n > limit;
+}
 const errorBody = (e: HttpsError) => ({ error: { code: e.code, message: e.message, details: e.details ?? null } });
 
 // Quien no es administrador nunca ve nombres de proveedores ni de claves: para el público todo es «modelos Mon».
@@ -113,6 +121,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return res.end();
     } catch (e) { console.error("pubFile", e); if (!res.headersSent) return send(res, 500, { error: "internal" }); return res.end(); }
   }
+  // «IA en tu página web»: el widget llama desde otro dominio. El servidor decide si ese dominio está aprobado.
+  const crossSite = name === "siteAI" || name === "siteAiInfo";
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin.slice(0, 300) : "";
+  if (crossSite && origin) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin"); }
+  if (crossSite && req.method === "OPTIONS") {
+    res.statusCode = 204; res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS"); res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept"); res.setHeader("Access-Control-Max-Age", "600");
+    return res.end();
+  }
   if (req.method !== "POST") return send(res, 405, errorBody(new HttpsError("invalid-argument", "Usa POST.")));
   const fn = Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
   if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "pubFileMeta" || name === "pubChunk") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
@@ -122,14 +138,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const body = await readJson(req);
     let auth: CallableRequest["auth"] = null;
     const header = req.headers.authorization ?? "";
-    if (header.startsWith("Bearer ")) {
+    if (header.startsWith("Bearer ") && !crossSite) {
       try {
         const token = await getAuth().verifyIdToken(header.slice(7));
         auth = { uid: token.uid, token: token as unknown as Record<string, unknown> };
       } catch { throw new HttpsError("unauthenticated", "Tu sesión venció. Vuelve a iniciar sesión."); }
     }
     const ip = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket?.remoteAddress || "";
-    request = { auth, data: body?.data ?? {}, ip };
+    if (ip && (tooMany(`a:${ip}`, FLOOD_LIMIT) || (crossSite && tooMany(`s:${ip}`, FLOOD_SITE_LIMIT))))
+      throw new HttpsError("resource-exhausted", "Vas muy rápido. Espera un momento y vuelve a intentarlo.", { kind: "rate_limited" });
+    request = { auth, data: body?.data ?? {}, ip, origin };
   } catch (e) {
     const err = e instanceof HttpsError ? e : new HttpsError("invalid-argument", "Solicitud inválida.");
     return send(res, err.httpStatus, errorBody(err));

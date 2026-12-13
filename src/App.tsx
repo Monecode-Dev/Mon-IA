@@ -34,13 +34,14 @@ const MonPics = lazy(() => import("./components/MonPics"));
 const MonStickys = lazy(() => import("./components/MonStickys"));
 const MonStudio = lazy(() => import("./components/MonCreate"));
 const Mon3D = lazy(() => import("./components/Mon3D"));
+const SiteAI = lazy(() => import("./components/SiteAI"));
 const Sandbox = lazy(() => import("./components/Sandbox"));
 const ArduinoLab = lazy(() => import("./components/ArduinoLab"));
 import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
@@ -259,6 +260,7 @@ export default function App() {
           onAsk={prompt => { setTab("chat"); void chats.startNew(prompt); }}/>}
         {STUDIO_ON && (tab === "videos" || tab === "music") && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonStudio key={tab} kind={tab === "videos" ? "video" : "music"} uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "model3d" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Mon3D uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
+        {tab === "siteai" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><SiteAI signedIn={!!user} onLogin={loginOrDemo}/></Suspense>}
         {tab === "ads" && <AdsView user={user} guest={guest} onLogin={() => void doLogin()}/>}
         {tab === "plans" && <PlansView user={user} activePlan={plan} expires={profile?.planExpiresAt?.toMillis?.()} onLogin={() => void doLogin()} usage={usage} reloadUsage={loadUsage}/>}
         {tab === "settings" && <SettingsView user={user} profile={profile} theme={theme} setTheme={setTheme} prefs={prefs} setPrefs={setPrefs} usage={usage} reloadUsage={loadUsage} isAdmin={isAdmin} aiMode={aiMode} setAiMode={setAiMode}/>}

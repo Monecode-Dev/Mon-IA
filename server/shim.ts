@@ -20,6 +20,8 @@ export interface CallableRequest {
   data: any; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** IP del cliente (solo para limitar a los invitados; se guarda como hash, nunca en claro). */
   ip?: string;
+  /** Cabecera Origin del navegador (solo la usa «IA en tu página web» para comprobar el dominio aprobado). */
+  origin?: string;
 }
 export interface CallableResponse { sendChunk: (chunk: unknown) => Promise<boolean> | boolean }
 export type Handler = (request: CallableRequest, response?: CallableResponse) => Promise<unknown>;

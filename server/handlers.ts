@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
@@ -28,6 +28,7 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
+import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -1330,9 +1331,15 @@ export const publicAds = onCall(async () => {
   });
   return { ads: ads.map(a => ({ id: a.id, title: a.title, text: a.text, imageUrl: a.imageUrl, url: a.url, cta: a.cta })) };
 });
+// Cada visitante cuenta una vez por anuncio y por hora, para que nadie infle las vistas o los clics.
+const adSeen = new Map<string, number>();
 export const adEvent = onCall(async request => {
   const id = str(request.data?.id, 40); const kind = request.data?.kind === "click" ? "clicks" : "views";
   if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return { ok: false };
+  const seenKey = `${ipHash(request.ip || "?")}:${id}:${kind}`; const nowMs = Date.now();
+  if ((adSeen.get(seenKey) ?? 0) > nowMs - 3_600_000) return { ok: true };
+  if (adSeen.size > 50_000) adSeen.clear();
+  adSeen.set(seenKey, nowMs);
   await db.doc(`ads/${id}`).update({ [kind]: FieldValue.increment(1) }).catch(() => undefined);
   return { ok: true };
 });
@@ -3273,3 +3280,211 @@ export async function pubChunk(id: string, n: number): Promise<Buffer | null> {
   const b = (await db.doc(`pubData/${id}_c${n}`).get()).get("b");
   return b ? (b as Buffer) : null;
 }
+
+// ───────────────────────── IA en tu página web ─────────────────────────
+// La persona pide usar Mon IA en su dominio; el administrador acepta o rechaza. Con la clave, un script en su web
+// llama a /api/siteAI. Solo responde si el navegador viene de ese dominio, y cada respuesta se cobra del plan del dueño.
+const newSiteKey = () => `mon_${randomBytes(18).toString("base64url")}`;
+function siteOut(id: string, d: FirebaseFirestore.DocumentData, admin = false) {
+  const approved = d.status === "approved";
+  return {
+    id, domain: String(d.domain ?? ""), name: String(d.name ?? ""), tools: cleanTools(d.tools), status: String(d.status ?? "pending"),
+    paused: d.paused === true, display: siteDisplay(d.display), dailyCap: Number(d.dailyCap) || 0, note: String(d.note ?? ""), reviewNote: String(d.reviewNote ?? ""),
+    createdAtMs: tsMs(d.createdAt) ?? 0, key: approved || admin ? String(d.key ?? "") : "",
+    toolLabels: cleanTools(d.tools).map(t => SITE_TOOL_LABEL[t]),
+    ...(admin ? { owner: String(d.owner ?? ""), ownerName: String(d.ownerName ?? ""), ownerEmail: String(d.ownerEmail ?? "") } : {})
+  };
+}
+async function siteUsageToday(id: string, nowMs: number): Promise<number> {
+  return Number((await db.doc(`siteAiUsage/${id}_d${dayKey(nowMs)}`).get()).data()?.calls ?? 0);
+}
+
+export const siteAiRequest = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión con Google para pedir Mon IA en tu página web.", { kind: "login_required" });
+  const domain = normalizeDomain(request.data?.domain);
+  if (!domain) throw new HttpsError("invalid-argument", "Escribe el dominio o subdominio de tu página, por ejemplo mitienda.com o blog.mitienda.com.");
+  if (/(^|\.)mon-ia-system\.vercel\.app$/.test(domain)) throw new HttpsError("invalid-argument", "Ese dominio es de Mon IA. Escribe el de tu página.");
+  const tools = cleanTools(request.data?.tools);
+  if (!tools.length) throw new HttpsError("invalid-argument", "Elige al menos una herramienta.");
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const mine = await db.collection("aiSites").where("owner", "==", uid).limit(20).get();
+  const active = mine.docs.filter(d => d.get("status") === "pending" || d.get("status") === "approved");
+  if (active.some(d => d.get("domain") === domain)) throw new HttpsError("already-exists", "Ya pediste ese dominio. Revísalo en tu lista.");
+  if (active.length >= MAX_SITES_PER_USER) throw new HttpsError("resource-exhausted", `Puedes tener hasta ${MAX_SITES_PER_USER} páginas con Mon IA.`);
+  const nowMs = Date.now(); const plan = userPlanOf(u, nowMs);
+  const limits = (await loadPlanLimits())[plan];
+  const ref = await db.collection("aiSites").add({
+    owner: uid, ownerName: str(u.displayName, 80), ownerEmail: str(u.email, 120), domain, name: str(request.data?.name, 60), tools,
+    dailyCap: normalizeSiteCap(request.data?.dailyCap, limits.messagesPerDay), note: str(request.data?.note, 300),
+    status: "pending", paused: false, display: siteDisplay(request.data?.display), key: newSiteKey(), createdAt: FieldValue.serverTimestamp()
+  });
+  return { id: ref.id };
+});
+
+export const mySiteAi = onCall(async request => {
+  const uid = requireAuth(request);
+  const snap = await db.collection("aiSites").where("owner", "==", uid).limit(20).get();
+  const nowMs = Date.now();
+  const sites = await Promise.all(snap.docs.map(async d => ({ ...siteOut(d.id, d.data()), usedToday: d.get("status") === "approved" ? await siteUsageToday(d.id, nowMs) : 0 })));
+  return { sites: sites.sort((a, b) => b.createdAtMs - a.createdAtMs) };
+});
+
+export const siteAiUpdate = onCall(async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40); const action = request.data?.action;
+  const ref = db.doc(`aiSites/${id}`); const snap = id ? await ref.get() : null;
+  if (!snap?.exists || snap.get("owner") !== uid) throw new HttpsError("not-found", "No encontramos esa página.");
+  siteCache.delete(String(snap.get("key") ?? ""));
+  if (action === "delete") { await ref.delete(); return { ok: true }; }
+  if (action === "pause" || action === "resume") { await ref.update({ paused: action === "pause" }); return { ok: true }; }
+  if (action === "rotate") { const key = newSiteKey(); await ref.update({ key }); return { ok: true, key }; }
+  if (action === "settings") {
+    const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const limits = (await loadPlanLimits())[userPlanOf(u, Date.now())];
+    const tools = cleanTools(request.data?.tools);
+    if (!tools.length) throw new HttpsError("invalid-argument", "Elige al menos una herramienta.");
+    await ref.update({ tools, display: siteDisplay(request.data?.display), dailyCap: normalizeSiteCap(request.data?.dailyCap, limits.messagesPerDay) });
+    return { ok: true };
+  }
+  throw new HttpsError("invalid-argument", "Acción no válida.");
+});
+
+export const adminSiteAi = onCall(async request => {
+  requireAdminClaim(request);
+  const snap = await db.collection("aiSites").orderBy("createdAt", "desc").limit(200).get();
+  const nowMs = Date.now();
+  return { sites: await Promise.all(snap.docs.map(async d => ({ ...siteOut(d.id, d.data(), true), usedToday: d.get("status") === "approved" ? await siteUsageToday(d.id, nowMs) : 0 }))) };
+});
+
+export const adminReviewSiteAi = onCall(async request => {
+  const admin = requireAdminClaim(request);
+  const id = str(request.data?.id, 40); const status = request.data?.status;
+  if (!id || !["approved", "rejected", "revoked"].includes(String(status))) throw new HttpsError("invalid-argument", "Decisión no válida.");
+  const ref = db.doc(`aiSites/${id}`); const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("not-found", "Esa solicitud ya no existe.");
+  siteCache.delete(String(snap.get("key") ?? ""));
+  await ref.update({ status, reviewNote: str(request.data?.note, 200), reviewedBy: admin, reviewedAt: FieldValue.serverTimestamp() });
+  await audit("siteAiReview", admin, { id, domain: snap.get("domain"), status });
+  return { ok: true };
+});
+
+const siteCache = new Map<string, { atMs: number; site: { id: string; data: FirebaseFirestore.DocumentData } | null }>();
+async function siteByKey(key: string) {
+  if (!/^mon_[A-Za-z0-9_-]{20,40}$/.test(key)) return null;
+  const hit = siteCache.get(key);
+  if (hit && Date.now() - hit.atMs < 60_000) return hit.site;
+  const snap = await db.collection("aiSites").where("key", "==", key).limit(1).get();
+  const site = snap.empty ? null : { id: snap.docs[0].id, data: snap.docs[0].data() };
+  siteCache.set(key, { atMs: Date.now(), site });
+  return site;
+}
+/** El sitio de la clave, solo si está aprobado y el navegador viene de su dominio. */
+async function siteForRequest(request: CallableRequest) {
+  const site = await siteByKey(str(request.data?.key, 60));
+  if (!site || site.data.status !== "approved") throw new HttpsError("permission-denied", "Mon IA no está activado en esta página.", { kind: "site_off" });
+  if (!originMatches(request.origin, String(site.data.domain ?? ""))) throw new HttpsError("permission-denied", "Mon IA no está activado en esta página.", { kind: "site_origin" });
+  return site;
+}
+
+/** Lo que el widget necesita para dibujarse (sin datos del dueño). */
+export const siteAiInfo = onCall(async request => {
+  const site = await siteForRequest(request);
+  return { name: String(site.data.name ?? "") || String(site.data.domain ?? ""), tools: cleanTools(site.data.tools), paused: site.data.paused === true, display: siteDisplay(site.data.display) };
+});
+
+async function reserveSiteAi(siteId: string, ip: string, cap: number, nowMs: number): Promise<"ok" | "cap" | "visitor"> {
+  const day = dayKey(nowMs);
+  const aRef = db.doc(`siteAiUsage/${siteId}_d${day}`);
+  const vRef = db.doc(`siteAiUsage/${siteId}_v${ipHash(ip || "?")}_d${day}`);
+  return db.runTransaction(async tx => {
+    const [a, v] = await Promise.all([tx.get(aRef), tx.get(vRef)]);
+    if (Number(a.data()?.calls ?? 0) >= cap) return "cap" as const;
+    if (Number(v.data()?.calls ?? 0) >= SITE_PER_VISITOR) return "visitor" as const;
+    tx.set(aRef, { siteId, day, calls: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(vRef, { siteId, day, calls: FieldValue.increment(1) }, { merge: true });
+    return "ok" as const;
+  });
+}
+async function refundSiteAi(siteId: string, ip: string, nowMs: number) {
+  const day = dayKey(nowMs);
+  await Promise.all([
+    db.doc(`siteAiUsage/${siteId}_d${day}`).set({ calls: FieldValue.increment(-1) }, { merge: true }),
+    db.doc(`siteAiUsage/${siteId}_v${ipHash(ip || "?")}_d${day}`).set({ calls: FieldValue.increment(-1) }, { merge: true })
+  ]);
+}
+
+const SITE_BUSY = "Esta función no está disponible ahora. Inténtalo más tarde.";
+export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async request => {
+  const cfg = await appConfig();
+  if (cfg.maintenance.active) throw new HttpsError("unavailable", "Mon IA está en mantenimiento. Vuelve en un rato.", { kind: "maintenance" });
+  const site = await siteForRequest(request);
+  if (site.data.paused === true) throw new HttpsError("failed-precondition", "El asistente de esta página está en pausa por ahora.", { kind: "site_paused" });
+  const tool: SiteTool | null = isSiteTool(request.data?.tool) ? request.data.tool : null;
+  if (!tool || !cleanTools(site.data.tools).includes(tool)) throw new HttpsError("invalid-argument", "Esa herramienta no está activada en esta página.");
+  const nowMs = Date.now(); const owner = String(site.data.owner);
+  const u = (await db.doc(`users/${owner}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Mon IA no está activado en esta página.", { kind: "site_off" });
+  const plan = userPlanOf(u, nowMs);
+  const usageUid = familyUsageUid(owner, u, nowMs);
+  const access = resolveAccess({ isAdmin: await isAdminUid(owner), unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  const ip = request.ip ?? "";
+  const slot = await reserveSiteAi(site.id, ip, normalizeSiteCap(site.data.dailyCap, access.limits.messagesPerDay), nowMs);
+  if (slot !== "ok") throw new HttpsError("resource-exhausted", slot === "cap"
+    ? "El asistente de esta página ya respondió todo lo de hoy. Vuelve mañana."
+    : "Ya usaste todas tus respuestas de hoy en esta página. Vuelve mañana.", { kind: "site_limit" });
+  const refundSlot = () => refundSiteAi(site.id, ip, nowMs).catch(() => undefined);
+
+  if (tool === "pics") {
+    if (!cfg.images.enabled) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "feature_off" }); }
+    const cf = await cfConfig();
+    if (!cf) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "images_unconfigured" }); }
+    const prompt = cleanPrompt(request.data?.prompt);
+    if (prompt.length < 3) { await refundSlot(); throw new HttpsError("invalid-argument", "Describe la imagen que quieres (al menos unas palabras)."); }
+    const perDay = Math.max(0, Number(access.limits.imagesPerDay ?? 0));
+    const day = dayKey(nowMs);
+    const uRef = db.doc(`userUsage/${usageUid}_img${day}`); const gRef = db.doc(`imageUsage/d${day}`);
+    const got = await db.runTransaction(async tx => {
+      const [a, b] = await Promise.all([tx.get(uRef), tx.get(gRef)]);
+      if (Number(a.data()?.images ?? 0) >= perDay) return "user";
+      if (Number(b.data()?.images ?? 0) >= cfg.images.perDayGlobal) return "global";
+      tx.set(uRef, { uid: usageUid, day, images: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(gRef, { day, images: FieldValue.increment(1) }, { merge: true });
+      return "ok";
+    });
+    if (got !== "ok") { await refundSlot(); throw new HttpsError("resource-exhausted", "Las imágenes de esta página se acabaron por hoy. Vuelve mañana.", { kind: "image_limit" }); }
+    try {
+      const settings = await imageSettings();
+      const r = await runImageChain(settings.chains.create, "create", { prompt }, cf, { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 50_000, perAttemptMs: 35_000 });
+      await recordImageAttempts(r.attempts);
+      return { image: r.image };
+    } catch (e) {
+      await Promise.all([uRef.set({ images: FieldValue.increment(-1) }, { merge: true }), gRef.set({ images: FieldValue.increment(-1) }, { merge: true }), refundSlot()]).catch(() => undefined);
+      if (e instanceof ChainError) { await recordImageAttempts(e.attempts); if (e.rejected) throw new HttpsError("invalid-argument", "No se pudo crear esa imagen. Prueba describiéndola de otra forma."); }
+      console.error("siteAI pics", e);
+      throw new HttpsError("unavailable", "No se pudo crear la imagen ahora. Inténtalo de nuevo en un momento.");
+    }
+  }
+
+  let messages;
+  try { messages = parseSiteMessages(request.data?.messages, access.limits.maxInputChars); }
+  catch (e) { await refundSlot(); if (e instanceof SiteInputError) throw new HttpsError("invalid-argument", e.message); throw e; }
+  const reserved = await reserveUserMessage(owner, access.limits, nowMs, access.unlimited, usageUid);
+  if (!reserved.ok) { await refundSlot(); throw new HttpsError("resource-exhausted", "El asistente de esta página ya respondió todo lo de hoy. Vuelve más tarde.", { kind: "site_owner_limit" }); }
+  const planModels = modelsForPlan(access.plan).filter(m => isAppAiModel(m, modelsForPlan(access.plan)));
+  const preferred = tool === "code" ? planModels.find(m => /code/i.test(m)) : undefined;
+  const model = preferred ?? (planModels.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : planModels[0] ?? DEFAULT_MODEL);
+  try {
+    const r = await runRoutes({
+      model, maxTokens: Math.min(tool === "code" ? 3000 : 1200, access.limits.maxOutputTokens || 1200),
+      messages: [{ role: "system", content: siteSystemPrompt(tool, String(site.data.name ?? ""), String(site.data.domain ?? "")) }, ...messages],
+      fallbackModels: planModels
+    });
+    return { text: r.answer };
+  } catch (e) {
+    await Promise.all([refundUserMessage(owner, nowMs, usageUid), refundSlot()]).catch(() => undefined);
+    console.error("siteAI", e instanceof Error ? e.message : e);
+    throw new HttpsError("unavailable", "El asistente no pudo responder ahora. Inténtalo de nuevo en un momento.");
+  }
+});

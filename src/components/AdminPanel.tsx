@@ -9,6 +9,7 @@ import AppConfig from "./admin/AppConfig";
 import MonLocalAdmin from "./admin/MonLocalAdmin";
 import AppsAdmin from "./admin/AppsAdmin";
 import PublicationsView from "./PublicationsView";
+import SiteAI from "./SiteAI";
 import MonPicsAdmin from "./admin/MonPicsAdmin";
 import PresentationAdmin from "./admin/PresentationAdmin";
 import NoticesAdmin from "./admin/NoticesAdmin";
@@ -25,8 +26,8 @@ import { ALL_MODELS, PLANS } from "../lib/plans";
 import { STATUS_LABEL, safeUrl, splitList, toGame, useGames } from "../lib/games";
 import type { Game, GameStatus, ManualPaymentRequest, ProviderDoc, Route, UserProfile } from "../lib/types";
 
-export type AdminTab = "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
-const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"]];
+export type AdminTab = "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "siteai" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
+const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"], ["siteai", "IA en páginas web"]];
 
 export default function AdminPanel({ onClose, initialTab }: { onClose: () => void; initialTab?: AdminTab }) {
   const [tab, setTab] = useState<AdminTab>(initialTab ?? "manual");
@@ -40,7 +41,7 @@ export default function AdminPanel({ onClose, initialTab }: { onClose: () => voi
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "tab active" : "tab"} onClick={() => setTab(k)}>{l}</button>)}</div>
       <div className="modal-body view-anim-soft" key={tab}>
         {tab === "search" && <AdminSearch onOpenChat={openChat} onOpenUserChats={openUserChats} onGo={setTab}/>}
-        {tab === "manual" && <Manual/>}{tab === "config" && <AppConfig/>}{tab === "notices" && <NoticesAdmin/>}{tab === "support" && <SupportAdmin onOpenChat={openChat}/>}{tab === "presentation" && <PresentationAdmin/>}{tab === "apps" && <AppsAdmin/>}{tab === "pubs" && <PublicationsView signedIn isAdmin onLogin={() => undefined}/>}
+        {tab === "manual" && <Manual/>}{tab === "config" && <AppConfig/>}{tab === "notices" && <NoticesAdmin/>}{tab === "support" && <SupportAdmin onOpenChat={openChat}/>}{tab === "presentation" && <PresentationAdmin/>}{tab === "apps" && <AppsAdmin/>}{tab === "pubs" && <PublicationsView signedIn isAdmin onLogin={() => undefined}/>}{tab === "siteai" && <SiteAI admin signedIn onLogin={() => undefined}/>}
         {tab === "knowledge" && <Encyclopedia/>}
         {tab === "chats" && <Operator target={target} setTarget={setTarget} chatsOf={chatsOf} setChatsOf={setChatsOf}/>}
         {tab === "usage" && <UsageAdmin onOpenUserChats={openUserChats}/>}
