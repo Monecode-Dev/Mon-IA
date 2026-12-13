@@ -118,4 +118,4 @@ export function describeCheck(r: CheckReport): string {
   ].filter(Boolean).join("\n").slice(0, 3500);
 }
 /** ¿La prueba encontró algo que corregir? */
-export const checkFailed = (r: CheckReport) => r.timedOut || r.logs.some(l => l.type === "error") || !!r.open?.blank && !!r.after?.blank || !!r.lint?.length;
+export const checkFailed = (r: CheckReport) => r.timedOut || r.logs.some(l => l.type === "error") || !!r.open?.blank && !!r.after?.blank || !!r.lint?.some(i => !i.startsWith("Aviso:"));
