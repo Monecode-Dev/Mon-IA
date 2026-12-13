@@ -98,6 +98,18 @@ describe("conectores en el chat", () => {
     expect(seen.filter(s => s.url === "https://api.github.com/repos/ana/app/issues").length).toBe(1);
     expect((await db.doc(`users/ana/chats/${chatId}/messages/${r.messageId}`).get()).data()!.connectorActions[0].status).toBe("done");
   });
+  it("una acción que se quedó «en curso» por un corte se puede reintentar pasado un rato", async () => {
+    fake('{"calls":[{"c":"github","a":"create_issue","p":{"repo":"ana/app","title":"Otra cosa","body":"x"}}]}');
+    const chatId = newChatId();
+    const r = await h.chat(as("ana", { action: "send", chatId, newChat: true, text: "Crea un issue en GitHub en ana/app: Otra cosa", model: "Mon-5.5" }), sink) as { messageId: string };
+    const ref = db.doc(`users/ana/chats/${chatId}/messages/${r.messageId}`);
+    const list = (await ref.get()).data()!.connectorActions;
+    await ref.update({ connectorActions: [{ ...list[0], status: "running", runningAt: Date.now() }] });
+    await expect(h.connectorRun(as("ana", { from: { chatId, messageId: r.messageId, index: 0 } }))).rejects.toThrow("se está haciendo");
+    await ref.update({ connectorActions: [{ ...list[0], status: "running", runningAt: Date.now() - 7 * 60_000 }] });
+    const again = await h.connectorRun(as("ana", { from: { chatId, messageId: r.messageId, index: 0 } })) as { result: string };
+    expect(again.result).toContain("#12");
+  });
   it("desconectar borra la credencial", async () => {
     await h.connectorDisconnect(as("ana", { id: "github" }));
     expect((await db.doc("connectorTokens/ana__github").get()).exists).toBe(false);

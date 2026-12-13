@@ -3742,11 +3742,13 @@ export const connectorRun = onCall({ timeoutSeconds: 60 }, async request => {
     const ref = db.doc(`users/${uid}/chats/${chatId}/messages/${messageId}`);
     // Se marca como «en curso» dentro de una transacción para que un doble toque no la haga dos veces.
     const act = await db.runTransaction(async t => {
-      const m = await t.get(ref); const list = (m.data()?.connectorActions ?? []) as { c: string; a: string; p: Record<string, string>; status?: string }[];
+      const m = await t.get(ref); const list = (m.data()?.connectorActions ?? []) as { c: string; a: string; p: Record<string, string>; status?: string; runningAt?: number }[];
       const x = list[index];
       if (!x) throw new HttpsError("not-found", "No encontré esa acción.");
-      if (x.status && x.status !== "failed") throw new HttpsError("already-exists", x.status === "done" ? "Esa acción ya se hizo." : "Esa acción ya se está haciendo.");
-      list[index] = { ...x, status: "running" }; t.update(ref, { connectorActions: list });
+      // «En curso» de hace más de 6 min = la función se cortó (máx. 5 min): se deja reintentar.
+      const stale = x.status === "running" && Date.now() - Number(x.runningAt ?? 0) > CONNECTOR_STALE_MS;
+      if (x.status && x.status !== "failed" && !stale) throw new HttpsError("already-exists", x.status === "done" ? "Esa acción ya se hizo." : "Esa acción ya se está haciendo.");
+      list[index] = { ...x, status: "running", runningAt: Date.now() }; t.update(ref, { connectorActions: list });
       return x;
     });
     const def = connectorById(act.c); const action = def?.actions.find(a => a.id === act.a);
@@ -3770,6 +3772,8 @@ export const connectorRun = onCall({ timeoutSeconds: 60 }, async request => {
   if (!cp.ok) throw new HttpsError("invalid-argument", cp.message);
   return { result: await runConnector(uid, def, action.id, cp.params, tz) };
 });
+
+export const CONNECTOR_STALE_MS = 6 * 60_000;
 
 /** Chat: decide si el mensaje necesita las cuentas conectadas, trae los datos y prepara las acciones que cambian algo. */
 async function connectorsForChat(uid: string, text: string, model: string, fallbackModels: string[], tz: string, nowMs: number, onStatus?: (s: string) => unknown): Promise<{ context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] }> {

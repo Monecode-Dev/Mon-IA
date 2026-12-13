@@ -412,13 +412,17 @@ function ConnectorCards({ chatId, messageId, actions }: { chatId: string; messag
     finally { setBusy(null); }
   };
   return <div className="connector-cards">{actions.map((a, i) => {
-    const l = local[i]; const done = a.status === "done" || l?.ok; const failed = !done && (l ? !l.ok : a.status === "failed");
+    const l = local[i]; const done = a.status === "done" || l?.ok;
+    // Si quedó «en curso» más de 6 min, el servidor se cortó: se puede reintentar, avisando que revise antes.
+    const stale = a.status === "running" && !l && Date.now() - (a.runningAt ?? 0) > 6 * 60_000;
+    const running = a.status === "running" && !stale && !l;
+    const failed = !done && (l ? !l.ok : a.status === "failed" || stale);
     return <div key={i} className={`connector-card${done ? " done" : failed ? " failed" : ""}`}>
       <div className="connector-card-head"><Plug size={14}/> <b>{a.name}</b> · {a.label}</div>
       <p>{a.summary}</p>
       {done ? <p className="tiny ok-text">✓ {l?.text ?? a.result ?? "Hecho."}</p>
-        : <>{failed && <p className="tiny error-text">{l?.text ?? a.error ?? "No se pudo hacer."}</p>}
-          <div className="row"><button className="primary small" disabled={busy !== null || a.status === "running"} onClick={() => void run(i)}>{busy === i || a.status === "running" ? "Haciéndolo…" : failed ? "Reintentar" : "Confirmar"}</button>
+        : <>{failed && <p className="tiny error-text">{l?.text ?? (stale ? "No terminó. Revisa si se hizo antes de reintentar." : a.error ?? "No se pudo hacer.")}</p>}
+          <div className="row"><button className="primary small" disabled={busy !== null || running} onClick={() => void run(i)}>{busy === i || running ? "Haciéndolo…" : failed ? "Reintentar" : "Confirmar"}</button>
           <span className="tiny muted">No se hace nada hasta que confirmes.</span></div></>}
     </div>;
   })}</div>;

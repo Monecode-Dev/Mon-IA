@@ -35,6 +35,8 @@ export function cooldownKey(modelId: string): string {
 export function cooldownMsFor(cls: ErrorClass, status: number, retryAfterSec?: number): number {
   if (cls === "quota") return Math.min(Math.max(retryAfterSec ?? 60, 5), 3600) * 1000;
   if (cls === "retryable") return 30_000;
+  // 404 = el proveedor retiró o renombró el modelo: se pausa 6 h para no gastar tiempo en cada mensaje (el panel muestra el error).
+  if (status === 404) return 6 * 3600_000;
   return status === 0 ? 15_000 : 0;
 }
 
