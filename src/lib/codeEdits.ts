@@ -93,7 +93,8 @@ export interface Probe {
   overflowX: boolean; blank: boolean; clicked: string;
 }
 export interface CheckLog { type: "error" | "warn" | "log"; msg: string }
-export interface CheckReport { logs: CheckLog[]; open?: Probe; after?: Probe; shots: { src: string; caption: string }[]; timedOut: boolean }
+export interface CheckReport { logs: CheckLog[]; open?: Probe; after?: Probe; shots: { src: string; caption: string }[]; timedOut: boolean;
+  /** Problemas de la revisión estática (elementos o archivos que faltan, código a medias). */ static?: string[] }
 
 /** Resume la prueba automática en texto para la IA (corto: cuida la cuota del plan gratis). */
 export function describeCheck(r: CheckReport): string {
@@ -109,8 +110,9 @@ export function describeCheck(r: CheckReport): string {
     `- Después de ${r.after?.clicked || "tocar la pantalla"} y pulsar Enter, Espacio y flechas: ${probe(r.after)}.`,
     errs.length ? `- Errores (${errs.length}):\n${errs.slice(0, 8).map(e => `  · ${e}`).join("\n")}` : "- Sin errores en la consola.",
     warns.length ? `- Advertencias: ${warns.slice(0, 3).join(" | ")}` : "",
-    r.timedOut ? "- La prueba se cortó por tiempo: puede haber un bucle infinito o algo muy lento." : ""
+    r.timedOut ? "- La prueba se cortó por tiempo: puede haber un bucle infinito o algo muy lento." : "",
+    r.static?.length ? `- Revisión del código (${r.static.length}):\n${r.static.slice(0, 8).map(e => `  · ${e}`).join("\n")}` : ""
   ].filter(Boolean).join("\n").slice(0, 3500);
 }
 /** ¿La prueba encontró algo que corregir? */
-export const checkFailed = (r: CheckReport) => r.timedOut || r.logs.some(l => l.type === "error") || !!r.open?.blank && !!r.after?.blank;
+export const checkFailed = (r: CheckReport) => r.timedOut || !!r.static?.some(i => !i.startsWith("Aviso:")) || r.logs.some(l => l.type === "error") || !!r.open?.blank && !!r.after?.blank;

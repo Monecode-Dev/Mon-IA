@@ -15,6 +15,15 @@ export const CODE_WORKFLOW = `## Cómo trabajas (como un programador profesional
   Puedes poner varios pares BUSCAR/FIN en el mismo bloque. Para archivos nuevos o cambios de más de la mitad del archivo, entrégalo COMPLETO con \`\`\`lenguaje:ruta.
 - Cuando te pasen un «Informe de la prueba automática», arregla primero los errores que muestra, explicando la causa en una línea.
 - La vista previa es un iframe aislado: localStorage y sessionStorage pueden fallar; úsalos siempre dentro de try/catch. No uses alert() para el juego (usa mensajes en la página).
+- Piensa antes de escribir: qué archivos tocas, qué funciones y elementos necesitas y cómo se conectan. Escribe el código COMPLETO: nunca «...», «resto del código», «TODO» ni funciones vacías por rellenar.
+- Antes de entregar, repasa tu propio código como un revisor exigente:
+  1. Cada getElementById/querySelector apunta a un elemento que existe (o que tu código crea antes).
+  2. Cada función, variable y clase que usas está definida y escrita igual (mayúsculas incluidas).
+  3. Cada archivo que enlazas (script, CSS, imagen) existe en el proyecto con esa misma ruta.
+  4. Los bloques BUSCAR copian el texto ACTUAL al pie de la letra; si dudas, entrega el archivo completo.
+  5. Reiniciar deja todo como al principio (puntos, vidas, enemigos, temporizadores e intervalos).
+  6. Funciona con teclado y con el dedo, y se ve bien en celular.
+  7. Se cumple TODO lo que pidió la persona y los requisitos del plan, uno por uno.
 - Termina SIEMPRE con «## Comprobación»: 2 o 3 cosas concretas que la persona puede probar.
 
 ## Calidad en juegos
@@ -35,14 +44,28 @@ Responde exactamente con:
 Una o dos frases: qué vas a construir, cómo se juega o se usa, y su estilo visual.
 ## Plan
 Una lista numerada de 2 a 5 pasos. Cada paso debe dejar el proyecto FUNCIONANDO y se pueda ver en la vista previa
-(paso 1: la base que ya se ve y se mueve; los siguientes: añadir mecánicas, pantallas, sonido y pulido). Cada paso en una línea.`;
+(paso 1: la base que ya se ve y se mueve; los siguientes: añadir mecánicas, pantallas, sonido y pulido). Cada paso en una línea.
+## Requisitos
+Una lista con guiones de 3 a 8 cosas concretas y comprobables que el resultado DEBE cumplir (sale de la petición:
+controles, pantallas, reglas, datos, estilo). Ejemplo: «- Botón Reiniciar en la pantalla final que vuelve a 3 vidas».`;
 
-export interface CodeTask { phase: "plan" | "step" | "single"; plan: string; step: number; total: number; report: string }
+/** Fase de revisión: un revisor exigente compara el código con la petición y corrige lo que falte o falle. */
+export const CODE_REVIEW_PHASE = `AHORA ERES EL REVISOR. El proyecto ya está construido. No añadas funciones nuevas ni cambies el estilo.
+Revisa los archivos actuales línea por línea contra la petición, los requisitos y el informe de la prueba:
+- ¿Falta algo que se pidió o algún requisito? ¿Hay botones o pantallas que no hacen nada?
+- ¿Hay elementos que el código busca y no existen, funciones sin definir, variables mal escritas o archivos que no están?
+- ¿Reiniciar deja todo como al principio? ¿Funciona con teclado y con el dedo? ¿Se sale algo en celular?
+- ¿Hay código a medias, «...», TODO o partes cortadas?
+Si todo está bien, responde solo con la línea «SIN CAMBIOS» y una frase de por qué.
+Si encuentras fallos, di cada uno en una línea («Fallo: …») y corrígelos con bloques \`\`\`editar (o el archivo completo si es más fácil).
+Corrige SOLO fallos reales: no reescribas lo que funciona.`;
+
+export interface CodeTask { phase: "plan" | "step" | "review" | "single"; plan: string; step: number; total: number; report: string }
 
 /** Lee y limpia los datos de la fase que manda el navegador. */
 export function readCodeTask(data: Record<string, unknown> | undefined): CodeTask {
   const s = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-  const phase = data?.phase === "plan" || data?.phase === "step" ? data.phase : "single";
+  const phase = data?.phase === "plan" || data?.phase === "step" || data?.phase === "review" ? data.phase : "single";
   const total = Math.min(6, Math.max(1, Math.round(Number(data?.total) || 1)));
   const step = Math.min(total, Math.max(1, Math.round(Number(data?.step) || 1)));
   return { phase, plan: s(data?.plan, 3000), step, total, report: s(data?.report, 3500) };
@@ -52,13 +75,16 @@ export function readCodeTask(data: Record<string, unknown> | undefined): CodeTas
 export function codeTaskText(task: CodeTask, instruction: string): string {
   if (task.phase === "plan") return `Petición: ${instruction}`;
   const report = task.report ? `\n\n${task.report}` : "";
+  if (task.phase === "review") {
+    return `Petición original: ${instruction}${task.plan ? `\n\nPlan y requisitos:\n${task.plan}` : ""}\n\nRevisa el proyecto terminado y corrige solo los fallos reales.${report}`;
+  }
   if (task.phase === "step") {
     const last = task.step >= task.total;
-    return `Petición original: ${instruction}\n\nPlan acordado:\n${task.plan}\n\nAhora haz SOLO el paso ${task.step} de ${task.total}${last ? " (el último: deja todo terminado, pulido y sin errores)" : ""}. `
+    return `Petición original: ${instruction}\n\nPlan acordado:\n${task.plan}\n\nAhora haz SOLO el paso ${task.step} de ${task.total}${last ? " (el último: deja todo terminado, pulido, sin errores y cumpliendo cada requisito)" : ""}. `
       + `No adelantes pasos siguientes, pero el proyecto debe quedar funcionando al terminar este paso.${report}`;
   }
   return `Petición: ${instruction}${report}`;
 }
 
 /** Tokens de salida: el plan es corto; construir necesita espacio. */
-export const codeMaxTokens = (task: CodeTask, effortTokens: number) => (task.phase === "plan" ? 1200 : Math.max(effortTokens, 4096));
+export const codeMaxTokens = (task: CodeTask, effortTokens: number) => (task.phase === "plan" ? 1600 : Math.max(effortTokens, 4096));
