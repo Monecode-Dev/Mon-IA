@@ -26,6 +26,7 @@ import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cl
 import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
+import { PLAN_SYSTEM, SCENE_SYSTEM, SOUND_SYSTEM, cleanSceneCode, cleanSeconds, maxSceneCalls, parsePlan, planPrompt, sceneCodeProblem, sceneCountFor, scenePrompt, singlePlan, soundPrompt, videoCost, type VideoPlan } from "./videoKit.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
@@ -1136,14 +1137,14 @@ La música es de fondo y bien hecha, como la de un tráiler o un comercial: 2 a 
 Los efectos siguen lo que pasa en la escena, en el momento en que pasa. Tipos: whoosh (movimiento rápido), boom (golpe o explosión), thunder (trueno), rumble (temblor grave), hum (motor o nave), wind (viento), rain (lluvia), waves (mar o agua), splash (algo cae al agua), fire (fuego), sparkle (magia o brillos), birds (pájaros), laser, pop, click, step (pasos), rise (algo que sube o crece), chime (campanita de logro). Usa entre 2 y 8 efectos, con sonidos de ambiente largos (viento, lluvia, mar, motor) y golpes cortos en los momentos clave.
 ${MUSIC_GUIDE}`;
 const SFX_TYPES = ["whoosh", "boom", "explosion", "thunder", "rumble", "hum", "engine", "wind", "rain", "waves", "water", "splash", "crackle", "fire", "sparkle", "magic", "chirp", "birds", "laser", "pop", "click", "step", "rise", "chime", "ding"];
-function parseSoundtrack(a: string) {
+function parseSoundtrack(a: string, seconds = 8) {
   const t = cleanAnswer(a); const i = t.indexOf("{"); const j = t.lastIndexOf("}");
   if (i < 0 || j <= i) return null;
   try {
     const o = JSON.parse(t.slice(i, j + 1)) as { music?: unknown; sfx?: unknown };
     const music = o.music ? parseScore(JSON.stringify(o.music)) : null;
-    const sfx = (Array.isArray(o.sfx) ? o.sfx : []).slice(0, 16).map((x: { t?: unknown; d?: unknown; type?: unknown; vol?: unknown }) => ({
-      t: Math.min(8, Math.max(0, Number(x?.t) || 0)), d: Math.min(8, Math.max(0.05, Number(x?.d) || 0.5)),
+    const sfx = (Array.isArray(o.sfx) ? o.sfx : []).slice(0, seconds > 8 ? 60 : 16).map((x: { t?: unknown; d?: unknown; type?: unknown; vol?: unknown }) => ({
+      t: Math.min(seconds, Math.max(0, Number(x?.t) || 0)), d: Math.min(Math.max(8, seconds / 4), Math.max(0.05, Number(x?.d) || 0.5)),
       type: SFX_TYPES.includes(String(x?.type)) ? String(x.type) : "", vol: Math.min(1, Math.max(0.05, Number(x?.vol) || 0.6))
     })).filter(x => x.type);
     if (!music && !sfx.length) return null;
@@ -1215,6 +1216,111 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", `${label} no respondió ahora. No se gastó tu mensaje.`);
   }
+});
+
+// ---------- Mon Videos por escenas (hasta 3 minutos) ----------
+// 1) plan: cobra según la duración, escribe el guion y abre un trabajo; 2) scene: dibuja una escena (sin cobrar de nuevo);
+// 3) sound: música y efectos de todo el video. El trabajo limita cuántas escenas y correcciones se pueden pedir.
+const VIDEO_JOB_MS = 2 * 60 * 60 * 1000;
+const withDeadline = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new HttpsError("unavailable", "La escena tardó demasiado.")), ms))]);
+async function videoRoutes(plan: string) {
+  const tools3d = (await mediaSettings()).tools.model3d;
+  return (msgs: ChatMsg[], maxTokens: number) => ({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens, messages: msgs, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
+}
+async function videoAccess(request: CallableRequest, uid: string) {
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para usar Mon Videos.", { kind: "login_required" });
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlanOf(u, nowMs), planLimits: (await loadPlanLimits())[userPlanOf(u, nowMs)] });
+  return { u, access, nowMs, usageUid: familyUsageUid(uid, u, nowMs) };
+}
+type VideoJob = { uid: string; seconds: number; vertical: boolean; prompt: string; plan: VideoPlan; calls: number; maxCalls: number; sound: boolean; expiresAtMs: number };
+async function takeJobCall(uid: string, jobId: string, what: "scene" | "sound"): Promise<VideoJob> {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(jobId)) throw new HttpsError("invalid-argument", "Ese video ya no existe. Créalo de nuevo.");
+  const ref = db.doc(`studioJobs/${jobId}`);
+  return db.runTransaction(async tx => {
+    const snap = await tx.get(ref); const j = snap.data() as VideoJob | undefined;
+    if (!j || j.uid !== uid) throw new HttpsError("not-found", "Ese video ya no existe. Créalo de nuevo.");
+    if (Date.now() > j.expiresAtMs) throw new HttpsError("failed-precondition", "Pasó demasiado tiempo. Crea el video de nuevo.");
+    if (what === "sound") { if (j.sound) throw new HttpsError("resource-exhausted", "El sonido de este video ya se creó."); tx.update(ref, { sound: true }); }
+    else { if (j.calls >= j.maxCalls) throw new HttpsError("resource-exhausted", "Este video ya usó todas sus escenas. Crea uno nuevo."); tx.update(ref, { calls: FieldValue.increment(1) }); }
+    return j;
+  });
+}
+export const studioVideo = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async request => {
+  const uid = requireAuth(request);
+  const phase = String(request.data?.phase ?? "");
+  const { access, nowMs, usageUid } = await videoAccess(request, uid);
+  const route = await videoRoutes(access.plan);
+  const maxTokens = Math.min(6500, Math.max(3500, access.limits.maxOutputTokens));
+
+  if (phase === "plan") {
+    const prompt = cleanMediaPrompt(request.data?.prompt);
+    if (!prompt) throw new HttpsError("invalid-argument", "Describe el video que quieres.");
+    const seconds = cleanSeconds(request.data?.seconds);
+    const vertical = request.data?.vertical === true;
+    const previous = str(request.data?.previous, 8000);
+    const count = sceneCountFor(seconds); const cost = videoCost(seconds);
+    let reserved = 0; let last: Awaited<ReturnType<typeof reserveUserMessage>> | null = null;
+    const refundAll = async () => { for (let i = 0; i < reserved; i++) await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined); };
+    for (let i = 0; i < cost; i++) {
+      const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+      if (!r.ok) { await refundAll(); throw new HttpsError("resource-exhausted", cost > 1 ? `Un video de ${seconds / 60} minutos necesita ${cost} mensajes y ya no te alcanzan por ahora.` : "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null }); }
+      reserved++; last = r;
+    }
+    try {
+      let plan: VideoPlan | null = null;
+      if (count === 1 && !previous) plan = singlePlan(prompt, seconds);
+      else {
+        const messages: ChatMsg[] = [{ role: "system", content: PLAN_SYSTEM }, { role: "user", content: planPrompt(prompt, seconds, count, vertical, previous || undefined) }];
+        for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+          const { answer } = await withDeadline(runRoutes(route(messages, 3500)), 50_000);
+          plan = parsePlan(answer, seconds, count, prompt);
+        }
+      }
+      if (!plan) throw new HttpsError("unavailable", "No se pudo escribir el guion del video. Prueba con otra descripción. No se gastó tu mensaje.");
+      const ref = db.collection("studioJobs").doc();
+      const job: VideoJob = { uid, seconds, vertical, prompt, plan, calls: 0, maxCalls: maxSceneCalls(plan.scenes.length), sound: false, expiresAtMs: Date.now() + VIDEO_JOB_MS };
+      await ref.set({ ...job, createdAt: FieldValue.serverTimestamp() });
+      return { jobId: ref.id, plan, seconds, cost, ...(last ? { usage: usageSummary(access.limits, last.day, last.month, access.unlimited, nowMs) } : {}) };
+    } catch (e) {
+      await refundAll();
+      if (e instanceof HttpsError) throw e;
+      throw new HttpsError("unavailable", "Mon Videos no respondió ahora. No se gastó tu mensaje.");
+    }
+  }
+
+  const jobId = str(request.data?.jobId, 40);
+  if (phase === "scene") {
+    const index = Number(request.data?.index);
+    const fixCode = str(request.data?.fixCode, 16000); const problem = str(request.data?.problem, 300);
+    const editPrevious = str(request.data?.previous, 16000);
+    const job = await takeJobCall(uid, jobId, "scene");
+    if (!Number.isInteger(index) || index < 0 || index >= job.plan.scenes.length) throw new HttpsError("invalid-argument", "Esa escena no existe.");
+    const fix = fixCode && problem ? { code: fixCode, problem } : editPrevious ? { code: editPrevious, problem: "la persona pidió cambios en el video; aplícalos a esta escena según el guion" } : undefined;
+    const messages: ChatMsg[] = [{ role: "system", content: SCENE_SYSTEM }, { role: "user", content: scenePrompt(job.plan, index, job.vertical, job.prompt, fix) }];
+    const started = Date.now(); let lastProblem = "";
+    for (let attempt = 0; attempt < 2 && Date.now() - started < 30_000; attempt++) {
+      const { answer } = await withDeadline(runRoutes(route(messages, maxTokens)), 52_000 - (Date.now() - started));
+      const code = cleanSceneCode(answer);
+      lastProblem = sceneCodeProblem(code);
+      if (!lastProblem) return { code };
+      messages.push({ role: "assistant", content: answer.slice(0, 12000) }, { role: "user", content: `Ese código no sirve (${lastProblem}). Devuelve SOLO el cuerpo de la función, completo y correcto.` });
+    }
+    throw new HttpsError("unavailable", "No se pudo dibujar esta escena.", { kind: "scene_failed", problem: lastProblem });
+  }
+
+  if (phase === "sound") {
+    const job = await takeJobCall(uid, jobId, "sound");
+    const messages: ChatMsg[] = [{ role: "system", content: `${SOUND_SYSTEM}\n${MUSIC_GUIDE}` }, { role: "user", content: soundPrompt(job.plan, job.prompt, job.seconds) }];
+    try {
+      const { answer } = await withDeadline(runRoutes(route(messages, 5000)), 50_000);
+      return { sound: parseSoundtrack(answer, job.seconds) };
+    } catch { return { sound: null }; }
+  }
+  throw new HttpsError("invalid-argument", "Paso no válido.");
 });
 
 // ---------- Investigación en internet con fuentes (/investigar) ----------

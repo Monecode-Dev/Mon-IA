@@ -45,6 +45,7 @@ export interface SiteAi { id: string; domain: string; name: string; tools: SiteT
 export type AppCategory = "juego" | "app" | "web";
 /** Una publicación de la galería (sin datos de quien la publicó, salvo su nombre). */
 export interface PubItem { id: string; title: string; ownerName: string; at: number; cat?: AppCategory; v?: boolean; size?: number; mime?: string; mine: boolean; owner?: string; reports?: number; hidden?: boolean }
+export type VideoPlan = { title: string; style: string; characters: string; scenes: { d: number; desc: string; tr: "fade" | "black" | "white" | "cut" }[] };
 export type Score = { title: string; bpm: number; bars: number; tracks: { instrument: string; volume: number; loop: number; notes: number[][] }[] };
 export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit" | "image" | "remix"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
 export type VideoProvider = "veo" | "fal" | "runway";
@@ -62,6 +63,9 @@ export const call = {
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
   studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean; scene?: string } = {}) => post<{ code?: string; score?: Score; sound?: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
+  studioVideoPlan: (prompt: string, seconds: number, vertical: boolean, previous?: string) => post<{ jobId: string; plan: VideoPlan; seconds: number; cost: number; usage?: UsageSummary }>("studioVideo", { phase: "plan", prompt, seconds, vertical, ...(previous ? { previous } : {}) }),
+  studioVideoScene: (jobId: string, index: number, extra: { fixCode?: string; problem?: string; previous?: string } = {}) => post<{ code: string }>("studioVideo", { phase: "scene", jobId, index, ...extra }),
+  studioVideoSound: (jobId: string) => post<{ sound: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null }>("studioVideo", { phase: "sound", jobId }),
   model3d: (prompt: string, previous?: string, image?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous, ...(image ? { image } : {}) }),
   judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),
   research: (question: string) => post<ResearchResult>("research", { question }),

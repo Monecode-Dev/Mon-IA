@@ -1,35 +1,5 @@
 import type { Score } from "./api";
 
-/** Página aislada que dibuja la escena. Corre en un iframe sin acceso a Mon IA.
- *  Con relay=false la graba ella misma (sin sonido). Con relay=true envía cada cuadro a la app, que lo graba junto con el sonido. */
-export function videoRecorderHtml(code: string, W: number, H: number, seconds: number, relay = false) {
-  const safe = JSON.stringify(code).replace(/</g, "\\u003c");
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100%;height:100%;object-fit:contain;display:block}</style></head><body><canvas id="c" width="${W}" height="${H}"></canvas><script>
-const W=${W},H=${H},SECS=${seconds},FPS=30,RELAY=${relay ? "true" : "false"};const c=document.getElementById("c");const ctx=c.getContext("2d");
-const rand=n=>{const x=Math.sin((n|0)*12.9898+78.233)*43758.5453;return x-Math.floor(x)};
-const send=m=>parent.postMessage(Object.assign({monStudio:1},m),"*");
-let draw;try{draw=new Function("ctx","t","W","H","rand",${safe});}catch(e){send({type:"error",message:String(e&&e.message||e)});}
-let fails=0;const frame=t=>{try{ctx.save();draw(ctx,t,W,H,rand);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}};
-if(draw&&RELAY){frame(0);let started=false;
-const push=()=>{createImageBitmap(c).then(b=>parent.postMessage({monStudio:1,type:"frame",bmp:b},"*",[b])).catch(()=>{})};
-window.addEventListener("message",e=>{if(e.source!==parent||!e.data||e.data.monStudio!==1||e.data.type!=="go"||started)return;started=true;
-const t0=performance.now();let last=-1;const iv=setInterval(()=>{const t=(performance.now()-t0)/1000;
-if(t>=SECS){frame(SECS);push();clearInterval(iv);setTimeout(()=>send({type:"end",bad:fails>FPS*SECS*0.5}),150);return;}
-frame(t);push();const s=Math.floor(t);if(s!==last){last=s;send({type:"progress",t:s})}},1000/FPS);});
-send({type:"ready"});}
-else if(draw){frame(0);
-const types=["video/mp4;codecs=avc1","video/mp4","video/webm;codecs=vp9","video/webm;codecs=vp8","video/webm"];
-const mime=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||"";
-if(!window.MediaRecorder||!c.captureStream){send({type:"error",message:"recorder"});}else{
-const stream=c.captureStream(FPS);const rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6000000}:{videoBitsPerSecond:6000000});const chunks=[];
-rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-rec.onstop=()=>{const type=(rec.mimeType||mime||"video/webm").split(";")[0];if(fails>FPS*SECS*0.5){send({type:"error",message:"draw"});return;}send({type:"done",blob:new Blob(chunks,{type}),mime:type});};
-rec.start(500);const t0=performance.now();let last=-1;
-const tick=()=>{const t=(performance.now()-t0)/1000;if(t>=SECS){frame(SECS);clearInterval(iv);setTimeout(()=>rec.stop(),120);return;}frame(t);const s=Math.floor(t);if(s!==last){last=s;send({type:"progress",t:s})}};
-const iv=setInterval(tick,1000/FPS);}}
-</script></body></html>`;
-}
-
 /** Formato de grabación con sonido que admite este navegador. */
 export function videoMimeWithAudio() {
   const types = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
@@ -77,7 +47,7 @@ function loadInstrument(key: string): Promise<Map<number, Sample> | null> {
 }
 
 function noiseBuffer(ac: BaseAudioContext, secs: number) {
-  const b = ac.createBuffer(1, Math.ceil(SR * secs), SR); const d = b.getChannelData(0);
+  const sr = ac.sampleRate; const b = ac.createBuffer(1, Math.ceil(sr * secs), sr); const d = b.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   return b;
 }
@@ -145,14 +115,17 @@ function playSynth(ac: BaseAudioContext, out: AudioNode, key: string, t: number,
 }
 
 function reverbImpulse(ac: BaseAudioContext, secs = 2.4) {
-  const b = ac.createBuffer(2, Math.ceil(SR * secs), SR);
-  for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3.2) * (i < SR * 0.012 ? i / (SR * 0.012) : 1); }
+  const sr = ac.sampleRate; // el eco debe tener la misma frecuencia que el mezclador
+  const b = ac.createBuffer(2, Math.ceil(sr * secs), sr);
+  for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3.2) * (i < sr * 0.012 ? i / (sr * 0.012) : 1); }
   return b;
 }
 
 type Mix = { ac: OfflineAudioContext; master: GainNode; rev: ConvolverNode; noise: AudioBuffer };
 function makeMix(seconds: number, fadeOut: number): Mix {
-  const ac = new OfflineAudioContext(2, Math.ceil(SR * seconds), SR);
+  // En videos largos se usa una frecuencia un poco menor para no llenar la memoria del teléfono (suena igual de bien).
+  const rate = seconds > 60 ? 32000 : SR;
+  const ac = new OfflineAudioContext(2, Math.ceil(rate * seconds), rate);
   const master = ac.createGain(); master.gain.value = 0.85;
   if (fadeOut > 0) { master.gain.setValueAtTime(0.85, Math.max(0, seconds - fadeOut)); master.gain.linearRampToValueAtTime(0.0001, seconds); }
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 3.5; comp.attack.value = 0.01; comp.release.value = 0.2;
@@ -161,7 +134,7 @@ function makeMix(seconds: number, fadeOut: number): Mix {
   return { ac, master, rev, noise: noiseBuffer(ac, 3) };
 }
 
-async function scheduleScore(mx: Mix, score: Score, limitSecs: number) {
+async function scheduleScore(mx: Mix, score: Score, limitSecs: number, offset = 0) {
   const { ac, master, rev, noise } = mx;
   const spb = 60 / score.bpm; const totalBeats = score.bars * 4;
   const keys = [...new Set(score.tracks.map(tr => instrumentOf(tr.instrument)).filter(k => k !== "drums"))];
@@ -177,7 +150,7 @@ async function scheduleScore(mx: Mix, score: Score, limitSecs: number) {
     for (let off = 0; off < totalBeats; off += span) {
       for (const n of tr.notes) {
         const beat = off + n[0]; if (beat >= totalBeats || (tr.loop > 0 && n[0] >= span)) continue;
-        const t = beat * spb + 0.05; if (t >= limitSecs) continue;
+        const t = offset + beat * spb + 0.05; if (t >= limitSecs) continue;
         if (++count > 6000) break;
         const dur = Math.max(0.05, n[1] * spb);
         if (key === "drums") playDrum(ac, bus, t, n[2], n[3], noise);
@@ -234,8 +207,13 @@ function playSfx(mx: Mix, fx: Sfx) {
 /** Banda sonora de un video: música y efectos, con salida suave al final. */
 export async function renderSoundtrack(st: Soundtrack, seconds: number): Promise<AudioBuffer> {
   const mx = makeMix(seconds, 0.7);
-  if (st.music) { const bus = mx.ac.createGain(); bus.gain.value = 0.75; bus.connect(mx.master); await scheduleScore({ ...mx, master: bus }, st.music, seconds); }
-  for (const fx of (st.sfx ?? []).slice(0, 24)) if (fx.t < seconds) playSfx(mx, fx);
+  if (st.music) {
+    const bus = mx.ac.createGain(); bus.gain.value = 0.75; bus.connect(mx.master);
+    // Si la pieza es más corta que el video, se repite hasta cubrirlo.
+    const len = st.music.bars * 4 * (60 / st.music.bpm);
+    for (let off = 0; off < seconds - 0.3 && off < 600; off += Math.max(2, len)) await scheduleScore({ ...mx, master: bus }, st.music, seconds, off);
+  }
+  for (const fx of (st.sfx ?? []).slice(0, 60)) if (fx.t < seconds) playSfx(mx, fx);
   return mx.ac.startRendering();
 }
 
