@@ -1331,9 +1331,15 @@ export const publicAds = onCall(async () => {
   });
   return { ads: ads.map(a => ({ id: a.id, title: a.title, text: a.text, imageUrl: a.imageUrl, url: a.url, cta: a.cta })) };
 });
+// Cada visitante cuenta una vez por anuncio y por hora, para que nadie infle las vistas o los clics.
+const adSeen = new Map<string, number>();
 export const adEvent = onCall(async request => {
   const id = str(request.data?.id, 40); const kind = request.data?.kind === "click" ? "clicks" : "views";
   if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return { ok: false };
+  const seenKey = `${ipHash(request.ip || "?")}:${id}:${kind}`; const nowMs = Date.now();
+  if ((adSeen.get(seenKey) ?? 0) > nowMs - 3_600_000) return { ok: true };
+  if (adSeen.size > 50_000) adSeen.clear();
+  adSeen.set(seenKey, nowMs);
   await db.doc(`ads/${id}`).update({ [kind]: FieldValue.increment(1) }).catch(() => undefined);
   return { ok: true };
 });

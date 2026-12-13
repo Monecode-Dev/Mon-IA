@@ -25,7 +25,7 @@ export const MAX_THUMB_CHARS = 120_000;
 export const PER_USER: Record<Exclude<PubKind, "app">, number> = { video: 15, pic: 40, music: 40 };
 export const REPORTS_TO_HIDE = 3;
 
-const RESERVED = new Set(["api", "admin", "login", "logout", "mon", "mon-ia", "monia", "nuevo", "new", "null", "undefined", "app", "apps", "assets", "static", "index"]);
+const RESERVED = new Set(["api", "admin", "login", "logout", "mon", "mon-ia", "monia", "nuevo", "new", "null", "undefined", "app", "apps", "assets", "static", "index", "oficial", "official", "soporte", "support", "staff", "equipo", "ayuda", "help", "widget", "mon-widget"]);
 
 /** «Mi Juego Épico!» → «mi-juego-epico» (máx. 40). */
 export function slugify(name: string): string {

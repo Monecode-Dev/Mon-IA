@@ -23,6 +23,14 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.setHeader("Cache-Control", "no-store");
   res.end(JSON.stringify(body));
 }
+// Freno contra ráfagas: si una misma IP manda demasiadas solicitudes en un minuto (en esta instancia), se frena un momento.
+const FLOOD_LIMIT = 600; const FLOOD_SITE_LIMIT = 30;
+const flood = new Map<string, { at: number; n: number }>();
+function tooMany(key: string, limit: number): boolean {
+  const now = Date.now(); const e = flood.get(key);
+  if (!e || now - e.at > 60_000) { if (flood.size > 20_000) flood.clear(); flood.set(key, { at: now, n: 1 }); return false; }
+  e.n++; return e.n > limit;
+}
 const errorBody = (e: HttpsError) => ({ error: { code: e.code, message: e.message, details: e.details ?? null } });
 
 // Quien no es administrador nunca ve nombres de proveedores ni de claves: para el público todo es «modelos Mon».
@@ -137,6 +145,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       } catch { throw new HttpsError("unauthenticated", "Tu sesión venció. Vuelve a iniciar sesión."); }
     }
     const ip = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket?.remoteAddress || "";
+    if (ip && (tooMany(`a:${ip}`, FLOOD_LIMIT) || (crossSite && tooMany(`s:${ip}`, FLOOD_SITE_LIMIT))))
+      throw new HttpsError("resource-exhausted", "Vas muy rápido. Espera un momento y vuelve a intentarlo.", { kind: "rate_limited" });
     request = { auth, data: body?.data ?? {}, ip, origin };
   } catch (e) {
     const err = e instanceof HttpsError ? e : new HttpsError("invalid-argument", "Solicitud inválida.");
