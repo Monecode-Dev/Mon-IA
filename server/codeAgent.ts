@@ -17,6 +17,13 @@ export const CODE_WORKFLOW = `## Cómo trabajas (como un programador profesional
 - La vista previa es un iframe aislado: localStorage y sessionStorage pueden fallar; úsalos siempre dentro de try/catch. No uses alert() para el juego (usa mensajes en la página).
 - Termina SIEMPRE con «## Comprobación»: 2 o 3 cosas concretas que la persona puede probar.
 
+## Antes de entregar, revisa en silencio (los errores más comunes)
+- Cada función, variable y clase que usas está definida, con el mismo nombre (mayúsculas incluidas), y se declara antes de usarse.
+- Cada id que buscas en el JavaScript (getElementById, querySelector('#…')) existe en el HTML con ese nombre exacto; cada archivo que cargas (<script src>, <link href>, import) existe con esa ruta.
+- Escribe el código COMPLETO: nunca «// ... resto del código», «(igual que antes)» ni funciones vacías por rellenar. Si no cabe todo, entrega menos funciones, pero terminadas.
+- Llaves, paréntesis y etiquetas cerradas; nada de sintaxis de otro lenguaje; solo APIs reales del navegador (si no estás seguro de que algo existe, usa otra forma que sí conozcas).
+- Los eventos se conectan una sola vez (no dentro del bucle del juego) y el estado se reinicia completo al volver a jugar.
+
 ## Calidad en juegos
 - Bucle con requestAnimationFrame y tiempo delta (misma velocidad a 60 y 120 Hz); estados claros: menú → jugando → pausa → fin, con botón para reiniciar.
 - Controles de teclado (flechas/WASD/Espacio) Y táctiles (botones en pantalla o toques) desde el principio; el lienzo se adapta al tamaño de la ventana y a celulares (devicePixelRatio).

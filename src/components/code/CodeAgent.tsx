@@ -7,6 +7,7 @@ import { EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib
 import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
 import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } from "../../lib/codeEdits";
 import { runCheck } from "../../lib/codeCheck";
+import { lintProject } from "../../lib/codeLint";
 import { wantsAppAi } from "../../lib/appAi";
 import { FileCards, bundleHtml } from "../FileCards";
 import { notify } from "../../lib/notify";
@@ -82,7 +83,9 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     if (!entry) return null;
     setStatus("Probando: abro la vista previa, la toco y la miro");
     const html = bundleHtml({ path: entry, content: current[entry] }, Object.entries(current).map(([path, content]) => ({ path, content })));
-    return runCheck(html, { mobile, signal: abort.current?.signal });
+    const r = await runCheck(html, { mobile, signal: abort.current?.signal });
+    const lint = lintProject(current);
+    return lint.length ? { ...r, lint } : r;
   }
   const errorsOf = (r: CheckReport | null) => (r ? [...new Set(r.logs.filter(l => l.type === "error").map(l => l.msg))] : []);
   const lastShot = (r: CheckReport | null) => r?.shots[r.shots.length - 1]?.src ?? "";
@@ -186,7 +189,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       const errs = errorsOf(r); if (r) lastReport.current = describeCheck(r);
       if (r?.shots.length) add({ role: "shots", text: "Así quedó", shots: r.shots, problems: errs.length });
       if (!r || !checkFailed(r)) { setStatus("Trabajo terminado ✓ probado sin errores"); return; }
-      setStatus(`La prueba encontró ${errs.length ? `${errs.length} error(es)` : "la pantalla vacía"}`);
+      setStatus(`La prueba encontró ${errs.length ? `${errs.length} error(es)` : r.lint?.length ? `${r.lint.length} problema(s) en el código` : "la pantalla vacía"}`);
       if (autoFix && !wasFix) { setBusy(false); void send("Corrige los problemas que encontró la prueba sin cambiar lo que ya funciona.", describeCheck(r), true); }
     } finally { setBusy(false); }
   }
