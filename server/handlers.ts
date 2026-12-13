@@ -12,6 +12,7 @@ import {
   type ProviderConfig, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
+import { CHAT_TEMPERATURE, CODE_TEMPERATURE, hasForeignScript, stripForeignScript, userUsesForeignScript } from "./language.js";
 import { ALL_SECRETS, PROVIDER_DEFS, defaultProviderDoc, getApiKey, secretNameFor } from "./providers.js";
 import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig } from "./settings.js";
 import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstName, sanitizeGame } from "./games.js";
@@ -338,7 +339,7 @@ class PartialAnswer extends Error { constructor(public answer: string, public pr
  * Recorre SOLO proveedores gratuitos confirmados para un modelo Mon y transmite la respuesta.
  * Si un proveedor falla antes de escribir, prueba el siguiente; si falla a la mitad, lanza PartialAnswer.
  */
-async function runRoutes(opts: { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[] }): Promise<{ answer: string; provider: string; modelId: string; monModel: string }> {
+async function runRoutes(opts: { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number }): Promise<{ answer: string; provider: string; modelId: string; monModel: string }> {
   const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
   // Respaldo automático: si el modelo elegido no puede responder, se prueban los demás modelos Mon que la persona tiene en su plan.
   const plan: { mon: string; route: Route }[] = [];
@@ -356,6 +357,9 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
   const imageOptional = requiresVision && !!opts.textOnlyMessages;
   if (requiresVision && !imageOptional && !plan.some(({ route }) => routeSupportsVision(route, true))) throw new HttpsError("failed-precondition", "Este alias no tiene una ruta con visión multimodal verificada. El administrador debe probar el modelo y habilitar esa capacidad.", { kind: "vision_unconfigured", model: opts.model });
   const skipped: string[] = [];
+  // Respuesta con palabras en otro alfabeto: sin streaming se prueba el siguiente modelo; si no hay otro, se limpia.
+  const keepForeign = userUsesForeignScript(opts.messages);
+  let mixed: { answer: string; provider: string; modelId: string; monModel: string } | null = null;
   let retryAtMs: number | null = null;
   let busy = 0; let broken = 0; // busy = saturado/temporal · broken = mal configurado (clave, modelo, permisos)
   for (const { mon, route } of plan) {
@@ -377,7 +381,7 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
     }
     let answer = ""; let usage: { input: number; output: number } | undefined; let started = false;
     try {
-      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens })) {
+      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, temperature: opts.temperature ?? CHAT_TEMPERATURE })) {
         if (ev.usage) usage = ev.usage;
         if (ev.delta) { started = true; answer += ev.delta; await opts.onDelta?.(ev.delta); }
       }
@@ -411,9 +415,17 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
     }
     const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
     await db.doc(`providerUsage/${modelKey(route.providerId, route.modelId)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true });
+    if (!keepForeign && hasForeignScript(answer)) {
+      console.warn("Respuesta con otro idioma", `${route.providerId}/${route.modelId}`);
+      const clean = { answer: stripForeignScript(answer), provider: route.providerId, modelId: route.modelId, monModel: mon };
+      if (opts.onDelta) return clean; // ya se mostró en vivo: se guarda limpia
+      mixed ??= clean; skipped.push(`${tag}: mezcló idiomas`);
+      continue;
+    }
     if (skipped.length) console.warn("Respaldo automático", opts.model, "→", mon, `${route.providerId}/${route.modelId}`, "| saltados:", skipped.join("; "));
     return { answer, provider: route.providerId, modelId: route.modelId, monModel: mon };
   }
+  if (mixed) return mixed;
   // Ningún proveedor pudo responder: se devuelve el mensaje y NUNCA se usa uno de pago.
   if (busy === 0 && broken > 0) throw new HttpsError("failed-precondition", "Los proveedores de este modelo no están bien configurados (clave, modelo o permisos).", { kind: "providers_unconfigured", model: opts.model, skipped });
   throw new HttpsError("resource-exhausted", "Todos los proveedores gratuitos están temporalmente limitados.", { kind: "providers", retryAtMs, skipped });
@@ -3479,7 +3491,7 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
     const r = await runRoutes({
       model, maxTokens: Math.min(tool === "code" ? 3000 : 1200, access.limits.maxOutputTokens || 1200),
       messages: [{ role: "system", content: siteSystemPrompt(tool, String(site.data.name ?? ""), String(site.data.domain ?? "")) }, ...messages],
-      fallbackModels: planModels
+      fallbackModels: planModels, temperature: tool === "code" ? CODE_TEMPERATURE : CHAT_TEMPERATURE
     });
     return { text: r.answer };
   } catch (e) {
