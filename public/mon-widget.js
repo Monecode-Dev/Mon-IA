@@ -239,6 +239,7 @@
       panel.className = "panel mode-" + tool + (panel.classList.contains("open") ? " open" : "");
       Array.prototype.forEach.call(tabs.children, function (b) { var on = b.dataset.t === tool; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
       $(".sub").textContent = SUB[tool];
+      try { document.dispatchEvent(new CustomEvent("monia:mode", { detail: { tool: tool } })); } catch (e) { /* navegadores viejos */ }
       $(".reset").style.display = tool === "pics" ? "none" : "";
       if (info.paused) { body.innerHTML = '<div class="paused">El asistente de esta página está en pausa por ahora.</div>'; return; }
       if (tool === "pics") drawPics(); else drawChat();
