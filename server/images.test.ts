@@ -119,7 +119,7 @@ describe("runImageChain", () => {
     const r = await runImageChain([OLD_IMG2IMG, SDXL, DREAM, EDIT_MODEL], "edit", { prompt: "x", image: JPEG_384x512 }, CF);
     expect(r.model).toBe(EDIT_MODEL);
     expect(r.attempts.slice(0, 3).map(a => [a.status, a.code])).toEqual([[403, 5018], [410, 5028], [403, 5035]]);
-    expect(r.attempts[1].error).toMatch(/código 5028: error 5028 del modelo/);
+    expect(r.attempts[1].error).toMatch(/\(código 5028\): error 5028 del modelo/);
     const flux = calls.find(c => c.model === EDIT_MODEL)!;
     expect(flux.multipart).toBe(true); expect(flux.headers["Content-Type"]).toBeUndefined();
     expect(flux.body).toMatchObject({ prompt: "Edit this photo: x", input_image_0: "archivo:image/jpeg", width: "384", height: "512" });

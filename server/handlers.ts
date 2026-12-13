@@ -28,7 +28,7 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
-import { APP_CATEGORIES, MAX_PIC_BYTES, clean, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
+import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
 // Con los emuladores locales basta el id del proyecto.
@@ -2491,6 +2491,10 @@ export const publishApp = onCall(async request => {
   const col = db.collection("publishedApps");
   // Nombre corto del enlace (/a/mi-juego): único entre todas las apps. Los enlaces antiguos con letras al azar siguen abriendo.
   const wantSlug = str(request.data?.slug, 40).toLowerCase();
+  if (wantSlug && isReservedSlug(wantSlug)) {
+    const suggestion = await freeAppSlug(wantSlug);
+    throw new HttpsError("already-exists", `«${wantSlug}» está reservado por Mon IA. Prueba con «${suggestion}» u otro nombre.`, { kind: "slug_taken", suggestion });
+  }
   if (wantSlug && !validSlug(wantSlug)) throw new HttpsError("invalid-argument", "El nombre del enlace solo puede tener letras sin tilde, números y guiones (de 3 a 40).", { kind: "bad_slug" });
   // Solo se filtra por dueño (índice automático) y el proyecto se busca aquí: así no hace falta crear otro índice en Firebase.
   const mine = await col.where("owner", "==", uid).select("source", "aliasOf").get();
@@ -2507,7 +2511,11 @@ export const publishApp = onCall(async request => {
       if (t.exists && !(t.get("owner") === uid && t.get("aliasOf"))) return false;
       tx.set(target, { ...base, ...(aiModel ? { aiModel, aiDailyCap: normalizeCap(request.data?.aiDailyCap, access.limits.messagesPerDay) } : {}), createdAt: Timestamp.now() });
       // La dirección anterior queda como atajo hacia la nueva (sin guardar el código dos veces).
-      if (existing) tx.set(existing, { owner: uid, aliasOf: wantSlug, name, updatedAt: Timestamp.now() });
+      if (existing) {
+        tx.set(existing, { owner: uid, aliasOf: wantSlug, name, updatedAt: Timestamp.now() });
+        // Los atajos de nombres aún más antiguos apuntan directo al nuevo: así ningún enlace viejo se rompe tras varios cambios de nombre.
+        for (const d of mine.docs) if (d.get("aliasOf") === existing.id && d.id !== wantSlug) tx.update(d.ref, { aliasOf: wantSlug, updatedAt: Timestamp.now() });
+      }
       return true;
     });
     if (!claimed) {
@@ -2541,6 +2549,7 @@ async function freeAppSlug(base: string): Promise<string> {
 export const checkAppSlug = onCall(async request => {
   const uid = requireAuth(request);
   const slug = str(request.data?.slug, 40).toLowerCase(); const source = str(request.data?.source, 60);
+  if (isReservedSlug(slug)) return { ok: false, reason: "taken" as const, suggestion: await freeAppSlug(slug) };
   if (!validSlug(slug)) return { ok: false, reason: "bad" as const };
   const s = await db.doc(`publishedApps/${slug}`).get();
   if (!s.exists || (s.get("owner") === uid && (s.get("aliasOf") || (source && s.get("source") === source)))) return { ok: true };
@@ -3211,6 +3220,8 @@ export const getPubScore = onCall(async request => {
 export const reportPublication = onCall(async request => {
   const kind = request.data?.kind; const id = str(request.data?.id, 40);
   if (!isPubKind(kind) || !validAppId(id)) throw new HttpsError("invalid-argument", "Publicación no válida.");
+  // Solo se reporta lo que está en la galería: así nadie puede llenar la base de datos con reportes de ids inventados.
+  if (!(await readIndex(kind)).some(e => e.id === id)) throw new HttpsError("not-found", "Esa publicación ya no está.");
   const who = request.auth?.uid ?? `ip:${ipHash(request.ip ?? "?")}`;
   const reason = str(request.data?.reason, 300);
   const rRef = db.doc(`pubReports/${kind}_${id}`);

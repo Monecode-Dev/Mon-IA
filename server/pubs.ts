@@ -36,6 +36,8 @@ export function slugify(name: string): string {
 export function validSlug(s: string): boolean {
   return /^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$/.test(s) && !s.includes("--") && !RESERVED.has(s);
 }
+/** Nombre con forma válida pero reservado por Mon IA (api, admin…): se ofrece otro parecido en vez de decir que está mal escrito. */
+export const isReservedSlug = (s: string) => RESERVED.has(s);
 /** Otros nombres parecidos para sugerir cuando uno ya existe. */
 export function slugCandidates(base: string, n = 6): string[] {
   const b = (validSlug(base) ? base : slugify(base) || "mi-app").slice(0, 36).replace(/-+$/, "");

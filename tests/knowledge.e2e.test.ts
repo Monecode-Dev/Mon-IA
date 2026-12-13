@@ -12,6 +12,11 @@ const delta = JSON.parse(readFileSync("docs/enciclopedia-clan-peluche-1.6.7-delt
 describe("canon 1.6.7 sobre la base de datos del propietario", () => {
   it("migra sin pisar ediciones, conserva imágenes y recupera sistemas completos", async () => {
     const db = getFirestore();
+    // Los ficheros e2e comparten el emulador: se parte de una base vacía para que las cuentas no incluyan datos de otras pruebas.
+    const host = process.env.FIRESTORE_EMULATOR_HOST, project = process.env.GCLOUD_PROJECT;
+    if (!host || !project) throw new Error("Esta prueba solo corre contra el emulador de Firestore.");
+    const wipe = await fetch(`http://${host}/emulator/v1/projects/${project}/databases/(default)/documents`, { method: "DELETE" });
+    if (!wipe.ok) throw new Error(`No se pudo vaciar el emulador: HTTP ${wipe.status}`);
     // Estado de partida: el export de diciembre (68 entradas, con sus términos de búsqueda antiguos).
     for (const e of old) await db.doc(`knowledge/${e.id}`).set({ ...e, imageIds: e.id === "mone" ? ["img-mone"] : [], version: 1 });
     await db.doc("knowledge/don-ardilla").update({ description: "Texto que el propietario editó a mano." });
