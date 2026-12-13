@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
@@ -28,6 +28,8 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
+import { CONNECTORS, authorizeUrl, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
+import { ConnectorError, describeWrite, exchangeCode, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, cleanFileText, cleanStudioImages, refsPrompt } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
@@ -431,6 +433,8 @@ async function generateReply(opts: {
   fallbackModels?: string[];
   /** Mon Duet proactivo: memoria, pendientes y marcas que se aplican al terminar. */
   duet?: { uid: string; tz: string; context: string; channelId?: string };
+  /** Conectores: datos traídos de las cuentas de la persona y acciones para confirmar. */
+  connectors?: { context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] };
 }): Promise<ReplyResult> {
   const { chatRef, model, limits, nowMs } = opts;
   const effort = opts.effort ?? DEFAULT_EFFORT;
@@ -465,7 +469,7 @@ async function generateReply(opts: {
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
     firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
     canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
-  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? ""].filter(Boolean).join("\n\n");
+  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
@@ -482,7 +486,8 @@ async function generateReply(opts: {
         duetExtra = { ...(applied.next.length ? { duetNext: applied.next } : {}), ...(ch.added.length || ch.done.length || ch.remembered.length || ch.forgotten.length ? { duetChanges: ch } : {}), ...(applied.proposeChannel ? { duetProposeChannel: applied.proposeChannel } : {}) };
       }
     }
-    const saved = await messages.add({ role: "assistant", content: r.answer, ...duetExtra, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
+    const connectorActions = opts.connectors?.actions.length ? { connectorActions: opts.connectors.actions } : {};
+    const saved = await messages.add({ role: "assistant", content: r.answer, ...duetExtra, ...connectorActions, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
     return { messageId: saved.id, provider: r.provider, model: r.modelId };
   } catch (e) {
     if (e instanceof PartialAnswer) {
@@ -663,8 +668,10 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       duetChannelName = channel?.name ?? "";
       duet = { uid, tz, context: duetContext(st, nowMs, tz, channel?.id), ...(channel ? { channelId: channel.id } : {}) };
     }
+    const fallbackModels = modelsForPlan(limitedGuest ? "free" : access.plan);
+    const connectors = !guest && !isDuet && (action === "send" || action === "edit") ? await connectorsForChat(uid, text, model, fallbackModels, tz, nowMs, st => response?.sendChunk({ status: st })) : undefined;
     const reply = await generateReply({
-      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, duet, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
+      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, duet, connectors, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
       onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
     });
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
@@ -3537,3 +3544,207 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
     throw new HttpsError("unavailable", "El asistente no pudo responder ahora. Inténtalo de nuevo en un momento.");
   }
 });
+
+// ───────────────────────── Conectores ─────────────────────────
+// Cada persona conecta sus propias cuentas. Las credenciales se guardan cifradas en «connectorTokens» (solo el servidor las lee).
+const MAX_CONNECTOR_RUNS = 300;
+let connectorKeyCache: Buffer | null = null;
+function connectorKey(): Buffer {
+  if (connectorKeyCache) return connectorKeyCache;
+  const own = (process.env.CONNECTORS_SECRET ?? "").trim();
+  let base = own.length >= 16 ? own : "";
+  if (!base) { try { base = String((JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT ?? "{}") as { private_key?: string }).private_key ?? ""); } catch { base = ""; } }
+  if (!base && process.env.FIRESTORE_EMULATOR_HOST) base = "solo-para-pruebas-locales";
+  if (!base) throw new HttpsError("failed-precondition", "Los conectores no están listos todavía. El equipo de Mon IA los está configurando.");
+  connectorKeyCache = deriveKey(base);
+  return connectorKeyCache;
+}
+const connectorDoc = (uid: string, id: string) => db.doc(`connectorTokens/${uid}__${id}`);
+const CONNECTOR_REDIRECT = () => `${PUBLIC_ORIGIN()}/api/connectorCallback`;
+function connectorFail(e: unknown): never {
+  if (e instanceof HttpsError) throw e;
+  if (e instanceof ConnectorError) throw new HttpsError("failed-precondition", e.message, { kind: e.auth ? "connector_auth" : "connector" });
+  console.error("connector", e);
+  throw new HttpsError("unavailable", "El servicio no respondió. Inténtalo de nuevo en un momento.");
+}
+async function oauthClient(def: ConnectorDef): Promise<{ id: string; secret: string } | null> {
+  if (!def.oauth) return null;
+  const [id, secret] = await Promise.all([secretValue(def.oauth.clientId), secretValue(def.oauth.clientSecret)]);
+  return id.value && secret.value ? { id: id.value, secret: secret.value } : null;
+}
+async function connectedIds(uid: string): Promise<string[]> {
+  const snap = await db.collection("connectorTokens").where("uid", "==", uid).limit(60).get();
+  return snap.docs.map(d => String(d.get("id"))).filter(id => !!connectorById(id));
+}
+/** Credencial lista para usar (renueva el acceso de OAuth si venció). */
+async function connectorCredential(uid: string, def: ConnectorDef): Promise<Credential> {
+  const ref = connectorDoc(uid, def.id); const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("failed-precondition", `Primero conecta ${def.name} en Conectores.`, { kind: "connector_missing" });
+  if (def.auth === "none") return {};
+  const cred = decrypt<Credential>(connectorKey(), String(snap.get("cred") ?? ""));
+  if (!cred) throw new HttpsError("failed-precondition", `Vuelve a conectar ${def.name} en Conectores.`, { kind: "connector_auth" });
+  if (def.auth === "oauth" && cred.expiresAt && cred.expiresAt < Date.now() + 60_000) {
+    const client = await oauthClient(def);
+    if (!client) throw new HttpsError("failed-precondition", `${def.name} no está disponible ahora.`);
+    const fresh = await refreshCredential(def, client.id, client.secret, cred).catch(connectorFail);
+    await ref.update({ cred: encrypt(connectorKey(), fresh) });
+    return fresh;
+  }
+  return cred;
+}
+async function countConnectorRun(uid: string) {
+  const ref = db.doc(`connectorUsage/${uid}_${dayKey(Date.now())}`);
+  await db.runTransaction(async t => {
+    const n = Number((await t.get(ref)).data()?.n ?? 0);
+    if (n >= MAX_CONNECTOR_RUNS) throw new HttpsError("resource-exhausted", "Usaste muchas veces los conectores hoy. Mañana tienes más.");
+    t.set(ref, { n: n + 1, uid }, { merge: true });
+  });
+}
+async function runConnector(uid: string, def: ConnectorDef, actionId: string, params: Record<string, string>, tz: string): Promise<string> {
+  const cred = await connectorCredential(uid, def);
+  await countConnectorRun(uid);
+  try {
+    const out = await runAction(def, actionId, params, cred, tz);
+    await connectorDoc(uid, def.id).update({ lastUsedAt: FieldValue.serverTimestamp(), error: FieldValue.delete() }).catch(() => undefined);
+    return out;
+  } catch (e) {
+    if (e instanceof ConnectorError && e.auth) await connectorDoc(uid, def.id).update({ error: "auth" }).catch(() => undefined);
+    return connectorFail(e);
+  }
+}
+
+export const connectorsList = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para conectar tus cuentas.", { kind: "login_required" });
+  const snap = await db.collection("connectorTokens").where("uid", "==", uid).limit(60).get();
+  const oauthReady: Record<string, boolean> = {};
+  for (const d of CONNECTORS) if (d.oauth) oauthReady[d.id] = !!(await oauthClient(d));
+  return {
+    catalog: publicCatalog(), oauthReady,
+    connected: snap.docs.filter(d => connectorById(d.get("id"))).map(d => ({ id: String(d.get("id")), account: String(d.get("account") ?? ""), connectedAtMs: tsMs(d.get("connectedAt")) ?? 0, needsReconnect: d.get("error") === "auth" })),
+    ...(request.auth?.token.admin === true ? { redirectUri: CONNECTOR_REDIRECT() } : {})
+  };
+});
+export const connectorConnect = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para conectar tus cuentas.", { kind: "login_required" });
+  const def = connectorById(request.data?.id);
+  if (!def) throw new HttpsError("not-found", "Ese conector no existe.");
+  if (def.auth === "oauth") throw new HttpsError("invalid-argument", "Este conector se conecta con el botón «Conectar».");
+  let cred: Credential = {}; let account = def.name;
+  if (def.auth === "token") {
+    const f = cleanFields(def, request.data?.fields);
+    if (!f.ok) throw new HttpsError("invalid-argument", f.message);
+    cred = { fields: f.values };
+    try { account = (await whoami(def, cred)) || def.name; }
+    catch (e) { if (e instanceof ConnectorError) throw new HttpsError("invalid-argument", e.auth ? `${def.name} rechazó esos datos. Revisa que los copiaste completos y que tienen los permisos indicados.` : e.message); throw e; }
+  }
+  await connectorDoc(uid, def.id).set({ uid, id: def.id, account, ...(def.auth === "token" ? { cred: encrypt(connectorKey(), cred) } : {}), connectedAt: FieldValue.serverTimestamp() });
+  await audit("connector_connect", uid, { id: def.id });
+  return { id: def.id, account };
+});
+export const connectorStart = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para conectar tus cuentas.", { kind: "login_required" });
+  const def = connectorById(request.data?.id);
+  if (!def?.oauth) throw new HttpsError("not-found", "Ese conector no existe.");
+  const client = await oauthClient(def);
+  if (!client) throw new HttpsError("failed-precondition", request.auth?.token.admin === true ? `Falta registrar la app de ${def.name}: agrega ${def.oauth.clientId} y ${def.oauth.clientSecret} en «Manual y instalación».` : `${def.name} todavía no está disponible. El equipo de Mon IA lo está configurando.`);
+  const nonce = randomUUID().replace(/-/g, "");
+  const exp = Date.now() + 10 * 60_000;
+  await db.doc(`connectorStates/${nonce}`).set({ uid, c: def.id, exp });
+  return { url: authorizeUrl(def, client.id, CONNECTOR_REDIRECT(), signState(connectorKey(), { u: uid, c: def.id, n: nonce, e: exp })) };
+});
+/** Vuelta de OAuth (GET /api/connectorCallback). Devuelve a dónde redirigir. Solo la usa api/[fn].ts. */
+export async function connectorCallback(q: URLSearchParams): Promise<string> {
+  const back = (status: string, c = "") => `/?tab=connectors&conector=${encodeURIComponent(status)}${c ? `&c=${encodeURIComponent(c)}` : ""}`;
+  const state = readState(connectorKey(), q.get("state"), Date.now());
+  if (!state) return back("expirado");
+  const ref = db.doc(`connectorStates/${state.n}`);
+  const saved = await db.runTransaction(async t => { const s = await t.get(ref); if (s.exists) t.delete(ref); return s.data(); });
+  if (!saved || saved.uid !== state.u || saved.c !== state.c) return back("expirado");
+  const def = connectorById(state.c);
+  if (!def?.oauth) return back("error");
+  if (q.get("error") || !q.get("code")) return back("cancelado", def.id);
+  const client = await oauthClient(def);
+  if (!client) return back("error", def.id);
+  try {
+    const cred = await exchangeCode(def, client.id, client.secret, String(q.get("code")).slice(0, 2000), CONNECTOR_REDIRECT());
+    const account = await whoami(def, cred).catch(() => def.name);
+    await connectorDoc(state.u, def.id).set({ uid: state.u, id: def.id, account: account || def.name, cred: encrypt(connectorKey(), cred), connectedAt: FieldValue.serverTimestamp() });
+    await audit("connector_connect", state.u, { id: def.id });
+    return back("ok", def.id);
+  } catch (e) { console.error("connectorCallback", def.id, e instanceof Error ? e.message : e); return back("error", def.id); }
+}
+export const connectorDisconnect = onCall(async request => {
+  const uid = requireAuth(request);
+  const def = connectorById(request.data?.id);
+  if (!def) throw new HttpsError("not-found", "Ese conector no existe.");
+  await connectorDoc(uid, def.id).delete();
+  await audit("connector_disconnect", uid, { id: def.id });
+  return { ok: true };
+});
+/** Ejecuta una acción. Las que cambian algo solo se aceptan si vienen de una tarjeta que la IA propuso en tu chat y aún no se hizo. */
+export const connectorRun = onCall({ timeoutSeconds: 60 }, async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para usar tus conectores.", { kind: "login_required" });
+  const tz = validTz(request.data?.tz);
+  const from = request.data?.from as { chatId?: unknown; messageId?: unknown; index?: unknown } | undefined;
+  if (from) {
+    const chatId = str(from.chatId, 40); const messageId = str(from.messageId, 40); const index = Number(from.index);
+    if (!/^[A-Za-z0-9]{10,30}$/.test(chatId) || !/^[A-Za-z0-9]{10,30}$/.test(messageId) || !Number.isInteger(index) || index < 0 || index > 5) throw new HttpsError("invalid-argument", "Acción inválida.");
+    const ref = db.doc(`users/${uid}/chats/${chatId}/messages/${messageId}`);
+    // Se marca como «en curso» dentro de una transacción para que un doble toque no la haga dos veces.
+    const act = await db.runTransaction(async t => {
+      const m = await t.get(ref); const list = (m.data()?.connectorActions ?? []) as { c: string; a: string; p: Record<string, string>; status?: string }[];
+      const x = list[index];
+      if (!x) throw new HttpsError("not-found", "No encontré esa acción.");
+      if (x.status && x.status !== "failed") throw new HttpsError("already-exists", x.status === "done" ? "Esa acción ya se hizo." : "Esa acción ya se está haciendo.");
+      list[index] = { ...x, status: "running" }; t.update(ref, { connectorActions: list });
+      return x;
+    });
+    const def = connectorById(act.c); const action = def?.actions.find(a => a.id === act.a);
+    const finish = async (patch: Record<string, unknown>) => db.runTransaction(async t => {
+      const m = await t.get(ref); const list = [...((m.data()?.connectorActions ?? []) as Record<string, unknown>[])];
+      if (list[index]) list[index] = { ...list[index], ...patch }; t.update(ref, { connectorActions: list });
+    });
+    try {
+      if (!def || !action) throw new HttpsError("not-found", "Ese conector ya no existe.");
+      const result = await runConnector(uid, def, action.id, act.p, tz);
+      await finish({ status: "done", result: result.slice(0, 1000) });
+      await audit("connector_action", uid, { id: def.id, action: action.id });
+      return { result };
+    } catch (e) { await finish({ status: "failed", error: e instanceof Error ? e.message.slice(0, 300) : "Error" }).catch(() => undefined); throw e; }
+  }
+  const def = connectorById(request.data?.id);
+  const action = def?.actions.find(a => a.id === request.data?.action);
+  if (!def || !action) throw new HttpsError("not-found", "Esa acción no existe.");
+  if (action.write) throw new HttpsError("permission-denied", "Pídeselo a Mon IA en el chat: te mostrará la acción para que la confirmes.");
+  const cp = cleanParams(action, request.data?.params);
+  if (!cp.ok) throw new HttpsError("invalid-argument", cp.message);
+  return { result: await runConnector(uid, def, action.id, cp.params, tz) };
+});
+
+/** Chat: decide si el mensaje necesita las cuentas conectadas, trae los datos y prepara las acciones que cambian algo. */
+async function connectorsForChat(uid: string, text: string, model: string, fallbackModels: string[], tz: string, nowMs: number, onStatus?: (s: string) => unknown): Promise<{ context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] }> {
+  const empty = { context: "", actions: [] };
+  if (!text || text.length < 3) return empty;
+  const ids = await connectedIds(uid).catch(() => [] as string[]);
+  const likely = likelyConnectors(text, ids);
+  if (!likely.length) return empty;
+  await onStatus?.("Revisando tus conectores");
+  let calls: PlannedCall[] = [];
+  try {
+    const r = await runRoutes({ model, maxTokens: 400, fallbackModels, messages: [{ role: "system", content: plannerPrompt(likely, new Date(nowMs).toISOString().slice(0, 16)) }, { role: "user", content: text.slice(0, 4000) }] });
+    calls = parsePlan(r.answer, likely);
+  } catch (e) { console.warn("connector planner", e instanceof Error ? e.message : e); return empty; }
+  const results: { name: string; label: string; text: string }[] = []; const actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] = [];
+  await Promise.all(calls.map(async call => {
+    const def = connectorById(call.c)!; const action = def.actions.find(a => a.id === call.a)!;
+    if (action.write) { actions.push({ ...call, name: def.name, label: action.label, summary: describeWrite(def, action.id, call.p) }); return; }
+    await onStatus?.(`Consultando ${def.name}`);
+    try { results.push({ name: def.name, label: action.label, text: await runConnector(uid, def, action.id, call.p, tz) }); }
+    catch (e) { results.push({ name: def.name, label: action.label, text: `(No se pudo consultar: ${e instanceof Error ? e.message : "error"})` }); }
+  }));
+  return { context: connectorContext(results, actions), actions: actions.slice(0, 3) };
+}

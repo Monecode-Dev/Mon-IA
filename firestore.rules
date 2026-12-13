@@ -96,6 +96,10 @@ service cloud.firestore {
     match /config/public { allow get: if true; }
     // Claves guardadas desde el panel: NADIE las lee ni escribe desde un navegador (solo el servidor).
     match /secrets/{id} { allow read, write: if false; }
+    // Conectores: credenciales cifradas de cada persona, estados de OAuth y uso. Solo el servidor.
+    match /connectorTokens/{id} { allow read, write: if false; }
+    match /connectorStates/{id} { allow read, write: if false; }
+    match /connectorUsage/{id} { allow read, write: if false; }
 
     match /manualPaymentRequests/{id} {
       allow create: if isOwner(request.resource.data.uid)

@@ -82,6 +82,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return res.end(img.body);
     } catch (e) { console.error(name, e); return send(res, 500, { error: "internal" }); }
   }
+  // Vuelta de «Conectar» (OAuth): guarda la conexión y regresa a Conectores.
+  if (req.method === "GET" && name === "connectorCallback") {
+    let to = "/?tab=connectors&conector=error";
+    try { to = await handlers.connectorCallback(new URL(req.url ?? "/", "http://localhost").searchParams); }
+    catch (e) { console.error("connectorCallback", e instanceof Error ? e.message : e); }
+    res.statusCode = 302; res.setHeader("Location", to); res.setHeader("Cache-Control", "no-store"); res.setHeader("Referrer-Policy", "no-referrer");
+    return res.end();
+  }
   if (req.method === "GET" && name === "mediaFile") {
     const id = new URL(req.url ?? "/", "http://localhost").searchParams.get("id") ?? "";
     try {
@@ -131,7 +139,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
   if (req.method !== "POST") return send(res, 405, errorBody(new HttpsError("invalid-argument", "Usa POST.")));
   const fn = Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "pubFileMeta" || name === "pubChunk") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
+  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "connectorCallback" || name === "pubFileMeta" || name === "pubChunk") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
 
   let request: CallableRequest;
   try {
