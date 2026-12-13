@@ -1,4 +1,5 @@
 import type { Score } from "./api";
+import { VIDEO_KIT } from "./videoKit";
 
 /** Página aislada que dibuja la escena. Corre en un iframe sin acceso a Mon IA.
  *  Con relay=false la graba ella misma (sin sonido). Con relay=true envía cada cuadro a la app, que lo graba junto con el sonido. */
@@ -9,10 +10,16 @@ export function videoRecorderHtml(code: string, W: number, H: number, seconds: n
 const W=${W},H=${H},SECS=${seconds},FPS=30,RELAY=${relay ? "true" : "false"};const c=document.getElementById("c");const ctx=c.getContext("2d");
 const rand=n=>{const x=Math.sin((n|0)*12.9898+78.233)*43758.5453;return x-Math.floor(x)};
 const send=m=>parent.postMessage(Object.assign({monStudio:1},m),"*");
-let draw;try{draw=new Function("ctx","t","W","H","rand","img",${safe});}catch(e){send({type:"error",message:String(e&&e.message||e)});}
+${VIDEO_KIT}
+let draw;try{draw=new Function("ctx","t","W","H","rand","img","K",${safe});}catch(e){send({type:"error",message:String(e&&e.message||e)});}
 const img=${imgs}.map(s=>{const i=new Image();i.src=s;return i});
-let fails=0;const frame=t=>{try{ctx.save();draw(ctx,t,W,H,rand,img);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}};
+let fails=0;const frame=t=>{try{ctx.save();K.begin(ctx,t,W,H);draw(ctx,t,W,H,rand,img,K);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}try{POST(ctx,t,W,H)}catch(_){}};
+// Prueba previa: 5 cuadros antes de grabar. Si la escena da error o se ve de un solo color, se avisa para corregirla.
+const check=()=>{let err="",bad=0;for(const t of[.2,2,4,6,7.8]){try{ctx.save();K.begin(ctx,t,W,H);draw(ctx,t,W,H,rand,img,K);ctx.restore();}catch(e){bad++;if(!err)err=String(e&&e.message||e).slice(0,300);try{ctx.restore()}catch(_){}}}
+ let lo=[255,255,255],hi=[0,0,0];try{for(let i=0;i<64;i++){const p=ctx.getImageData((i%8+.5)*W/8|0,((i/8|0)+.5)*H/8|0,1,1).data;for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k])}}}catch(_){return ""}
+ if(bad>=2)return err;return Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])<10?"La escena se ve vacía: toda la pantalla queda de un solo color.":""};
 const go=()=>{
+if(draw){const problem=check();if(problem){send({type:"check",message:problem});return;}}
 if(draw&&RELAY){frame(0);let started=false;
 const push=()=>{createImageBitmap(c).then(b=>parent.postMessage({monStudio:1,type:"frame",bmp:b},"*",[b])).catch(()=>{})};
 window.addEventListener("message",e=>{if(e.source!==parent||!e.data||e.data.monStudio!==1||e.data.type!=="go"||started)return;started=true;

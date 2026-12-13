@@ -32,7 +32,7 @@ export function refsPrompt(kind: "video" | "music", r: StudioRefs): string {
     const seen = r.photos ? `\nLo que muestran:\n${r.photos}` : "";
     parts.push(kind === "video"
       ? `La persona adjuntó ${r.images === 1 ? "1 foto" : `${r.images} fotos`}. Ya están cargadas: úsalas con el sexto parámetro img (${Array.from({ length: r.images }, (_, i) => `img[${i}]`).join(", ")}; cada una tiene width y height).${seen}
-Las fotos son las protagonistas del video: dibújalas con ctx.drawImage SIN deformarlas (calcula la escala con su width/height para que cubran o quepan en W×H), con movimiento (zoom lento, paneo, transiciones suaves entre fotos si hay varias, marcos o tarjetas que entran) y efectos encima que encajen con lo que pide (partículas, luces, brillos, texto solo si lo piden). Si img[i] no tiene width, dibuja la escena sin esa foto.`
+Las fotos son las protagonistas del video: dibújalas con K.photo(img[i], {...}) que las muestra SIN deformarlas, con movimiento (zoom lento, paneo, una toma por foto con K.shots y cortes suaves, o tarjetas con radius y frame sobre un fondo del kit) y efectos encima que encajen con lo que pide (partículas, luces, brillos, texto solo si lo piden). Si img[i] no tiene width, dibuja la escena sin esa foto.`
       : `La persona adjuntó ${r.images === 1 ? "una foto" : `${r.images} fotos`} como inspiración.${seen}
 Compón una canción que transmita lo que muestran (lugar, ambiente, ánimo y colores) y ponle un título que encaje.`);
   }

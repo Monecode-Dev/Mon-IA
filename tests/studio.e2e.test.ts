@@ -80,3 +80,28 @@ describe("Mon Música con foto y letra", () => {
     expect(textOf(calls[calls.length - 1])).not.toMatch(/inspiración/);
   });
 });
+
+describe("corrección automática de una escena que falla", () => {
+  const used = async () => Number((await db.doc(`userUsage/estudio_d${(await import("../server/router.js")).dayKey(Date.now())}`).get()).data()?.messages ?? 0);
+  it("no gasta mensaje, manda el error a la IA y no vuelve a pedir el sonido", async () => {
+    fake(); const before = await used();
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Mi perro", previous: "K.dragon(1)", repairError: "K.dragon is not a function" })) as { code: string; sound: unknown; usage?: unknown };
+    expect(r.code).toContain("ctx."); expect(r.sound).toBeNull(); expect(r.usage).toBeUndefined();
+    expect(await used()).toBe(before);
+    const ask = textOf(calls.find(c => textOf(c).includes("director de animación"))!);
+    expect(ask).toMatch(/FALLA al ejecutarse: «K\.dragon is not a function»[\s\S]*K\.dragon\(1\)/);
+    expect(calls.some(c => textOf(c).includes("diseñador de sonido"))).toBe(false);
+  });
+  it(`después de ${10} correcciones en el día, cuenta como un pedido normal`, async () => {
+    fake();
+    for (let i = 0; i < 10; i++) await h.studioCompose(as("estudio", { kind: "video", prompt: "Mi perro", previous: "x()", repairError: "x is not defined" }));
+    const before = await used();
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Mi perro", previous: "x()", repairError: "x is not defined" })) as { usage?: unknown };
+    expect(r.usage).toBeTruthy(); expect(await used()).toBe(before + 1);
+  });
+  it("una escena hecha solo con el kit se acepta", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init?: { body?: string }) => sse(String(init?.body).includes("diseñador de sonido") ? "{}" : "K.sky(K.PAL.dia[0],K.PAL.dia[1]);K.mountains(.7,'#3d4f75',K.PAL.dia[1],3,1);K.ground(.85,'#3f6b2f');K.bunny(W/2,H*.9,H*.3,'#fff','saltando');")));
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Un conejito saltando" })) as { code: string };
+    expect(r.code).toMatch(/^K\.sky/);
+  });
+});

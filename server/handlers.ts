@@ -1119,9 +1119,25 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
 // ---------- Mon Videos y Mon Música sin proveedores externos ----------
 // El modelo escribe una animación (canvas 2D) o una partitura; la app la graba o la sintetiza en el navegador.
 const VIDEO_SYSTEM = `Eres el director de animación de Mon Videos. Respondes SOLO con el cuerpo de una función de JavaScript, sin explicación ni bloques de código.
-La función se llama una vez por cuadro con (ctx, t, W, H, rand, img): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), rand(n) da un número pseudoaleatorio estable entre 0 y 1 para el entero n, e img es la lista de fotos que adjuntó la persona (vacía si no adjuntó ninguna).
-Dibuja el cuadro COMPLETO cada vez (empieza pintando todo el fondo). Haz una escena cinematográfica, bonita y llena de detalle que cuente lo que pide la persona: cielo o fondo con degradados, varias capas con paralaje, personajes u objetos dibujados con formas (arcos, curvas bezier, elipses), sombras suaves, luces, partículas y movimiento de cámara suave (paneo o zoom con ctx.save/translate/scale/restore). Si pide 3D, simula profundidad con perspectiva, tamaños que cambian con la distancia y sombreado.
-Usa solo matemáticas y la API de canvas 2D. No uses fetch, import, document, window, eval, setTimeout, imágenes externas (solo las de img) ni texto visible salvo que lo pidan. Todo debe moverse de forma fluida y continua durante los 8 segundos. Escala todo con W y H para que funcione en horizontal y en vertical. No guardes estado entre cuadros: todo depende de t.`;
+La función se llama una vez por cuadro con (ctx, t, W, H, rand, img, K): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), rand(n) da un número estable entre 0 y 1, img es la lista de fotos que adjuntó la persona (vacía si no hay) y K es el KIT DE CINE de Mon Videos. El video recibe solo una viñeta y grano de película al final.
+
+USA EL KIT K para que se vea profesional (no dibujes paisajes ni personajes con figuras sueltas si el kit los tiene). Las medidas son fracciones de la pantalla (0 a 1) salvo que diga píxeles; los colores, "#rrggbb".
+- Cielo y luz: K.sky(colorArriba, colorHorizonte), K.sun(x,y,radio,color), K.moon(x,y,radio), K.stars(cantidad), K.rays(x,y,color,alfa) rayos de luz, K.glow(x,y,radio,color,alfa), K.clouds(y,cantidad,color,velocidad,semilla,escala,alfa), K.fog(y,color,alfa), K.lightning(x,semilla,alfa).
+- Paletas listas K.PAL.dia | atardecer | noche | amanecer | tormenta | magia | bosque | espacio | playa = [cieloArriba, horizonte, luz, sombra].
+- Paisaje: K.mountains(base,color,colorNeblina,capas,semilla), K.hills(base,color,capas), K.ridge(base,altura,color,semilla), K.ground(y,color), K.grass(y,color,densidad,viento), K.water(y,color,colorCielo,brillo), K.reflect(xPx,yPx,anchoPx,color), K.tree(xPx,yPx,tamañoPx,color,"pino"|"palma"|"redondo"), K.forest(base,cantidad,color,tipo,semilla,tamaño).
+- Clima y partículas: K.particles("lluvia"|"nieve"|"chispas"|"luciernagas"|"petalos"|"hojas"|"confeti"|"burbujas"|"polvo", cantidad, color).
+- Objetos y personajes (posición en píxeles, se apoyan en y): K.bunny(x,y,tamaño,color,"parado"|"saltando"|"caminando"|"saludando",dirección 1|-1) conejito de peluche de Clan Peluche, K.house(x,y,tamaño,pared,techo,lucesEncendidas), K.car(x,y,tamaño,color,dirección), K.sphere(x,y,r,color), K.planet(x,y,r,color,anillo), K.shadow(x,y,ancho).
+- Fotos de la persona: K.photo(img[i], {zoom:[1,1.15], pan:[[0,0],[-.05,0]], t0, t1, x, y, w, h, fit:"cover"|"contain", radius, frame:color}) con movimiento documental y SIN deformarla.
+- Texto: K.title("texto", {y, size, color, t0, t1, glowColor}) solo si la persona pide texto o un título.
+- Cámara y tomas: dentro de ctx.save()/ctx.restore() llama K.camera({zoom:[1,1.15], pan:[[0,0],[-.04,0]], t0, t1, shake, rotate}) antes de dibujar el mundo. Para varias tomas: const s = K.shots([3,5.5]) da s.i (número de toma), s.k (avance 0→1) y s.fade; termina con K.fadeBlack(1 - s.fade) para cortes suaves.
+- Utilidades: K.ease.inOut|out|in|sine(k), K.lerp(a,b,k), K.clamp(x), K.noise(x,y), K.fbm(x,y), K.mix(colorA,colorB,k), K.shade(color,-1..1), K.rgba(color,alfa), K.grade(color,alfa).
+
+Cómo dirigir:
+- Cuenta lo que pide la persona como una pequeña película de 8 segundos: 1 a 3 tomas (plano general → acercamiento al protagonista → cierre), siempre con movimiento de cámara suave.
+- Dibuja por capas de atrás hacia adelante: cielo, astros, nubes, montañas lejanas, colinas, agua o suelo, árboles y casas, personajes, partículas y luz encima. Usa la paleta de la hora del día y repite sus colores en todo.
+- El protagonista debe verse grande y claro, moviéndose (caminar, saltar, volar, girar). Si lo que pide no está en el kit (un dragón, un barco, una persona…), dibújalo tú con curvas, degradados y sombreado, en el mismo estilo, y anímalo.
+- Pinta el cuadro COMPLETO cada vez (empieza por K.sky o un fondo). No guardes estado entre cuadros: todo depende de t. Escala todo con W y H para que sirva en horizontal y vertical.
+- No uses fetch, import, document, window, eval, setTimeout ni imágenes externas (solo las de img). Comprueba que cada función del kit que uses exista con ese nombre exacto.`;
 const MUSIC_INSTRUMENTS = ["piano", "epiano", "guitar", "eguitar", "bass", "strings", "violin", "cello", "pizzicato", "marimba", "vibraphone", "harp", "flute", "trumpet", "sax", "brass", "choir", "pad", "organ", "accordion", "bell", "synth", "timpani", "drums"];
 const MUSIC_GUIDE = `Instrumentos disponibles (todos suenan a instrumentos reales grabados): piano, epiano (piano eléctrico), guitar (guitarra acústica), eguitar (guitarra eléctrica limpia), bass (bajo eléctrico), strings (orquesta de cuerdas), violin, cello, pizzicato (cuerdas pellizcadas), marimba, vibraphone, harp (arpa), flute (flauta), trumpet (trompeta), sax (saxofón), brass (sección de metales), choir (coro), pad (fondo suave), organ (órgano), accordion (acordeón), bell (campanitas), synth (sintetizador moderno), timpani (timbales de orquesta), drums (batería).
 En "drums" usa 36 bombo, 38 caja, 37 aro, 39 palmada, 42 platillo cerrado, 46 platillo abierto, 49 crash, 51 ride, 41 43 45 47 48 50 toms, 54 pandereta, 70 maracas.
@@ -1169,6 +1185,7 @@ function parseScore(a: string) {
     return { title: typeof o.title === "string" ? o.title.slice(0, 80) : "", bpm, bars, tracks };
   } catch { return null; }
 }
+export const STUDIO_FREE_REPAIRS = 10;
 export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
   const uid = requireAuth(request);
   const demo = await demoFor(request);
@@ -1182,10 +1199,19 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
   const usageUid = familyUsageUid(uid, u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlanOf(u, nowMs), planLimits: (await loadPlanLimits())[userPlanOf(u, nowMs)] });
-  const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
-  if (!r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
   const previous = str(request.data?.previous, 14000);
   const vertical = request.data?.vertical === true;
+  // Corrección automática: la prueba del navegador encontró que la escena falla. Es culpa de la IA, así que no gasta
+  // mensaje (hasta STUDIO_FREE_REPAIRS al día por persona; después cuenta como un pedido normal).
+  const repairError = kind === "video" && previous ? str(request.data?.repairError, 400) : "";
+  const freeRepair = !!repairError && await db.runTransaction(async tx => {
+    const ref = db.doc(`studioRepairs/${uid}_${dayKey(nowMs)}`); const n = Number((await tx.get(ref)).get("n") ?? 0);
+    if (n >= STUDIO_FREE_REPAIRS) return false;
+    tx.set(ref, { n: n + 1, at: Timestamp.now() }); return true;
+  });
+  const r = freeRepair ? null : await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+  if (r && !r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
+  const usage = () => (r?.ok ? usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) : undefined);
   // Adjuntos: fotos (la IA las ve; en Mon Videos el navegador las dibuja en la escena) y texto de archivos (letra, guion…).
   const images = cleanStudioImages(request.data?.images);
   const keptImages = images.length ? images.length : Math.min(MAX_STUDIO_IMAGES, Math.max(0, Math.floor(Number(request.data?.imageCount) || 0)));
@@ -1201,14 +1227,14 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
       new Promise<string>(res => setTimeout(() => res(""), 35000))
     ]) : "";
     const refs = refsPrompt(kind, { images: keptImages, photos, fileName, fileText });
-    const ask = (kind === "video"
+    const ask = repairError ? `Esta animación FALLA al ejecutarse: «${repairError}».\n${previous}\n\nCorrígela para que funcione sin errores y se vea completa, manteniendo la misma escena (${prompt}). Revisa que cada función del kit K que uses exista con ese nombre exacto y que no uses variables sin definir.${refs}` : (kind === "video"
       ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
       : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`)) + refs;
     const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask }];
     const run = () => runRoutes(routeOpts(messages, Math.min(8000, Math.max(3000, access.limits.maxOutputTokens))));
     // La música y los efectos del video se escriben al mismo tiempo que la escena. Si no llegan a tiempo, el video sale igual.
     const scene = [str(request.data?.scene, 1500) || prompt, photos ? `Fotos que salen en el video: ${photos}` : "", fileText ? `Guion: ${fileText.slice(0, 1200)}` : ""].filter(Boolean).join("\n");
-    const soundP = kind === "video" ? Promise.race([
+    const soundP = kind === "video" && !repairError ? Promise.race([
       runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
       new Promise<null>(res => setTimeout(() => res(null), 40000))
     ]) : Promise.resolve(null);
@@ -1216,15 +1242,15 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
       const { answer } = await run();
       if (kind === "video") {
         const code = cleanAnswer(answer);
-        if (/ctx\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", "img", code); const sound = await soundP; return { code, sound, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) }; } catch { /* reintenta */ } }
+        if (/\b(?:ctx|K)\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", "img", "K", code); const sound = await soundP; return { code, sound, usage: usage() }; } catch { /* reintenta */ } }
       } else {
         const score = parseScore(answer);
-        if (score) return { score, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
+        if (score) return { score, usage: usage() };
       }
     }
     throw new HttpsError("unavailable", kind === "video" ? "No se pudo crear el video. Prueba con otra descripción. No se gastó tu mensaje." : "No se pudo crear la canción. Prueba con otra descripción. No se gastó tu mensaje.");
   } catch (e) {
-    await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
+    if (r?.ok) await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", `${label} no respondió ahora. No se gastó tu mensaje.`);
   }

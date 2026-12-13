@@ -133,6 +133,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
       else if (d.type === "progress") setBusy(`Creando tu video… ${Math.min(99, Math.round((Number(d.t) + 1) / SECONDS * 100))}%`);
       else if (d.type === "end") { if (d.bad) fail("No se pudo crear el video. Prueba con otra descripción."); else if (relay && (!recorder || recorder.state === "inactive")) fail("No se pudo crear el video. Inténtalo de nuevo."); else setTimeout(() => { try { recorder?.stop(); } catch { fail("No se pudo crear el video. Inténtalo de nuevo."); } }, 150); }
       else if (d.type === "done") finish(() => resolve({ blob: d.blob as Blob, mime: String(d.mime) }));
+      else if (d.type === "check") finish(() => reject(Object.assign(new Error("La escena tiene un error."), { repair: String(d.message ?? "") })));
       else if (d.type === "error") fail(d.message === "recorder" ? "Este navegador no puede crear videos. Prueba con Chrome, Edge o Safari actualizado." : "No se pudo crear el video. Prueba con otra descripción.");
     };
     const timer = setTimeout(() => fail("El video tardó demasiado. Inténtalo de nuevo."), (SECONDS + 30) * 1000);
@@ -168,8 +169,19 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
           try { if (ac.state !== "running") await ac.resume(); const buf = await renderSoundtrack(res.sound as Soundtrack, SECONDS); if (ac.state === "running") snd = { ac, buf }; } catch { snd = null; }
         }
         setBusy("Creando tu video… 0%");
-        const v = await record(res.code, vert, snd, imgs);
-        item = { ...base, blob: v.blob, mime: v.mime, source: res.code, vertical: vert, ...(imgs.length ? { images: imgs } : {}) };
+        let code = res.code; let v: { blob: Blob; mime: string };
+        try { v = await record(code, vert, snd, imgs); }
+        catch (e) {
+          // La prueba previa encontró un error o la pantalla vacía: la IA la corrige una vez (sin gastar mensaje).
+          const why = (e as { repair?: string }).repair; if (!why) throw e;
+          setBusy("La prueba encontró un problema en la escena. Corrigiéndolo…");
+          const fix = await call.studioCompose(kind, p, { previous: code, vertical: vert, scene, repairError: why, ...(imgs.length ? { imageCount: imgs.length } : {}) });
+          if (!fix.code) throw new Error("No se pudo crear el video. Prueba con otra descripción.");
+          code = fix.code; setBusy("Creando tu video… 0%");
+          try { v = await record(code, vert, snd, imgs); }
+          catch (e2) { if ((e2 as { repair?: string }).repair) throw new Error("No se pudo crear el video. Prueba con otra descripción."); throw e2; }
+        }
+        item = { ...base, blob: v.blob, mime: v.mime, source: code, vertical: vert, ...(imgs.length ? { images: imgs } : {}) };
       } else {
         if (!res.score) throw new Error("No se pudo crear la canción. Prueba con otra descripción.");
         setBusy("Tocando tu canción con los instrumentos…");
