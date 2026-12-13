@@ -166,10 +166,21 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       setStatus(`Revisando el código como un revisor exigente${reviews > 1 ? ` (vuelta ${r + 1} de ${reviews})` : ""}`);
       const before = cur; const beforeCheck = lastCheck; const beforeReport = report; const beforeShot = shot;
       let reply = "";
-      try { reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report, screenshot: shot }); }
-      catch (e) {
-        // La revisión es un extra: si los modelos están ocupados, el trabajo de los pasos ya quedó aplicado y probado.
-        if ((e as Error).name === "AbortError") throw e;
+      // La revisión es un extra: si los modelos gratis están ocupados (muchas llamadas seguidas), espera un poco y
+      // lo intenta una vez más; si sigue sin modelo, el trabajo de los pasos ya quedó aplicado y probado.
+      for (let attempt = 0; attempt < 2 && !reply; attempt++) {
+        try { reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report, screenshot: attempt ? "" : shot }); }
+        catch (e) {
+          if ((e as Error).name === "AbortError") throw e;
+          if (attempt) break;
+          setStatus("Los modelos están ocupados: espero unos segundos para revisar el código");
+          await new Promise<void>((ok, fail) => {
+            const t = setTimeout(ok, 35000);
+            abort.current?.signal.addEventListener("abort", () => { clearTimeout(t); fail(new DOMException("Cancelado", "AbortError")); }, { once: true });
+          });
+        }
+      }
+      if (!reply) {
         add({ role: "assistant", text: "🔎 No pude hacer la revisión final ahora (los modelos están ocupados). Lo demás quedó aplicado y probado; puedes pedirme «revisa el código» más tarde." });
         break;
       }

@@ -103,7 +103,7 @@ export function lintProject(files: Record<string, string>): string[] {
   const jsSrc = paths.filter(p => /\.(?:m?js|tsx?|jsx)$/i.test(p)).map(p => files[p]).join("\n")
     + "\n" + [...htmlSrc.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]).join("\n");
   if (htmlSrc && jsSrc.trim()) {
-    const idle = [...htmlSrc.matchAll(/<(?:button|span|output|progress|meter)\b([^>]*?)\bid\s*=\s*["']([\w-]+)["']([^>]*)>/gi)]
+    const idle = [...htmlSrc.matchAll(/<(?:button|span|output|progress|meter|p)\b([^>]*?)\bid\s*=\s*["']([\w-]+)["']([^>]*)>/gi)]
       .filter(m => !/\bon\w+\s*=|\btype\s*=\s*["']submit/i.test(m[1] + m[3]))
       .map(m => m[2])
       .filter(id => !jsSrc.includes(id) && !(id.includes("-") && jsSrc.includes(id.replace(/-(\w)/g, (_x, c: string) => c.toUpperCase()))));

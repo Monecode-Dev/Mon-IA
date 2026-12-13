@@ -58,8 +58,8 @@ describe("sin avisos falsos", () => {
 });
 describe("revisión final de Mon Code", () => {
   it("avisa de botones o marcadores que el código nunca usa, sin forzar corrección", () => {
-    const idle = lintProject({ "index.html": `<html><body><span id="record">0</span><button onclick="x()" id="b2">b</button><script src="main.js"></script></body></html>`, "main.js": `function x(){}` });
-    expect(idle).toHaveLength(1); expect(idle[0]).toMatch(/^Aviso:.*#record/);
+    const idle = lintProject({ "index.html": `<html><body><span id="record">0</span><p id="best">0</p><button onclick="x()" id="b2">b</button><script src="main.js"></script></body></html>`, "main.js": `function x(){}` });
+    expect(idle).toHaveLength(1); expect(idle[0]).toMatch(/^Aviso:.*#record, #best/);
     const base: CheckReport = { logs: [], shots: [], timedOut: false };
     expect(checkFailed({ ...base, lint: idle })).toBe(false);
     expect(describeCheck({ ...base, lint: idle })).toContain("#record");
