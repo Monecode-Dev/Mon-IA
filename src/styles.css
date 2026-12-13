@@ -1110,3 +1110,7 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .siteai-note{font-style:italic}.siteai-list{display:flex;flex-direction:column;gap:10px}
 .siteai .small{font-size:12px}
 @media(max-width:600px){.siteai-card{padding:12px}.siteai-tools{grid-template-columns:1fr}.siteai-actions button{flex:1 1 auto;justify-content:center}}
+/* Mon Videos y Mon Música: fotos y archivos adjuntos */
+.studio-atts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.studio-atts .studio-ref-chip{max-width:min(260px,100%)}
+.studio-form.dragging{outline:2px dashed var(--accent,#2a8cff);outline-offset:4px}

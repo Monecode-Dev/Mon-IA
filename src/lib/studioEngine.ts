@@ -2,14 +2,17 @@ import type { Score } from "./api";
 
 /** Página aislada que dibuja la escena. Corre en un iframe sin acceso a Mon IA.
  *  Con relay=false la graba ella misma (sin sonido). Con relay=true envía cada cuadro a la app, que lo graba junto con el sonido. */
-export function videoRecorderHtml(code: string, W: number, H: number, seconds: number, relay = false) {
+export function videoRecorderHtml(code: string, W: number, H: number, seconds: number, relay = false, images: string[] = []) {
   const safe = JSON.stringify(code).replace(/</g, "\\u003c");
+  const imgs = JSON.stringify(images.filter(u => /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u))).replace(/</g, "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100%;height:100%;object-fit:contain;display:block}</style></head><body><canvas id="c" width="${W}" height="${H}"></canvas><script>
 const W=${W},H=${H},SECS=${seconds},FPS=30,RELAY=${relay ? "true" : "false"};const c=document.getElementById("c");const ctx=c.getContext("2d");
 const rand=n=>{const x=Math.sin((n|0)*12.9898+78.233)*43758.5453;return x-Math.floor(x)};
 const send=m=>parent.postMessage(Object.assign({monStudio:1},m),"*");
-let draw;try{draw=new Function("ctx","t","W","H","rand",${safe});}catch(e){send({type:"error",message:String(e&&e.message||e)});}
-let fails=0;const frame=t=>{try{ctx.save();draw(ctx,t,W,H,rand);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}};
+let draw;try{draw=new Function("ctx","t","W","H","rand","img",${safe});}catch(e){send({type:"error",message:String(e&&e.message||e)});}
+const img=${imgs}.map(s=>{const i=new Image();i.src=s;return i});
+let fails=0;const frame=t=>{try{ctx.save();draw(ctx,t,W,H,rand,img);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}};
+const go=()=>{
 if(draw&&RELAY){frame(0);let started=false;
 const push=()=>{createImageBitmap(c).then(b=>parent.postMessage({monStudio:1,type:"frame",bmp:b},"*",[b])).catch(()=>{})};
 window.addEventListener("message",e=>{if(e.source!==parent||!e.data||e.data.monStudio!==1||e.data.type!=="go"||started)return;started=true;
@@ -26,7 +29,9 @@ rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
 rec.onstop=()=>{const type=(rec.mimeType||mime||"video/webm").split(";")[0];if(fails>FPS*SECS*0.5){send({type:"error",message:"draw"});return;}send({type:"done",blob:new Blob(chunks,{type}),mime:type});};
 rec.start(500);const t0=performance.now();let last=-1;
 const tick=()=>{const t=(performance.now()-t0)/1000;if(t>=SECS){frame(SECS);clearInterval(iv);setTimeout(()=>rec.stop(),120);return;}frame(t);const s=Math.floor(t);if(s!==last){last=s;send({type:"progress",t:s})}};
-const iv=setInterval(tick,1000/FPS);}}
+const iv=setInterval(tick,1000/FPS);}}};
+// Las fotos adjuntas se cargan antes de grabar el primer cuadro (si una falla, la escena sigue sin ella).
+Promise.all(img.map((i,k)=>(i.decode?i.decode():Promise.resolve()).catch(()=>{const cv=document.createElement("canvas");cv.width=cv.height=1;img[k]=cv;}))).then(go);
 </script></body></html>`;
 }
 

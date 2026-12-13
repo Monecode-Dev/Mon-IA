@@ -28,6 +28,7 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
+import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, cleanFileText, cleanStudioImages, refsPrompt } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
@@ -1118,9 +1119,9 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
 // ---------- Mon Videos y Mon Música sin proveedores externos ----------
 // El modelo escribe una animación (canvas 2D) o una partitura; la app la graba o la sintetiza en el navegador.
 const VIDEO_SYSTEM = `Eres el director de animación de Mon Videos. Respondes SOLO con el cuerpo de una función de JavaScript, sin explicación ni bloques de código.
-La función se llama una vez por cuadro con (ctx, t, W, H, rand): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), y rand(n) da un número pseudoaleatorio estable entre 0 y 1 para el entero n.
+La función se llama una vez por cuadro con (ctx, t, W, H, rand, img): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), rand(n) da un número pseudoaleatorio estable entre 0 y 1 para el entero n, e img es la lista de fotos que adjuntó la persona (vacía si no adjuntó ninguna).
 Dibuja el cuadro COMPLETO cada vez (empieza pintando todo el fondo). Haz una escena cinematográfica, bonita y llena de detalle que cuente lo que pide la persona: cielo o fondo con degradados, varias capas con paralaje, personajes u objetos dibujados con formas (arcos, curvas bezier, elipses), sombras suaves, luces, partículas y movimiento de cámara suave (paneo o zoom con ctx.save/translate/scale/restore). Si pide 3D, simula profundidad con perspectiva, tamaños que cambian con la distancia y sombreado.
-Usa solo matemáticas y la API de canvas 2D. No uses fetch, import, document, window, eval, setTimeout, imágenes externas ni texto visible salvo que lo pidan. Todo debe moverse de forma fluida y continua durante los 8 segundos. Escala todo con W y H para que funcione en horizontal y en vertical. No guardes estado entre cuadros: todo depende de t.`;
+Usa solo matemáticas y la API de canvas 2D. No uses fetch, import, document, window, eval, setTimeout, imágenes externas (solo las de img) ni texto visible salvo que lo pidan. Todo debe moverse de forma fluida y continua durante los 8 segundos. Escala todo con W y H para que funcione en horizontal y en vertical. No guardes estado entre cuadros: todo depende de t.`;
 const MUSIC_INSTRUMENTS = ["piano", "epiano", "guitar", "eguitar", "bass", "strings", "violin", "cello", "pizzicato", "marimba", "vibraphone", "harp", "flute", "trumpet", "sax", "brass", "choir", "pad", "organ", "accordion", "bell", "synth", "timpani", "drums"];
 const MUSIC_GUIDE = `Instrumentos disponibles (todos suenan a instrumentos reales grabados): piano, epiano (piano eléctrico), guitar (guitarra acústica), eguitar (guitarra eléctrica limpia), bass (bajo eléctrico), strings (orquesta de cuerdas), violin, cello, pizzicato (cuerdas pellizcadas), marimba, vibraphone, harp (arpa), flute (flauta), trumpet (trompeta), sax (saxofón), brass (sección de metales), choir (coro), pad (fondo suave), organ (órgano), accordion (acordeón), bell (campanitas), synth (sintetizador moderno), timpani (timbales de orquesta), drums (batería).
 En "drums" usa 36 bombo, 38 caja, 37 aro, 39 palmada, 42 platillo cerrado, 46 platillo abierto, 49 crash, 51 ride, 41 43 45 47 48 50 toms, 54 pandereta, 70 maracas.
@@ -1185,16 +1186,28 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
   if (!r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
   const previous = str(request.data?.previous, 14000);
   const vertical = request.data?.vertical === true;
+  // Adjuntos: fotos (la IA las ve; en Mon Videos el navegador las dibuja en la escena) y texto de archivos (letra, guion…).
+  const images = cleanStudioImages(request.data?.images);
+  const keptImages = images.length ? images.length : Math.min(MAX_STUDIO_IMAGES, Math.max(0, Math.floor(Number(request.data?.imageCount) || 0)));
+  const fileText = cleanFileText(request.data?.fileText);
+  const fileName = str(request.data?.fileName, 80);
   try {
-    const ask = kind === "video"
-      ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
-      : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`);
-    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask }];
     const tools3d = (await mediaSettings()).tools.model3d;
     const routeOpts = (msgs: ChatMsg[], maxTokens: number) => ({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens, messages: msgs, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
+    // Un modelo con visión mira las fotos. Si ninguno puede, se sigue sin la descripción (las fotos igual salen en el video).
+    const photos = images.length ? await Promise.race([
+      runRoutes({ ...routeOpts([{ role: "user", content: [{ type: "text", text: DESCRIBE_PHOTOS(images.length, kind) }, ...images.map(url => ({ type: "image_url" as const, image_url: { url } }))] }], 600), model: DEFAULT_MODEL, fallbackModels: modelsForPlan(access.plan) })
+        .then(x => cleanFileText(x.answer).slice(0, 1500)).catch(() => ""),
+      new Promise<string>(res => setTimeout(() => res(""), 35000))
+    ]) : "";
+    const refs = refsPrompt(kind, { images: keptImages, photos, fileName, fileText });
+    const ask = (kind === "video"
+      ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
+      : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`)) + refs;
+    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask }];
     const run = () => runRoutes(routeOpts(messages, Math.min(8000, Math.max(3000, access.limits.maxOutputTokens))));
     // La música y los efectos del video se escriben al mismo tiempo que la escena. Si no llegan a tiempo, el video sale igual.
-    const scene = str(request.data?.scene, 1500) || prompt;
+    const scene = [str(request.data?.scene, 1500) || prompt, photos ? `Fotos que salen en el video: ${photos}` : "", fileText ? `Guion: ${fileText.slice(0, 1200)}` : ""].filter(Boolean).join("\n");
     const soundP = kind === "video" ? Promise.race([
       runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
       new Promise<null>(res => setTimeout(() => res(null), 40000))
@@ -1203,7 +1216,7 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
       const { answer } = await run();
       if (kind === "video") {
         const code = cleanAnswer(answer);
-        if (/ctx\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", code); const sound = await soundP; return { code, sound, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) }; } catch { /* reintenta */ } }
+        if (/ctx\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", "img", code); const sound = await soundP; return { code, sound, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) }; } catch { /* reintenta */ } }
       } else {
         const score = parseScore(answer);
         if (score) return { score, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };

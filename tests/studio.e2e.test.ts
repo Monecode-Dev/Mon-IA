@@ -1,0 +1,82 @@
+// Mon Videos y Mon Música con fotos y archivos adjuntos, contra Firestore real (emulador) y proveedores simulados.
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { getFirestore, Timestamp } from "firebase-admin/firestore";
+
+process.env.GROQ_API_KEY = "gsk_test"; process.env.GEMINI_API_KEY = "gem_test";
+const h = await import("../server/handlers.js");
+const db = getFirestore();
+const as = (uid: string, data: unknown) => ({ auth: { uid, token: { firebase: { sign_in_provider: "google.com" } } }, data, ip: "1.2.3.4" } as never);
+const provider = (baseUrl: string) => ({ name: baseUrl, baseUrl, capability: "texto", enabled: true, freeTierConfirmed: true, requiresBilling: false, status: "ok", limits: { rpd: 100000 }, models: [] });
+const sse = (text: string) => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+const JPG = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";
+const SCENE = "ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);if(img[0]&&img[0].width){const k=Math.max(W/img[0].width,H/img[0].height)*(1+t*0.02);ctx.drawImage(img[0],(W-img[0].width*k)/2,(H-img[0].height*k)/2,img[0].width*k,img[0].height*k);}";
+const SCORE = JSON.stringify({ title: "Atardecer", bpm: 90, bars: 12, tracks: [{ instrument: "piano", volume: 0.8, loop: 0, notes: [[0, 1, 60, 0.8], [1, 1, 64, 0.7]] }] });
+
+type Call = { url: string; body: { model: string; messages: { role: string; content: unknown }[] } };
+let calls: Call[] = [];
+afterEach(() => vi.unstubAllGlobals());
+function fake() {
+  calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as Call["body"]; calls.push({ url, body });
+    const sys = String(body.messages[0]?.content ?? "");
+    if (url.includes("vision.test")) return sse("Foto 1: un perro café en una playa, al centro, luz de atardecer.\nÁnimo: alegría");
+    if (sys.includes("diseñador de sonido")) return sse('{"music":null,"sfx":[{"t":0,"d":8,"type":"waves","vol":0.4}]}');
+    if (sys.includes("compositor de Mon Música")) return sse(SCORE);
+    return sse(SCENE);
+  }));
+}
+const textOf = (c: Call) => c.body.messages.map(m => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
+
+beforeAll(async () => {
+  await db.doc("aiProviders/groq").set(provider("https://text.test/v1"));
+  await db.doc("aiProviders/gemini").set(provider("https://vision.test/v1"));
+  // Mon-5.5 escribe (sin visión); la ruta de Gemini es la única que ve imágenes.
+  await db.doc("config/modelMap").set({ routes: { "Mon-5.5": [{ providerId: "groq", modelId: "texto" }, { providerId: "gemini", modelId: "ojos", supportsVision: true }] } });
+  await db.doc("users/estudio").set({ plan: "max", planExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 86400_000), displayName: "Ana" });
+});
+
+describe("Mon Videos con fotos", () => {
+  it("la IA ve la foto, la escena la dibuja con img y el sonido sabe qué hay", async () => {
+    fake();
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Mi perro en la playa", images: [JPG], fileText: "Escena 1: el perro corre.\nEscena 2: salta al agua.", fileName: "guion.txt" })) as { code: string; sound: { sfx: unknown[] } | null };
+    expect(r.code).toContain("img[0]");
+    const vision = calls.find(c => c.url.includes("vision.test") && textOf(c).includes("image_url"))!;
+    expect(vision).toBeTruthy(); expect(textOf(vision)).toContain(JPG);
+    const scene = calls.find(c => textOf(c).includes("director de animación"))!;
+    expect(scene.url).toContain("text.test"); // escribir la escena no necesita visión
+    expect(textOf(scene)).toMatch(/1 foto[\s\S]*img\[0\][\s\S]*un perro café[\s\S]*«guion\.txt»[\s\S]*salta al agua/);
+    expect(textOf(scene)).not.toContain("base64"); // la foto no viaja en el pedido de la escena
+    const sound = calls.find(c => textOf(c).includes("diseñador de sonido"))!;
+    expect(textOf(sound)).toMatch(/un perro café/);
+  });
+  it("al cambiar un video con fotos, no se vuelven a enviar pero la escena sabe que siguen", async () => {
+    fake();
+    await h.studioCompose(as("estudio", { kind: "video", prompt: "Que sea de noche", previous: SCENE, imageCount: 2 }));
+    expect(calls.some(c => c.url.includes("vision.test") && textOf(c).includes("image_url"))).toBe(false);
+    expect(textOf(calls.find(c => textOf(c).includes("director de animación"))!)).toMatch(/2 fotos[\s\S]*img\[0\], img\[1\]/);
+  });
+  it("si ninguna ruta puede ver fotos, el video sale igual", async () => {
+    await db.doc("config/modelMap").set({ routes: { "Mon-5.5": [{ providerId: "groq", modelId: "texto" }] } });
+    fake();
+    const r = await h.studioCompose(as("estudio", { kind: "video", prompt: "Mi perro en la playa", images: [JPG] })) as { code: string };
+    expect(r.code).toContain("img[0]");
+    await db.doc("config/modelMap").set({ routes: { "Mon-5.5": [{ providerId: "groq", modelId: "texto" }, { providerId: "gemini", modelId: "ojos", supportsVision: true }] } });
+  });
+});
+
+describe("Mon Música con foto y letra", () => {
+  it("compone a partir de lo que muestra la foto y de la letra", async () => {
+    fake();
+    const r = await h.studioCompose(as("estudio", { kind: "music", prompt: "Balada", images: [JPG], fileText: "Coro: siempre juntos", fileName: "letra.docx" })) as { score: { title: string } };
+    expect(r.score.title).toBe("Atardecer");
+    const ask = textOf(calls.find(c => textOf(c).includes("compositor de Mon Música"))!);
+    expect(ask).toMatch(/una foto como inspiración[\s\S]*Ánimo: alegría[\s\S]*«letra\.docx»[\s\S]*siempre juntos/);
+  });
+  it("descarta adjuntos que no son fotos válidas", async () => {
+    fake();
+    await h.studioCompose(as("estudio", { kind: "music", prompt: "Balada tranquila", images: ["https://malo.com/x.jpg", "data:image/svg+xml;base64,PHN2Zz4="] }));
+    expect(calls.some(c => c.url.includes("vision.test") && textOf(c).includes("image_url"))).toBe(false);
+    expect(textOf(calls[calls.length - 1])).not.toMatch(/inspiración/);
+  });
+});
