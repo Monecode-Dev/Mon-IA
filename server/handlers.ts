@@ -18,7 +18,8 @@ import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig 
 import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstName, sanitizeGame } from "./games.js";
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
-import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
+import { geminiImageModels } from "./geminiImages.js";
+import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
@@ -100,6 +101,11 @@ async function apiKeyFor(providerId: string): Promise<string | null> {
   const envKey = getApiKey(providerId); if (envKey) return envKey;
   const name = secretNameFor(providerId); if (!name) return null;
   return (await secretValue(name)).value || null;
+}
+/** Respaldo de Mon Pics con Gemini (si hay clave de Gemini): se usa cuando Cloudflare está saturado o sin cupo. */
+async function imageBackup(): Promise<GeminiBackup | null> {
+  const key = await apiKeyFor("gemini"); if (!key) return null;
+  return { key, models: await geminiImageModels(key) };
 }
 async function cfConfig(): Promise<ImageConfig | null> {
   return imageConfig({ accountId: (await secretValue("CLOUDFLARE_ACCOUNT_ID")).value, token: (await secretValue("CLOUDFLARE_AI_TOKEN")).value });
@@ -1934,15 +1940,15 @@ async function recordImageAttempts(attempts: Attempt[]): Promise<void> {
   await db.doc("config/imageModelStatus").set(patch, { merge: true }).catch(() => undefined);
 }
 
-export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => {
+export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => {
   const uid = requireAuth(request);
   const demo = await demoFor(request);
   if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear imágenes con Mon Pics.", { kind: "login_required" });
   const icfg = await appConfig();
   if (!icfg.images.enabled) throw featureOff("Mon Pics");
   if (request.data?.kind === "sticker" && !icfg.images.stickys) throw featureOff("Mon Stickys");
-  const cf = await cfConfig();
-  if (!cf) throw new HttpsError("failed-precondition", "Mon Pics no está disponible en este momento.", { kind: "images_unconfigured" });
+  const cf = await cfConfig(); const gem = await imageBackup();
+  if (!cf && !gem) throw new HttpsError("failed-precondition", "Mon Pics no está disponible en este momento.", { kind: "images_unconfigured" });
   const prompt = cleanPrompt(request.data?.prompt);
   const sticker = request.data?.kind === "sticker";
   const requestedImageModel = sticker ? PICTURE_MODEL : (str(request.data?.model, 60) || (request.data?.image ? PICTURE_EDIT_MODEL : icfg.images.defaultModel || PICTURE_MODEL));
@@ -1988,7 +1994,7 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
   try {
     const b64 = (d: string) => Buffer.from(d.slice(d.indexOf(",") + 1), "base64");
     const r = await runImageChain(settings.chains[task], task, { prompt: finalPrompt, image: source ? b64(source) : undefined, mask: mask ? b64(mask) : undefined, strength }, cf,
-      { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 52_000, perAttemptMs: 35_000 });
+      { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 120_000, perAttemptMs: 35_000, gemini: gem });
     image = r.image; engine = r.model; fallback = r.attempts.length > 1;
     await recordImageAttempts(r.attempts);
   }
@@ -3546,8 +3552,8 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
 
   if (tool === "pics") {
     if (!cfg.images.enabled) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "feature_off" }); }
-    const cf = await cfConfig();
-    if (!cf) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "images_unconfigured" }); }
+    const cf = await cfConfig(); const gem = await imageBackup();
+    if (!cf && !gem) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "images_unconfigured" }); }
     const prompt = cleanPrompt(request.data?.prompt);
     if (prompt.length < 3) { await refundSlot(); throw new HttpsError("invalid-argument", "Describe la imagen que quieres (al menos unas palabras)."); }
     const perDay = Math.max(0, Number(access.limits.imagesPerDay ?? 0));
@@ -3564,7 +3570,7 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
     if (got !== "ok") { await refundSlot(); throw new HttpsError("resource-exhausted", "Las imágenes de esta página se acabaron por hoy. Vuelve mañana.", { kind: "image_limit" }); }
     try {
       const settings = await imageSettings();
-      const r = await runImageChain(settings.chains.create, "create", { prompt }, cf, { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 50_000, perAttemptMs: 35_000 });
+      const r = await runImageChain(settings.chains.create, "create", { prompt }, cf, { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 110_000, perAttemptMs: 35_000, gemini: gem });
       await recordImageAttempts(r.attempts);
       return { image: r.image };
     } catch (e) {
