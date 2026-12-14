@@ -68,6 +68,18 @@ export const CONNECTORS: ConnectorDef[] = [
       { id: "issues", label: "Issues", params: [P("repo", "Repositorio (dueño/nombre)", false, 140)], hint: "Issues abiertos (de un repositorio o los asignados a la persona)." },
       { id: "create_issue", label: "Crear issue", write: true, params: [P("repo", "Repositorio (dueño/nombre)", true, 140), P("title", "Título", true, 200), P("body", "Descripción", false, 5000)], hint: "Abre un issue nuevo." }
     ] },
+  { id: "monbase", name: "MonBase", category: "Programación", auth: "token", description: "Tus proyectos de MonBase: datos, jugadores y rankings; guarda documentos con tu permiso.",
+    keywords: /\b(mon ?base|base de datos de mi juego|mis proyectos de juego|jugadores|rankings?|colecci[oó]n(es)?)\b/i, tokenUrl: "https://monbase-livid.vercel.app",
+    tokenSteps: ["Abre MonBase y entra con tu cuenta.", "Elige un proyecto → Ajustes → «Conectar con Mon IA» → «Crear llave».", "Copia la llave (empieza con «mbk_») y pégala aquí."],
+    fields: [{ key: "key", label: "Llave para Mon IA", placeholder: "mbk_…", secret: true, pattern: /^mbk_[A-Za-z0-9_-]{40,60}$/ }],
+    actions: [
+      { id: "projects", label: "Mis proyectos", params: [], hint: "Proyectos de MonBase con su nombre y dominios." },
+      { id: "stats", label: "Resumen de un proyecto", params: [P("app", "Proyecto (id)", true, 30)], hint: "Jugadores, documentos por colección, rankings y archivos." },
+      { id: "docs", label: "Ver documentos", params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60)], hint: "Primeros documentos de una colección, con sus datos." },
+      { id: "users", label: "Jugadores", params: [P("app", "Proyecto (id)", true, 30), P("search", "Buscar por nombre o correo", false, 100)], hint: "Jugadores recientes del proyecto." },
+      { id: "top", label: "Ranking", params: [P("app", "Proyecto (id)", true, 30), P("board", "Nombre del ranking", true, 60)], hint: "Mejores puntajes de un ranking." },
+      { id: "set_doc", label: "Guardar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento (vacío = nuevo)", false, 60), P("data", "Datos en JSON", true, 20000)], hint: "Crea o reemplaza un documento (data es un objeto JSON)." }
+    ] },
   { id: "gitlab", name: "GitLab", category: "Programación", auth: "token", description: "Tus proyectos e issues de GitLab.",
     keywords: /\bgitlab\b/i, tokenUrl: "https://gitlab.com/-/user_settings/personal_access_tokens",
     tokenSteps: ["En GitLab abre tu perfil → Preferences → Access tokens.", "Crea un token con el permiso «read_api».", "Cópialo (empieza con «glpat-») y pégalo aquí."],

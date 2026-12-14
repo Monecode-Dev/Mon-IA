@@ -1,4 +1,4 @@
-import { Bitcoin, CalendarDays, CloudSun, DollarSign, Hash, Mail, type LucideIcon } from "lucide-react";
+import { Bitcoin, CalendarDays, CloudSun, Database, DollarSign, Hash, Mail, type LucideIcon } from "lucide-react";
 import { BRAND_ICONS } from "../lib/brandIcons";
 
 /** Color estable por conector para su inicial (si no tiene logo). */
@@ -6,7 +6,7 @@ const hue = (id: string) => [...id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)
 /** Servicios sin logo libre (la marca pidió quitarlo de simple-icons) o sin marca propia: un ícono con su color. */
 const GLYPHS: Record<string, { icon: LucideIcon; color: string }> = {
   outlook: { icon: Mail, color: "#0078D4" }, slack: { icon: Hash, color: "#4A154B" }, weather: { icon: CloudSun, color: "#F59E0B" },
-  currency: { icon: DollarSign, color: "#16A34A" },
+  currency: { icon: DollarSign, color: "#16A34A" }, monbase: { icon: Database, color: "#FF8420" },
   holidays: { icon: CalendarDays, color: "#DC2626" }, crypto: { icon: Bitcoin, color: "#F7931A" }
 };
 /** Logo real del servicio (o su ícono) en un cuadrito. */

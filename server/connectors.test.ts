@@ -130,3 +130,29 @@ describe("acciones", () => {
     expect(describeWrite(connectorById("todoist")!, "add", { content: "Comprar leche", due: "mañana" })).toBe("Agregar la tarea «Comprar leche» para mañana");
   });
 });
+
+describe("MonBase", () => {
+  const def = connectorById("monbase")!;
+  const key = `mbk_${"a".repeat(43)}`;
+  it("pide una llave mbk_ válida", () => {
+    expect(cleanFields(def, { key: "hola" }).ok).toBe(false);
+    expect(cleanFields(def, { key }).ok).toBe(true);
+  });
+  it("llama solo a la dirección fija de MonBase y lee los proyectos", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => { calls.push({ url, body: JSON.parse(String(init.body)) }); return Response.json({ apps: [{ id: "juego", name: "Mi juego", domains: ["https://juego.vercel.app"], created: 0 }] }); }));
+    const out = await runAction(def, "projects", {}, { fields: { key } });
+    expect(out).toContain("Mi juego (id: juego)");
+    expect(calls[0].url).toBe("https://monbase-livid.vercel.app/api/monbase");
+    expect(calls[0].body).toEqual({ action: "apps", token: key });
+  });
+  it("guardar exige JSON de objeto, pide confirmación y muestra el error de MonBase", async () => {
+    expect(def.actions.find(a => a.id === "set_doc")?.write).toBe(true);
+    await expect(runAction(def, "set_doc", { app: "juego", collection: "c", data: "[1]" }, { fields: { key } })).rejects.toThrow(/objeto JSON/);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Ese proyecto no es tuyo" }, { status: 403 })));
+    await expect(runAction(def, "stats", { app: "otro" }, { fields: { key } })).rejects.toThrow("MonBase: Ese proyecto no es tuyo");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "x" }, { status: 401 })));
+    await expect(runAction(def, "stats", { app: "juego" }, { fields: { key } })).rejects.toMatchObject({ auth: true });
+    expect(describeWrite(def, "set_doc", { app: "juego", collection: "c", data: "{}" })).toContain("documento nuevo");
+  });
+});

@@ -52,6 +52,22 @@ export async function refreshCredential(def: ConnectorDef, clientId: string, cli
   return { access: t.access_token, refresh: typeof t.refresh_token === "string" ? t.refresh_token : cred.refresh, expiresAt: Date.now() + Number(t.expires_in ?? 3600) * 1000 };
 }
 
+// ───────── MonBase (la base de datos de juegos de Monecode) ─────────
+/** Dirección fija de MonBase; solo el dueño del servidor la cambia (MONBASE_URL). */
+const monbaseUrl = () => { const u = (process.env.MONBASE_URL ?? "").trim(); return /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(u) ? u : "https://monbase-livid.vercel.app"; };
+async function monbase(key: string | undefined, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  let r: Response;
+  try { r = await fetch(`${monbaseUrl()}/api/monbase`, { method: "POST", headers: { "User-Agent": UA, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, token: key }), signal: AbortSignal.timeout(15_000), redirect: "error" }); }
+  catch { throw new ConnectorError("MonBase no respondió. Inténtalo de nuevo en un momento."); }
+  let j: Record<string, unknown> = {};
+  try { j = obj(await r.json()); } catch { /* sin cuerpo */ }
+  if (r.status === 401) throw new ConnectorError("MonBase rechazó la llave. Crea otra en MonBase y vuelve a conectar.", true);
+  if (!r.ok) throw new ConnectorError(`MonBase: ${s(j.error, 200) || `error ${r.status}`}`);
+  return j;
+}
+const mbJson = (v: unknown, n = 400) => s(JSON.stringify(v ?? null), n);
+const mbDate = (t: unknown) => (Number(t) ? new Date(Number(t)).toISOString().slice(0, 10) : "—");
+
 /** Comprueba la conexión y devuelve un nombre para mostrar (correo, usuario…). */
 export async function whoami(def: ConnectorDef, c: Credential): Promise<string> {
   const f = c.fields ?? {};
@@ -61,6 +77,7 @@ export async function whoami(def: ConnectorDef, c: Credential): Promise<string> 
     case "dropbox": return s(obj(await http("https://api.dropboxapi.com/2/users/get_current_account", { method: "POST", headers: bearer(c.access) })).email, 120);
     case "spotify": return s(obj(await http("https://api.spotify.com/v1/me", { headers: bearer(c.access) })).display_name, 120);
     case "github": return s(obj(await http("https://api.github.com/user", { headers: { ...bearer(f.token), "X-GitHub-Api-Version": "2022-11-28" } })).login, 80);
+    case "monbase": { const n = arr((await monbase(f.key, { action: "apps" })).apps).length; return `MonBase (${n} ${n === 1 ? "proyecto" : "proyectos"})`; }
     case "gitlab": return s(obj(await http("https://gitlab.com/api/v4/user", { headers: { "PRIVATE-TOKEN": f.token } })).username, 80);
     case "linear": return s(obj(obj(obj(await http("https://api.linear.app/graphql", { headers: { Authorization: f.token }, body: JSON.stringify({ query: "{ viewer { name email } }" }) })).data).viewer).email, 120);
     case "figma": return s(obj(await http("https://api.figma.com/v1/me", { headers: { "X-Figma-Token": f.token } })).email, 120);
@@ -154,6 +171,35 @@ export async function runAction(def: ConnectorDef, actionId: string, p: Record<s
       if (!/^[\w.-]+\/[\w.-]+$/.test(p.repo)) throw new ConnectorError("Escribe el repositorio como dueño/nombre.");
       const i = obj(await http(`https://api.github.com/repos/${p.repo}/issues`, { headers: { ...bearer(f.token), "X-GitHub-Api-Version": "2022-11-28" }, body: JSON.stringify({ title: p.title, body: p.body ?? "" }) }));
       return `Issue #${i.number} creado en ${p.repo}: ${s(i.html_url, 200)}`;
+    }
+    case "monbase.projects": {
+      const v = arr((await monbase(f.key, { action: "apps" })).apps);
+      return v.length ? clip(v.map(a => `• ${s(a.name, 80)} (id: ${s(a.id, 30)}) — dominios: ${arr(a.domains as unknown[]).map(d => s(d, 80)).join(", ") || "ninguno"} — creado ${mbDate(a.created)}`).join("\n")) : "Todavía no tienes proyectos en MonBase.";
+    }
+    case "monbase.stats": {
+      const r = await monbase(f.key, { action: "adminStats", app: p.app });
+      const cols = Object.entries(obj(r.collections)).map(([k, n]) => `${s(k, 60)} (${Number(n)})`).join(", ");
+      return `Proyecto ${p.app}: ${Number(r.users) || 0} jugadores, ${Number(r.docs) || 0} documentos, ${Number(r.files) || 0} archivos.\nColecciones: ${cols || "ninguna"}.\nRankings: ${arr(r.boards).map(b => s(b, 60)).join(", ") || "ninguno"}.`;
+    }
+    case "monbase.docs": {
+      const r = await monbase(f.key, { action: "adminDocs", app: p.app, collection: p.collection, query: { limit: 20 } });
+      const v = arr(r.docs);
+      return v.length ? clip(`${v.map(d => `• ${s(d.id, 60)} — ${mbJson(d.data)} (cambiado ${mbDate(d.updated)})`).join("\n")}${r.more ? "\n(hay más documentos)" : ""}`) : `La colección «${p.collection}» está vacía.`;
+    }
+    case "monbase.users": {
+      const v = arr((await monbase(f.key, { action: "adminUsers", app: p.app, search: p.search ?? "", limit: 25 })).users);
+      return v.length ? clip(v.map(u => `• ${s(u.name, 60)}${u.email ? ` <${s(u.email, 100)}>` : ""} — ${s(u.provider, 20)} — visto ${mbDate(u.lastSeen)}${u.banned ? " (bloqueado)" : ""}`).join("\n")) : "No hay jugadores que coincidan.";
+    }
+    case "monbase.top": {
+      const v = arr((await monbase(f.key, { action: "adminTop", app: p.app, board: p.board, limit: 20 })).top);
+      return v.length ? clip(v.map(x => `${Number(x.rank)}. ${s(x.name, 60)} — ${Number(x.score)}`).join("\n")) : `El ranking «${p.board}» está vacío.`;
+    }
+    case "monbase.set_doc": {
+      let data: unknown;
+      try { data = JSON.parse(p.data); } catch { throw new ConnectorError("Los datos deben ser un objeto JSON válido."); }
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new ConnectorError("Los datos deben ser un objeto JSON, como {\"nivel\": 3}.");
+      const r = obj((await monbase(f.key, { action: "adminSetDoc", app: p.app, collection: p.collection, id: p.id || undefined, data })).doc);
+      return `Documento «${s(r.id, 60)}» guardado en ${p.app} / ${p.collection}.`;
     }
     case "gitlab.projects": {
       const v = arr(await http("https://gitlab.com/api/v4/projects?membership=true&order_by=last_activity_at&per_page=12", { headers: { "PRIVATE-TOKEN": f.token } }));
@@ -314,6 +360,7 @@ export function describeWrite(def: ConnectorDef, actionId: string, p: Record<str
     case "gmail.send": return `Enviar a ${p.to} el correo «${p.subject}»: ${p.body.slice(0, 300)}`;
     case "gcalendar.create": return `Crear «${p.title}» el ${p.start.replace("T", " a las ")}${p.end ? ` hasta ${p.end.split("T")[1] ?? p.end}` : ""}`;
     case "github.create_issue": return `Abrir en ${p.repo} el issue «${p.title}»`;
+    case "monbase.set_doc": return `Guardar en MonBase ${p.app} / ${p.collection}${p.id ? ` el documento «${p.id}»` : " un documento nuevo"}: ${p.data.slice(0, 300)}`;
     case "todoist.add": return `Agregar la tarea «${p.content}»${p.due ? ` para ${p.due}` : ""}`;
     case "discord.post": case "slack.post": case "telegram.send": return `Publicar: «${p.text.slice(0, 300)}»`;
     default: return Object.entries(p).map(([k, v]) => `${k}: ${v.slice(0, 120)}`).join(" · ");
