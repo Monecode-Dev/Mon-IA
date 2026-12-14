@@ -68,7 +68,7 @@ export const CONNECTORS: ConnectorDef[] = [
       { id: "issues", label: "Issues", params: [P("repo", "Repositorio (dueño/nombre)", false, 140)], hint: "Issues abiertos (de un repositorio o los asignados a la persona)." },
       { id: "create_issue", label: "Crear issue", write: true, params: [P("repo", "Repositorio (dueño/nombre)", true, 140), P("title", "Título", true, 200), P("body", "Descripción", false, 5000)], hint: "Abre un issue nuevo." }
     ] },
-  { id: "monbase", name: "MonBase", category: "Programación", auth: "token", description: "Tus proyectos de MonBase: datos, jugadores y rankings; guarda documentos con tu permiso.",
+  { id: "monbase", name: "MonBase", category: "Programación", auth: "token", description: "La base de datos de tus juegos: ve tus proyectos, documentos, jugadores y rankings, y guarda datos cuando lo confirmas.",
     keywords: /\b(mon ?base|base de datos de mi juego|mis proyectos de juego|jugadores|rankings?|colecci[oó]n(es)?)\b/i, tokenUrl: "https://monbase-livid.vercel.app",
     tokenSteps: ["Abre MonBase y entra con tu cuenta.", "Elige un proyecto → Ajustes → «Conectar con Mon IA» → «Crear llave».", "Copia la llave (empieza con «mbk_») y pégala aquí."],
     fields: [{ key: "key", label: "Llave para Mon IA", placeholder: "mbk_…", secret: true, pattern: /^mbk_[A-Za-z0-9_-]{40,60}$/ }],
