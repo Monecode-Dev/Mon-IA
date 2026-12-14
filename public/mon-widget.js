@@ -3,7 +3,10 @@
    Se ve como burbuja flotante o como chat dentro de la página (se elige en «IA en tu página web»).
    En modo chat aparece donde pegues el código, o dentro de un elemento con id="mon-ia-chat" si existe.
    Opcional: data-theme="auto|light|dark" (auto sigue a tu página), data-color="#0070f3" (color principal),
-   data-mode="chat|code|pics" (modo inicial). Desde tu página: MonIA.open("code"), MonIA.close(), MonIA.theme("dark").
+   data-mode="chat|code|pics|agent" (modo inicial). Desde tu página: MonIA.open("code"), MonIA.close(), MonIA.theme("dark").
+   Modo Agente (solo si la página lo ofrece y Mon Code está activado): la página define window.MonIAHost =
+   { context(): texto o promesa con su estado, describe(accion): { title, detail, danger }, run(accion, { files, attachments }): promesa
+   con { text, more } }. La IA solo propone acciones; se hacen cuando la persona pulsa «Hacer».
    Solo funciona en el dominio aprobado; cada respuesta gasta mensajes del plan de quien creó la clave. */
 (function () {
   "use strict";
@@ -17,13 +20,16 @@
   var START = me.getAttribute("data-mode") || "";
   var STORE = "monWidget:" + KEY.slice(-8);
 
-  var LABEL = { chat: "Chat", code: "Mon Code", pics: "Mon Pics" };
-  var SUB = { chat: "Pregunta lo que quieras", code: "Tu asistente de programación", pics: "Crea imágenes con una descripción" };
-  var HINT = { chat: "Escribe un mensaje…", code: "Describe el código que necesitas…", pics: "Describe la imagen: qué aparece, dónde, con qué estilo…" };
+  var LABEL = { chat: "Chat", code: "Mon Code", pics: "Mon Pics", agent: "Agente" };
+  var SUB = { chat: "Pregunta lo que quieras", code: "Tu asistente de programación", pics: "Crea imágenes con una descripción", agent: "Programa, publica y maneja tus proyectos" };
+  var HINT = { chat: "Escribe un mensaje…", code: "Describe el código que necesitas…", pics: "Describe la imagen: qué aparece, dónde, con qué estilo…", agent: "Pide algo o adjunta archivos para publicarlos…" };
   var IDEAS = {
     chat: ["Dame ideas para mi página web", "Explícame algo con palabras sencillas", "Ayúdame a escribir un texto"],
-    code: ["Un botón con efecto al pasar el mouse", "Valida un correo en JavaScript", "Una página HTML con formulario de contacto"]
+    code: ["Un botón con efecto al pasar el mouse", "Valida un correo en JavaScript", "Una página HTML con formulario de contacto"],
+    agent: ["Crea la web de una pizzería y publícala", "¿Qué proyectos tengo y cómo están?", "Publica en GitHub mi proyecto más reciente"]
   };
+  var TEXT_EXT = /\.(html?|css|m?js|ts|jsx|tsx|json|md|txt|svg|xml|csv|ya?ml|toml|py|sh)$/i;
+  var ATTACH_TEXT_MAX = 12000, AGENT_BUDGET = 28000;
   var STYLES = ["Realista", "Ilustración", "3D", "Acuarela", "Pixel art", "Minimalista"];
 
   // Íconos de línea (24×24, trazo 2), sin emojis.
@@ -40,7 +46,11 @@
     down: '<path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
     spark: '<path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.9L12 16.6l-4.9 3.6L9 14.3l-5-3.6 6.1-1.9z"/>',
     reset: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
-    mark: '<path d="M4 18V7l8 6 8-6v11"/>'
+    mark: '<path d="M4 18V7l8 6 8-6v11"/>',
+    agent: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+    clip: '<path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+    play: '<path d="m6 3 14 9-14 9z"/>'
   };
   function icon(n, s) { return '<svg viewBox="0 0 24 24" width="' + (s || 16) + '" height="' + (s || 16) + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + "</svg>"; }
 
@@ -94,20 +104,44 @@
     close();
     return html;
   }
-  function render(text) {
-    var parts = String(text).split(/```/), html = "";
-    parts.forEach(function (p, i) {
-      if (i % 2 === 0) { html += prose(p); return; }
-      var nl = p.indexOf("\n"), lang = nl > -1 ? p.slice(0, nl).trim() : "", code = nl > -1 ? p.slice(nl + 1) : p;
-      if (!/^[\w+#.-]{0,20}$/.test(lang)) { code = p; lang = ""; }
-      code = code.replace(/\n$/, "");
-      html += '<div class="cb"><div class="cbh"><span>' + esc(lang || "código") + '</span><button class="cp" type="button" aria-label="Copiar código">' + icon("copy", 13) + "<span>Copiar</span></button></div><pre><code>" + highlight(code, lang) + "</code></pre></div>";
+  /** Bloques de código de un texto: { lang, path, code }. La primera línea puede ser «html index.html». */
+  function blocks(text) {
+    var out = [];
+    String(text).split(/```/).forEach(function (p, i) {
+      if (i % 2 === 0) { out.push({ prose: p }); return; }
+      var nl = p.indexOf("\n"), head = nl > -1 ? p.slice(0, nl).trim() : "", code = nl > -1 ? p.slice(nl + 1) : p;
+      var m = /^([\w+#.-]{0,20})(?:\s+([^\s`]{1,200}))?$/.exec(head);
+      if (!m) { code = p; m = ["", "", ""]; }
+      out.push({ lang: m[1] || "", path: (m[2] || "").replace(/^\.?\//, ""), code: code.replace(/\n$/, "") });
+    });
+    return out;
+  }
+  /** Archivos escritos en un mensaje (bloques con ruta). */
+  function filesOf(text) {
+    var f = {};
+    blocks(text).forEach(function (b) { if (b.prose == null && b.path && b.lang !== "accion") f[b.path] = b.code + "\n"; });
+    return f;
+  }
+  function actionsOf(text) {
+    var list = [];
+    blocks(text).forEach(function (b) { if (b.lang === "accion") { try { var a = JSON.parse(b.code.trim()); if (a && typeof a === "object" && typeof a.accion === "string") list.push(a); } catch (e) { /* no es JSON */ } } });
+    return list;
+  }
+  function render(text, acts) {
+    var html = "", k = 0;
+    blocks(text).forEach(function (b) {
+      if (b.prose != null) { html += prose(b.prose); return; }
+      if (acts && b.lang === "accion") {
+        var a = null; try { a = JSON.parse(b.code.trim()); } catch (e) { /* no es JSON */ }
+        if (a && typeof a.accion === "string") { html += acts(a, k++); return; }
+      }
+      html += '<div class="cb"><div class="cbh"><span>' + (b.path ? icon("file", 12) + " " : "") + esc(b.path || b.lang || "código") + '</span><button class="cp" type="button" aria-label="Copiar código">' + icon("copy", 13) + "<span>Copiar</span></button></div><pre><code>" + highlight(b.code, b.lang) + "</code></pre></div>";
     });
     return html;
   }
 
   function load() { try { return JSON.parse(sessionStorage.getItem(STORE) || "null") || {}; } catch (e) { return {}; } }
-  function save(h) { try { sessionStorage.setItem(STORE, JSON.stringify({ chat: (h.chat || []).slice(-30), code: (h.code || []).slice(-30) })); } catch (e) { /* sin espacio: no pasa nada */ } }
+  function save(h) { try { sessionStorage.setItem(STORE, JSON.stringify({ chat: (h.chat || []).slice(-30), code: (h.code || []).slice(-30), agent: (h.agent || []).slice(-30) })); } catch (e) { /* sin espacio: no pasa nada */ } }
 
   post("siteAiInfo", {}).then(function (info) {
     if (!info || !info.tools || !info.tools.length) return;
@@ -174,6 +208,18 @@
     '.dl{position:absolute;top:6px;right:6px;width:30px;height:30px;border-radius:8px;border:0;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;backdrop-filter:blur(4px)}.dl:hover{background:rgba(0,0,0,.75)}' +
     '.sk{aspect-ratio:1;background:linear-gradient(90deg,var(--soft) 25%,var(--line) 50%,var(--soft) 75%);background-size:200% 100%;animation:sh 1.2s infinite linear}@keyframes sh{to{background-position:-200% 0}}' +
     '.empty{color:var(--muted);font-size:13px;text-align:center;padding:22px 8px}.empty .big{width:44px;height:44px;margin:0 auto 10px;border-radius:12px;display:grid;place-items:center;background:var(--soft);border:1px solid var(--line);color:var(--text)}' +
+    // Agente
+    '.act{margin:8px 0;border:1px solid var(--line2);border-radius:10px;background:var(--bg);overflow:hidden}.act .ah{display:flex;gap:9px;align-items:flex-start;padding:10px 11px}' +
+    '.act .ai{flex:none;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:var(--soft);color:var(--text)}.act.danger .ai{background:var(--err-bg);color:var(--err)}' +
+    '.act b{display:block;font-size:13.5px}.act small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}' +
+    '.act .ab{display:flex;gap:6px;padding:0 11px 10px 46px}.act .ab button{border:1px solid var(--line2);background:var(--bg);border-radius:7px;padding:4px 11px;font-size:12.5px}' +
+    '.act .ab .do{background:var(--pri);border-color:var(--pri);color:var(--on);display:flex;gap:5px;align-items:center}.act.danger .ab .do{background:var(--err);border-color:var(--err);color:#fff}.act .ab button:disabled{opacity:.5;cursor:default}' +
+    '.act .st{padding:7px 11px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);display:flex;gap:6px;align-items:center;background:var(--bg2)}.act .st.ok{color:#15803d}.act .st.bad{color:var(--err)}' +
+    '.mode-agent .a{align-self:stretch;max-width:100%}.m{min-width:0}.msgs{overflow-x:hidden}' +
+    '.res{flex:none;align-self:center;max-width:94%;font-size:12px;color:var(--muted);background:var(--soft);border-radius:999px;padding:3px 11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.atts{display:flex;flex-wrap:wrap;gap:6px;margin:0 12px 6px}.att{display:flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--bg2);border-radius:8px;padding:3px 4px 3px 8px;font-size:12px;max-width:100%}' +
+    '.att span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}.att button{border:0;background:none;color:var(--muted);width:20px;height:20px;display:grid;place-items:center;border-radius:5px}.att button:hover{background:var(--soft)}' +
+    '.clip{flex:none;width:32px;height:32px;border-radius:8px;border:0;background:none;color:var(--muted);display:grid;place-items:center}.clip:hover{background:var(--soft);color:var(--text)}' +
     '.paused{margin:16px;padding:12px;border-radius:10px;background:var(--soft);color:var(--muted);text-align:center;font-size:13px}' +
     '@media (max-width:520px){.panel{inset:0;width:auto;height:100%;border-radius:0;border:0;padding-bottom:env(safe-area-inset-bottom)}.fab{right:14px;bottom:14px}.panel.open~.fab{display:none}textarea{font-size:16px}}' +
     '@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}';
@@ -223,17 +269,21 @@
 
     // ---- estado
     var saved = load();
-    var hist = { chat: saved.chat || [], code: saved.code || [], pics: [] };
-    var tool = info.tools.indexOf(START) > -1 ? START : info.tools[0];
-    var busy = {}, style = "";
-    info.tools.forEach(function (t) {
+    var hist = { chat: saved.chat || [], code: saved.code || [], pics: [], agent: saved.agent || [] };
+    // El Agente aparece solo si la página sabe hacer acciones (window.MonIAHost) y Mon Code está activado.
+    var HOST = window.MonIAHost && typeof window.MonIAHost.run === "function" ? window.MonIAHost : null;
+    var tools = info.tools.slice();
+    if (HOST && tools.indexOf("code") > -1) tools.push("agent");
+    var tool = tools.indexOf(START) > -1 ? START : tools[0];
+    var busy = {}, style = "", attached = [], pool = {};
+    tools.forEach(function (t) {
       var b = document.createElement("button");
       b.type = "button"; b.className = "tab"; b.setAttribute("role", "tab"); b.dataset.t = t;
       b.innerHTML = icon(t, 15) + "<span>" + LABEL[t] + "</span>";
       b.onclick = function () { tool = t; draw(); };
       tabs.appendChild(b);
     });
-    if (info.tools.length < 2) tabs.style.display = "none";
+    if (tools.length < 2) tabs.style.display = "none";
 
     function draw() {
       panel.className = "panel mode-" + tool + (panel.classList.contains("open") ? " open" : "");
@@ -247,47 +297,137 @@
 
     // ---- Chat y Mon Code
     function drawChat() {
-      var t = tool, code = t === "code";
+      var t = tool, code = t === "code", agent = t === "agent";
       body.innerHTML = (code ? '<div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="file">mon-code</span></div>' : "") +
-        '<div class="msgs" aria-live="polite"></div><form><textarea rows="1" aria-label="Mensaje"></textarea><button class="send" type="submit" aria-label="Enviar">' + icon("send") + "</button></form>" +
-        '<div class="foot">Las respuestas las crea una IA y pueden tener errores.</div>';
+        '<div class="msgs" aria-live="polite"></div>' + (agent ? '<div class="atts"></div>' : "") +
+        "<form>" + (agent ? '<button class="clip" type="button" title="Adjuntar archivos" aria-label="Adjuntar archivos">' + icon("clip") + '</button><input type="file" multiple hidden>' : "") +
+        '<textarea rows="1" aria-label="Mensaje"></textarea><button class="send" type="submit" aria-label="Enviar">' + icon("send") + "</button></form>" +
+        '<div class="foot">' + (agent ? "El agente propone y tú confirmas cada acción." : "Las respuestas las crea una IA y pueden tener errores.") + "</div>";
       var msgs = body.querySelector(".msgs"), ta = body.querySelector("textarea"), send = body.querySelector(".send"), form = body.querySelector("form");
       ta.placeholder = HINT[t];
       if (!hist[t].length) {
-        msgs.innerHTML = '<div class="hello"><div class="big">' + icon(code ? "code" : "spark", 20) + "</div><h3>" + (code ? "Hola, soy Mon Code" : "¡Hola! Soy Mon IA") + "</h3><p>" +
-          (code ? "Te ayudo a escribir y corregir código." : "¿En qué te ayudo hoy?") + '</p><div class="ideas">' +
+        msgs.innerHTML = '<div class="hello"><div class="big">' + icon(agent ? "agent" : code ? "code" : "spark", 20) + "</div><h3>" + (agent ? "Hola, soy Mon Agente" : code ? "Hola, soy Mon Code" : "¡Hola! Soy Mon IA") + "</h3><p>" +
+          (agent ? "Programo, publico tus archivos y manejo tus proyectos. Tú confirmas cada paso." : code ? "Te ayudo a escribir y corregir código." : "¿En qué te ayudo hoy?") + '</p><div class="ideas">' +
           IDEAS[t].map(function (x) { return '<button class="idea" type="button">' + esc(x) + "</button>"; }).join("") + "</div></div>";
         Array.prototype.forEach.call(msgs.querySelectorAll(".idea"), function (b) { b.onclick = function () { ta.value = b.textContent; submit(); }; });
       }
-      hist[t].forEach(function (m) { add(m.role === "user" ? "u" : "a", m.role === "user" ? esc(m.content) : render(m.content)); });
+      hist[t].forEach(function (m, mi) {
+        if (m.res) return add("res", esc(m.short || m.content));
+        add(m.role === "user" ? "u" : "a", m.role === "user" ? esc(m.shown || m.content) : render(m.content, agent ? function (a, k) { return actCard(m, mi, a, k); } : null));
+      });
+      if (agent) {
+        var fin = body.querySelector("input[type=file]"), atts = body.querySelector(".atts");
+        body.querySelector(".clip").onclick = function () { fin.click(); };
+        fin.onchange = function () { Array.prototype.forEach.call(fin.files, addFile); fin.value = ""; drawAtts(); fit(); };
+        var drawAtts = function () {
+          atts.innerHTML = attached.map(function (f, i) { return '<span class="att">' + icon("file", 12) + "<span>" + esc(f.name) + '</span><button type="button" data-x="' + i + '" aria-label="Quitar">' + icon("x", 12) + "</button></span>"; }).join("");
+          Array.prototype.forEach.call(atts.querySelectorAll("[data-x]"), function (b) { b.onclick = function () { attached.splice(+b.dataset.x, 1); drawAtts(); fit(); }; });
+        };
+        drawAtts();
+        msgs.addEventListener("dragover", function (e) { e.preventDefault(); });
+        msgs.addEventListener("drop", function (e) { e.preventDefault(); Array.prototype.forEach.call(e.dataTransfer.files || [], addFile); drawAtts(); fit(); });
+      }
       if (busy[t]) add("typing", code ? "Generando código<span class=\"cur\"></span>" : "<i></i><i></i><i></i>");
       function add(cls, html) {
         var d = document.createElement("div"); d.className = cls === "typing" ? "m a typing" : "m " + cls; d.innerHTML = html;
         msgs.appendChild(d); msgs.scrollTop = msgs.scrollHeight; return d;
       }
-      function fit() { ta.style.height = "auto"; ta.style.height = Math.min(120, ta.scrollHeight) + "px"; send.disabled = !ta.value.trim() || !!busy[t]; }
+      function fit() { ta.style.height = "auto"; ta.style.height = Math.min(120, ta.scrollHeight) + "px"; send.disabled = !(ta.value.trim() || (agent && attached.length)) || !!busy[t]; }
       ta.addEventListener("input", fit);
       ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
       form.addEventListener("submit", function (e) { e.preventDefault(); submit(); });
       fit();
       function submit() {
-        var text = ta.value.trim(); if (!text || busy[t]) return;
-        hist[t].push({ role: "user", content: text }); busy[t] = true; save(hist); ta.value = "";
+        var text = ta.value.trim(); if ((!text && !(agent && attached.length)) || busy[t]) return;
+        if (agent && attached.length) {
+          return Promise.all(attached.map(readText)).then(function (texts) {
+            var list = attached.map(function (f) { return f.name + " (" + size(f.size) + ")"; }).join(", "), budget = ATTACH_TEXT_MAX, extra = "";
+            attached.forEach(function (f, i) {
+              pool[f.name] = f;
+              var tx = texts[i]; if (tx == null || budget <= 0) return;
+              var part = tx.slice(0, budget); budget -= part.length;
+              extra += "\n\n```" + (f.name.split(".").pop() || "txt").toLowerCase() + " " + f.name.replace(/\s+/g, "_") + "\n" + part + (part.length < tx.length ? "\n…(recortado)" : "") + "\n```";
+            });
+            var shown = (text ? text + "\n" : "") + "Adjuntos: " + list;
+            attached = [];
+            ask({ role: "user", content: (text || "Te adjunto estos archivos.") + "\n\n[Adjuntos: " + list + "]" + extra, shown: shown });
+          });
+        }
+        ask({ role: "user", content: text });
+      }
+      function ask(msg) {
+        if (msg) hist[t].push(msg);
+        busy[t] = true; save(hist); if (msg) ta.value = "";
         draw();
-        post("siteAI", { tool: t, messages: hist[t].slice(-20) }).then(function (r) {
+        Promise.resolve(agent && HOST.context ? HOST.context() : "").then(function (ctx) {
+          return post("siteAI", agent ? { tool: "agent", messages: payload(hist[t]), context: String(ctx || "").slice(0, 6000) } : { tool: t, messages: hist[t].slice(-20) });
+        }).then(function (r) {
           hist[t].push({ role: "assistant", content: (r && r.text) || "" }); busy[t] = false; save(hist); if (tool === t) draw();
         }, function (err) {
-          busy[t] = false; var last = hist[t].pop(); save(hist);
+          busy[t] = false; var last = msg ? hist[t].pop() : null; save(hist);
           if (tool !== t) return;
           draw();
           var box = body.querySelector(".msgs"), ta2 = body.querySelector("textarea");
-          ta2.value = last ? last.content : ""; ta2.dispatchEvent(new Event("input"));
+          ta2.value = last ? (last.shown && !last.res ? last.shown.split("\nAdjuntos:")[0].replace(/^Adjuntos:.*$/, "") : last.content) : ""; ta2.dispatchEvent(new Event("input"));
           var e = document.createElement("div"); e.className = "err"; e.innerHTML = "<span>" + esc(err.message) + '</span><button type="button">Reintentar</button>';
           e.querySelector("button").onclick = function () { e.remove(); body.querySelector("form").requestSubmit ? body.querySelector("form").requestSubmit() : null; };
           box.appendChild(e); box.scrollTop = box.scrollHeight;
         });
       }
+      // ---- acciones del agente
+      function actCard(m, mi, a, k) {
+        var d = { title: a.accion, detail: "", danger: false };
+        try { d = Object.assign(d, HOST.describe ? HOST.describe(a) : {}); } catch (e) { /* descripción por defecto */ }
+        var st = (m.acts || {})[k];
+        return '<div class="act' + (d.danger ? " danger" : "") + '"><div class="ah"><span class="ai">' + icon(d.danger ? "x" : "agent", 14) + "</span><div><b>" + esc(d.title) + "</b>" + (d.detail ? "<small>" + esc(d.detail) + "</small>" : "") + "</div></div>" +
+          (st ? '<div class="st ' + (st.ok ? "ok" : "bad") + '">' + icon(st.ok ? "check" : "x", 13) + "<span>" + esc(st.text) + "</span></div>"
+            : '<div class="ab"><button class="do" type="button" data-run="' + mi + ":" + k + '">' + icon("play", 12) + 'Hacer</button><button type="button" data-skip="' + mi + ":" + k + '">Cancelar</button></div>') + "</div>";
+      }
+      Array.prototype.forEach.call(msgs.querySelectorAll("[data-run],[data-skip]"), function (b) {
+        b.onclick = function () {
+          var ids = (b.dataset.run || b.dataset.skip).split(":"), m = hist[t][+ids[0]], k = +ids[1], a = actionsOf(m.content)[k];
+          if (!a || busy[t]) return;
+          m.acts = m.acts || {};
+          if (b.dataset.skip) { m.acts[k] = { ok: false, text: "Cancelado" }; save(hist); return draw(); }
+          var d = {}; try { d = HOST.describe ? HOST.describe(a) : {}; } catch (e) { /* */ }
+          if (d.danger && !window.confirm((d.title || "¿Seguro?") + "\n\nEsto no se puede deshacer.")) return;
+          b.disabled = true; b.innerHTML = "Haciendo…";
+          Promise.resolve().then(function () { return HOST.run(a, { files: filesOf(m.content), attachments: pool }); }).then(function (r) {
+            r = r || {}; var txt = String(r.text || "Hecho");
+            m.acts[k] = { ok: true, text: txt.split("\n")[0].slice(0, 200) };
+            hist[t].push({ role: "user", res: true, content: "Resultado: " + txt, short: m.acts[k].text });
+            save(hist);
+            if (r.more && tool === t) ask(null); else if (tool === t) draw();
+          }, function (err) {
+            var txt = String((err && err.message) || err || "No se pudo hacer");
+            m.acts[k] = { ok: false, text: txt.slice(0, 200) };
+            hist[t].push({ role: "user", res: true, content: "Resultado: falló «" + a.accion + "»: " + txt, short: "No se pudo: " + txt.slice(0, 160) });
+            save(hist); if (tool === t) draw();
+          });
+        };
+      });
       setTimeout(function () { if (panel.classList.contains("open") && window.innerWidth > 520) ta.focus({ preventScroll: true }); }, 30);
+    }
+    function addFile(f) {
+      if (!f || attached.length >= 30) return;
+      attached = attached.filter(function (x) { return x.name !== f.name; }); attached.push(f);
+    }
+    function readText(f) {
+      if (!TEXT_EXT.test(f.name) || f.size > 200000) return Promise.resolve(null);
+      return f.text ? f.text().catch(function () { return null; }) : Promise.resolve(null);
+    }
+    function size(b) { return b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : b > 1e3 ? Math.round(b / 1e3) + " KB" : b + " B"; }
+    /** Lo que se manda al agente: lo más nuevo completo y lo viejo recortado para no pasarse del límite. */
+    function payload(list) {
+      var out = [], left = AGENT_BUDGET;
+      list.slice(-20).reverse().forEach(function (m, i) {
+        var c = String(m.content || ""), max = i < 3 ? 15000 : Math.max(600, Math.min(4000, left));
+        if (c.length > max) c = c.slice(0, max) + "\n…(recortado)";
+        if (left <= 0 && i >= 3) c = c.slice(0, 300) + "…";
+        left -= c.length;
+        out.unshift({ role: m.role === "assistant" ? "assistant" : "user", content: c });
+      });
+      return out;
     }
 
     // ---- Mon Pics
@@ -346,14 +486,14 @@
     });
 
     $(".reset").onclick = function () { if (busy[tool]) return; hist[tool] = []; save(hist); draw(); };
-    function open(t) { if (t && info.tools.indexOf(t) > -1) tool = t; panel.classList.add("open"); draw(); }
+    function open(t) { if (t && tools.indexOf(t) > -1) tool = t; panel.classList.add("open"); draw(); }
     function close() { if (!inline) panel.classList.remove("open"); }
     $(".fab").onclick = function () { panel.classList.contains("open") ? close() : open(); };
     $(".close").onclick = close;
     root.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
-    window.MonIA = { open: open, close: close, tools: info.tools.slice(), theme: function (t) { chosen = t === "dark" || t === "light" ? t : null; paintTheme(); } };
+    window.MonIA = { open: open, close: close, tools: tools.slice(), theme: function (t) { chosen = t === "dark" || t === "light" ? t : null; paintTheme(); } };
     if (inline) panel.classList.add("open");
     draw();
-    try { document.dispatchEvent(new CustomEvent("monia:ready", { detail: { tools: info.tools.slice() } })); } catch (e) { /* navegadores viejos */ }
+    try { document.dispatchEvent(new CustomEvent("monia:ready", { detail: { tools: tools.slice() } })); } catch (e) { /* navegadores viejos */ }
   }
 })();

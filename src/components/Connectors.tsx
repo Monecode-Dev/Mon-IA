@@ -5,7 +5,7 @@ import { call, type ConnectorInfo, type ConnectorsInfo, type OAuthSetupField } f
 import ErrorCard from "./ErrorCard";
 
 const AUTH_LABEL: Record<ConnectorInfo["auth"], string> = { oauth: "Inicias sesión en el servicio", token: "Pegas una clave del servicio", none: "Sin cuenta" };
-const EXAMPLES = ["¿Qué correos tengo sin leer?", "¿Qué tengo en el calendario esta semana?", "Crea un issue en mi repo con este error", "¿Va a llover mañana en Xela?", "Agrega a Todoist: comprar tortillas mañana"];
+const EXAMPLES = ["¿Qué correos tengo sin leer?", "¿Qué tengo en el calendario esta semana?", "Crea un issue en mi repo con este error", "¿Va a llover mañana en Xela?", "¿Quién va primero en el ranking de mi juego en MonBase?", "Agrega a Todoist: comprar tortillas mañana"];
 const RETURN_MSG: Record<string, string> = { ok: "¡Listo! Tu cuenta quedó conectada.", cancelado: "Cancelaste la conexión. No se guardó nada.", expirado: "El enlace para conectar venció. Inténtalo de nuevo.", error: "No se pudo conectar la cuenta. Inténtalo de nuevo." };
 export default function Connectors({ signedIn, onLogin }: { signedIn: boolean; onLogin: () => void }) {
   const [info, setInfo] = useState<ConnectorsInfo | null>(null); const [error, setError] = useState<unknown>(null);

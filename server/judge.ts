@@ -14,7 +14,7 @@ export const MON_IA_FACTS = `Mon IA es una app web (y app instalable) en españo
 - Chat con varios modelos «Mon» (respaldo automático entre proveedores gratuitos), dictado por voz, archivos e imágenes adjuntas.
 - Mon Code: editor de proyectos web con vista previa, agente que programa, historial de versiones y GitHub (abrir repos, commits, crear repos).
 - Mon Pics y Mon Stickys (imágenes), Mon Videos (animaciones con música, voz y subtítulos), Mon Música.
-- Conectores: 26 servicios (Gmail, Calendar, Drive, GitHub, Notion, Todoist, Slack, clima, noticias…); lo que envía o crea pide confirmación.
+- Conectores: 27 servicios (Gmail, Calendar, Drive, GitHub, MonBase, Notion, Todoist, Slack, clima, noticias…); lo que envía o crea pide confirmación.
 - Duet: tareas, recordatorios y datos que Mon IA recuerda; /judge: cinco consejeros y un juez.
 - Planes gratis y de pago por mensajes al día; panel de administración.`;
 export const isAboutMonIA = (q: string) => /\bmon[\s-]?ia\b|\b(t[uú] mism[oa]|calif[ií]cate|eval[uú]ate|esta (ia|app))\b/i.test(q);
