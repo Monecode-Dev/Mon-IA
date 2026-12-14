@@ -253,16 +253,17 @@ export function likelyConnectors(text: string, connected: string[]): string[] {
 export const ALWAYS_ON: string[] = CONNECTORS.filter(d => d.auth === "none").map(d => d.id);
 const can = (d: ConnectorDef) => d.actions.map(a => a.label.toLowerCase()).join(", ");
 /** Lo que Mon IA debe saber siempre sobre los conectores de la persona (va en el mensaje de sistema del chat). */
-export function connectorsAwareness(state: { id: string; needsReconnect: boolean }[]): string {
+/** `unavailable`: conectores que el administrador aún no configuró (no se ofrecen a la persona). */
+export function connectorsAwareness(state: { id: string; needsReconnect: boolean }[], unavailable: ReadonlySet<string> = new Set()): string {
   const mine = state.map(c => ({ c, d: connectorById(c.id) })).filter((x): x is { c: typeof x.c; d: ConnectorDef } => !!x.d);
   const ok = mine.filter(x => !x.c.needsReconnect).map(x => x.d); const broken = mine.filter(x => x.c.needsReconnect).map(x => x.d);
-  const others = CONNECTORS.filter(d => d.auth !== "none" && !mine.some(x => x.d.id === d.id)).map(d => d.name);
+  const others = CONNECTORS.filter(d => d.auth !== "none" && !unavailable.has(d.id) && !mine.some(x => x.d.id === d.id)).map(d => d.name);
   const always = CONNECTORS.filter(d => d.auth === "none");
   return `## Conectores (cuentas y servicios que Mon IA puede usar)
 Mon IA SÍ puede usar conectores: cuando el mensaje de la persona necesita datos de uno de estos servicios, el sistema los consulta solo y te los da abajo en «Datos de las cuentas conectadas»; las acciones que cambian algo (enviar, crear, publicar) salen como tarjetas para que la persona las confirme.
 ${ok.length ? `Cuentas conectadas: ${ok.map(d => `${d.name} (${can(d)})`).join("; ")}.` : "Todavía no conectó ninguna cuenta."}
 Siempre activos, sin cuenta: ${always.map(d => `${d.name} (${can(d)})`).join("; ")}.
-${broken.length ? `Necesitan reconectarse (su acceso venció): ${broken.map(d => d.name).join(", ")}. Si los pide, dile que los reconecte en Conectores.\n` : ""}Puede conectar también: ${others.join(", ")}. Para eso: sección «Conectores» del menú lateral → «Conectar».
+${broken.length ? `Necesitan reconectarse (su acceso venció): ${broken.map(d => d.name).join(", ")}. Si los pide, dile que los reconecte en Conectores.\n` : ""}${others.length ? `Puede conectar también: ${others.join(", ")}. Para eso: sección «Conectores» del menú lateral → «Conectar».` : ""}
 Reglas: nunca digas que no puedes acceder a sus cuentas o a internet si el servicio está conectado o siempre activo. Si pide algo de un servicio conectado y abajo no hay datos de él, pídele que lo diga de forma más concreta (p. ej. «revisa mis correos de hoy en Gmail»). Si pide algo de un servicio que no conectó, explícale cómo conectarlo. No inventes datos de sus cuentas.`;
 }
 export function plannerPrompt(ids: string[], todayIso: string): string {

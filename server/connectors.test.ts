@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CONNECTORS, OAUTH_SECRETS, authorizeUrl, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, publicCatalog, readState, signState } from "./connectors.js";
+import { CONNECTORS, OAUTH_SECRETS, authorizeUrl, cleanFields, cleanParams, connectorById, connectorContext, connectorsAwareness, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, publicCatalog, readState, signState } from "./connectors.js";
 import { ConnectorError, describeWrite, exchangeCode, runAction, whoami } from "./connectorActions.js";
 
 const key = deriveKey("prueba-secreta-1234567890");
@@ -128,5 +128,15 @@ describe("acciones", () => {
   });
   it("describe lo que hará una acción antes de confirmarla", () => {
     expect(describeWrite(connectorById("todoist")!, "add", { content: "Comprar leche", due: "mañana" })).toBe("Agregar la tarea «Comprar leche» para mañana");
+  });
+});
+
+describe("connectorsAwareness", () => {
+  it("no ofrece conectores que el administrador aún no configuró", () => {
+    const text = connectorsAwareness([], new Set(["spotify", "outlook"]));
+    const line = text.split("\n").find(l => l.startsWith("Puede conectar también"))!;
+    expect(line).toContain("GitHub");
+    expect(line).not.toContain("Spotify");
+    expect(line).not.toContain("Outlook");
   });
 });

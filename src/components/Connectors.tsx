@@ -27,8 +27,10 @@ export default function Connectors({ signedIn, onLogin }: { signedIn: boolean; o
   const connected = useMemo(() => new Map((info?.connected ?? []).map(c => [c.id, c])), [info]);
   const mineCount = (info?.connected ?? []).filter(c => !c.always).length;
   const setupOf = (id: string) => info?.setup?.[id];
-  const cats = useMemo(() => ["Todos", "Conectados", ...new Set((info?.catalog ?? []).map(c => c.category))], [info]);
-  const shown = (info?.catalog ?? []).filter(c => (cat === "Todos" || (cat === "Conectados" ? connected.has(c.id) : c.category === cat))
+  // Los conectores que el administrador aún no configuró solo los ve él (para configurarlos); al resto no le aparecen.
+  const visible = useMemo(() => (info?.catalog ?? []).filter(c => c.auth !== "oauth" || info?.oauthReady[c.id] || info?.redirectUri || connected.has(c.id)), [info, connected]);
+  const cats = useMemo(() => ["Todos", "Conectados", ...new Set(visible.map(c => c.category))], [visible]);
+  const shown = visible.filter(c => (cat === "Todos" || (cat === "Conectados" ? connected.has(c.id) : c.category === cat))
     && `${c.name} ${c.description} ${c.category}`.toLowerCase().includes(q.trim().toLowerCase()));
 
   if (!signedIn) return <section className="content-view feature-locked"><Plug size={40}/><h1>Conectores</h1>

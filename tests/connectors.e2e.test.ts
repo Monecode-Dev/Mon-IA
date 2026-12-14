@@ -97,6 +97,8 @@ describe("conectores en el chat", () => {
     // Mon IA sabe qué tiene conectado y que puede conectar más.
     expect(final.body).toContain("Cuentas conectadas: GitHub");
     expect(final.body).toContain("Puede conectar también");
+    // Lo que el administrador no configuró (apps OAuth sin claves) no se le ofrece.
+    expect(final.body).not.toMatch(/Puede conectar también:[^\n]*Spotify/);
     const msgs = (await db.collection(`users/ana/chats/${chatId}/messages`).orderBy("createdAt").get()).docs.map(d => d.data());
     expect(msgs.at(-1)?.content).toBe("Tienes el repo ana/app.");
     expect(seen.some(s => s.url.startsWith("https://api.github.com/user/repos") && s.headers.Authorization === `Bearer ${TOKEN}`)).toBe(true);

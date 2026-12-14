@@ -3638,6 +3638,12 @@ async function oauthClient(def: ConnectorDef): Promise<{ id: string; secret: str
   const [id, secret] = await Promise.all([secretValue(def.oauth.clientId), secretValue(def.oauth.clientSecret)]);
   return id.value && secret.value ? { id: id.value, secret: secret.value } : null;
 }
+/** Conectores con inicio de sesión cuya app el administrador todavía no registró. */
+async function unconfiguredOAuth(): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const d of CONNECTORS) if (d.oauth && !(await oauthClient(d))) out.add(d.id);
+  return out;
+}
 async function connectedIds(uid: string): Promise<string[]> {
   return (await connectedState(uid)).filter(c => !c.needsReconnect).map(c => c.id);
 }
@@ -3863,7 +3869,7 @@ export const codeGithub = onCall({ timeoutSeconds: 120 }, async request => {
 async function connectorsForChat(uid: string, text: string, model: string, fallbackModels: string[], tz: string, nowMs: number, onStatus?: (s: string) => unknown): Promise<{ context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] }> {
   const state = await connectedState(uid).catch(() => [] as { id: string; needsReconnect: boolean }[]);
   // Mon IA siempre sabe qué conectores tiene la persona (y que puede conectar más), aunque este mensaje no los use.
-  const aware = connectorsAwareness(state);
+  const aware = connectorsAwareness(state, await unconfiguredOAuth().catch(() => new Set<string>()));
   const empty = { context: aware, actions: [] };
   if (!text || text.length < 3) return empty;
   // Los conectores sin cuenta (clima, noticias…) funcionan siempre, sin activarlos.
