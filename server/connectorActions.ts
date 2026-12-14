@@ -65,8 +65,37 @@ async function monbase(key: string | undefined, body: Record<string, unknown>): 
   if (!r.ok) throw new ConnectorError(`MonBase: ${s(j.error, 200) || `error ${r.status}`}`);
   return j;
 }
+/** Proyectos de MonBase de la persona (para que Mon Code use el id correcto). */
+export async function monbaseProjects(key: string | undefined): Promise<{ id: string; name: string; domains: string[] }[]> {
+  return arr((await monbase(key, { action: "apps" })).apps).slice(0, 20).map(a => ({ id: s(a.id, 30), name: s(a.name, 80), domains: arr(a.domains as unknown[]).map(d => s(d, 80)).slice(0, 5) })).filter(a => /^[A-Za-z0-9_-]{1,30}$/.test(a.id));
+}
 const mbJson = (v: unknown, n = 400) => s(JSON.stringify(v ?? null), n);
 const mbDate = (t: unknown) => (Number(t) ? new Date(Number(t)).toISOString().slice(0, 10) : "—");
+
+// ───────── Firebase (configuración web pública del proyecto de la persona) ─────────
+/** Configuración web completa a partir de lo que pegó la persona (lo demás se deduce de esos datos). */
+export function firebaseWebConfig(f: Record<string, string>): Record<string, string> {
+  return { apiKey: f.apiKey, authDomain: `${f.projectId}.firebaseapp.com`, projectId: f.projectId, storageBucket: `${f.projectId}.firebasestorage.app`, messagingSenderId: (f.appId.split(":")[1] ?? ""), appId: f.appId };
+}
+/** Valor de Firestore (REST) a algo legible. */
+function fsValue(v: unknown, depth = 0): unknown {
+  const o = obj(v); if (depth > 4) return "…";
+  if ("stringValue" in o) return o.stringValue; if ("integerValue" in o) return Number(o.integerValue); if ("doubleValue" in o) return o.doubleValue;
+  if ("booleanValue" in o) return o.booleanValue; if ("nullValue" in o) return null; if ("timestampValue" in o) return o.timestampValue;
+  if ("referenceValue" in o) return s(o.referenceValue, 200).split("/documents/")[1] ?? o.referenceValue;
+  if ("geoPointValue" in o) return o.geoPointValue;
+  if ("arrayValue" in o) return arr(obj(o.arrayValue).values).map(x => fsValue(x, depth + 1));
+  if ("mapValue" in o) return Object.fromEntries(Object.entries(obj(obj(o.mapValue).fields)).map(([k, x]) => [k, fsValue(x, depth + 1)]));
+  return null;
+}
+async function firestoreGet(f: Record<string, string>, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  let r: Response;
+  try { r = await fetch(`https://firestore.googleapis.com/v1/projects/${enc(f.projectId)}/databases/(default)/documents/${path}${path.includes("?") ? "&" : "?"}key=${enc(f.apiKey)}`, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(15_000), redirect: "error" }); }
+  catch { throw new ConnectorError("Firebase no respondió. Inténtalo de nuevo en un momento."); }
+  let body: Record<string, unknown> = {}; try { body = obj(await r.json()); } catch { /* sin cuerpo */ }
+  return { status: r.status, body };
+}
+const fsError = (body: Record<string, unknown>) => s(obj(body.error).message, 300);
 
 /** Comprueba la conexión y devuelve un nombre para mostrar (correo, usuario…). */
 export async function whoami(def: ConnectorDef, c: Credential): Promise<string> {
@@ -78,6 +107,14 @@ export async function whoami(def: ConnectorDef, c: Credential): Promise<string> 
     case "spotify": return s(obj(await http("https://api.spotify.com/v1/me", { headers: bearer(c.access) })).display_name, 120);
     case "github": return s(obj(await http("https://api.github.com/user", { headers: { ...bearer(f.token), "X-GitHub-Api-Version": "2022-11-28" } })).login, 80);
     case "monbase": { const n = arr((await monbase(f.key, { action: "apps" })).apps).length; return `MonBase (${n} ${n === 1 ? "proyecto" : "proyectos"})`; }
+    case "firebase": {
+      // Comprueba que la apiKey sea de ese proyecto: una lectura cualquiera responde 404/403 si todo está bien.
+      const r = await firestoreGet(f, "mon_ia_check/conexion");
+      const m = fsError(r.body);
+      if (/api key not valid|API_KEY_INVALID/i.test(m)) throw new ConnectorError("Firebase dice que esa apiKey no es válida. Cópiala otra vez desde la consola.", true);
+      if (r.status === 404 && /project|database/i.test(m) && !/document/i.test(m)) throw new ConnectorError(`Firebase no encontró el proyecto «${f.projectId}» o no tiene Firestore activado. Revisa el projectId (en la consola: Firestore Database → Crear base de datos).`);
+      return `Firebase · ${f.projectId}`;
+    }
     case "gitlab": return s(obj(await http("https://gitlab.com/api/v4/user", { headers: { "PRIVATE-TOKEN": f.token } })).username, 80);
     case "linear": return s(obj(obj(obj(await http("https://api.linear.app/graphql", { headers: { Authorization: f.token }, body: JSON.stringify({ query: "{ viewer { name email } }" }) })).data).viewer).email, 120);
     case "figma": return s(obj(await http("https://api.figma.com/v1/me", { headers: { "X-Figma-Token": f.token } })).email, 120);
@@ -200,6 +237,19 @@ export async function runAction(def: ConnectorDef, actionId: string, p: Record<s
       if (!data || typeof data !== "object" || Array.isArray(data)) throw new ConnectorError("Los datos deben ser un objeto JSON, como {\"nivel\": 3}.");
       const r = obj((await monbase(f.key, { action: "adminSetDoc", app: p.app, collection: p.collection, id: p.id || undefined, data })).doc);
       return `Documento «${s(r.id, 60)}» guardado en ${p.app} / ${p.collection}.`;
+    }
+    case "firebase.config": {
+      const c = firebaseWebConfig(f);
+      return `Proyecto de Firebase «${c.projectId}». Configuración web (pública, va en el código de la app):\n${JSON.stringify(c, null, 2)}\nConsola: https://console.firebase.google.com/project/${c.projectId}`;
+    }
+    case "firebase.docs": {
+      const col = p.collection.replace(/^\/+|\/+$/g, "");
+      if (!/^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+\/[A-Za-z0-9_\-]+)*$/.test(col)) throw new ConnectorError("Escribe el nombre de la colección (letras, números, _ o -).");
+      const r = await firestoreGet(f, `${col.split("/").map(enc).join("/")}?pageSize=20`);
+      if (r.status === 403) throw new ConnectorError(`Las reglas de seguridad de Firebase no dejan leer «${col}» sin iniciar sesión, así que Mon IA no puede verla. Es lo normal y es más seguro.`);
+      if (r.status >= 400) throw new ConnectorError(`Firebase: ${fsError(r.body) || `error ${r.status}`}`);
+      const v = arr(r.body.documents);
+      return v.length ? clip(v.map(d => `• ${s(d.name, 300).split("/").pop()} — ${s(JSON.stringify(Object.fromEntries(Object.entries(obj(d.fields)).map(([k, x]) => [k, fsValue(x)]))), 400)}`).join("\n") + (r.body.nextPageToken ? "\n(hay más documentos)" : "")) : `La colección «${col}» está vacía (o no existe).`;
     }
     case "gitlab.projects": {
       const v = arr(await http("https://gitlab.com/api/v4/projects?membership=true&order_by=last_activity_at&per_page=12", { headers: { "PRIVATE-TOKEN": f.token } }));

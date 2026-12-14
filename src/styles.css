@@ -1154,3 +1154,4 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .gh-panel .search input{border:0;background:transparent;box-shadow:none;padding:8px 0;min-width:0}.gh-section>button{align-self:flex-start}
 .to-tasks{position:relative;display:inline-flex}.to-tasks-pop{position:absolute;bottom:calc(100% + 6px);left:0;z-index:30;width:min(360px,80vw);display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel,var(--bg));box-shadow:0 10px 30px rgba(0,0,0,.35)}
 .to-tasks-pop label{display:flex;gap:6px;align-items:flex-start;line-height:1.35}.to-tasks-done{display:inline-flex;gap:4px;align-items:center}
+.mc-push .row{display:flex;gap:8px;margin-top:6px}.mc-push{border:1px solid var(--line,#ddd);border-radius:12px;padding:10px}

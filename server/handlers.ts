@@ -19,7 +19,7 @@ import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstNam
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { geminiImageModels } from "./geminiImages.js";
-import { GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
+import { BRANCH_RE, REPO_RE, GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
@@ -32,7 +32,8 @@ import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 import { ALWAYS_ON, CONNECTORS, authorizeUrl, connectorsAwareness, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
-import { ConnectorError, describeWrite, exchangeCode, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
+import { ConnectorError, describeWrite, exchangeCode, firebaseWebConfig, monbaseProjects, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
+import { codeServicesNote, wantsGithubPush, type CodeServices } from "./codeServices.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
@@ -1846,6 +1847,22 @@ Si piden una PWA o app instalable, NO crees manifest.webmanifest ni service work
 Reglas: no reescribas archivos que no necesitan cambios; usa rutas relativas (el archivo principal es index.html); sin dependencias externas salvo que las pidan (si hace falta una, cárgala desde un CDN conocido con <script src="https://…">); nada de servidores, claves ni datos privados (para IA usa window.MonIA, nunca APIs externas); código claro, moderno, accesible, con controles táctiles cuando sea un juego; comentarios en español solo donde ayuden. Si te pasan errores de la consola, corrígelos explicando la causa.`;
 const MAX_CODE_CHARS = 60_000;
 
+/** Servicios conectados que Mon Code puede usar en el código (MonBase, Firebase, GitHub…). Se guarda 2 min por persona. */
+const codeServicesCache = new Map<string, { at: number; value: Omit<CodeServices, "githubRepo"> }>();
+async function codeServicesFor(uid: string): Promise<Omit<CodeServices, "githubRepo">> {
+  const hit = codeServicesCache.get(uid);
+  if (hit && Date.now() - hit.at < 120_000) return hit.value;
+  const connected = (await connectedState(uid)).filter(c => !c.needsReconnect).map(c => c.id);
+  const value: Omit<CodeServices, "githubRepo"> = { connected };
+  const read = async (id: string) => { const def = connectorById(id); return def ? (await connectorCredential(uid, def)).fields ?? {} : {}; };
+  await Promise.all([
+    connected.includes("monbase") ? read("monbase").then(f => monbaseProjects(f.key)).then(v => { value.monbase = v; }).catch(() => undefined) : null,
+    connected.includes("firebase") ? read("firebase").then(f => { if (f.projectId && f.apiKey && f.appId) value.firebase = firebaseWebConfig(f); }).catch(() => undefined) : null
+  ]);
+  if (codeServicesCache.size > 500) codeServicesCache.clear();
+  codeServicesCache.set(uid, { at: Date.now(), value });
+  return value;
+}
 export const monCode = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async (request, response) => {
   const uid = requireAuth(request);
   const demo = await demoFor(request);
@@ -1901,7 +1918,12 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
   const userText = `${projectText}${errors ? `Errores de la consola al ejecutar:\n${errors}\n\n` : ""}${codeTaskText(task, instruction)}`;
   // Captura de la última prueba: solo la ven las rutas con visión verificada; las demás reciben el informe en texto.
   const shot = task.phase === "plan" ? "" : (() => { try { return readImage(request.data?.screenshot); } catch { return ""; } })();
-  const system = [CODE_SYSTEM, aiNote, CODE_WORKFLOW, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort), task.phase === "plan" ? CODE_PLAN_PHASE : task.phase === "review" ? CODE_REVIEW_PHASE : ""].filter(Boolean).join("\n\n");
+  // Conectores: MonBase / Firebase / GitHub… (la demo y los invitados no tienen cuentas conectadas).
+  const ghRaw = request.data?.github as { repo?: unknown; branch?: unknown } | undefined;
+  const githubRepo = ghRaw && REPO_RE.test(str(ghRaw.repo, 140)) && BRANCH_RE.test(str(ghRaw.branch, 100)) ? { repo: str(ghRaw.repo, 140), branch: str(ghRaw.branch, 100) } : undefined;
+  const services: CodeServices = demo || isGuest(request) ? { connected: [] } : { ...(await codeServicesFor(uid).catch(() => ({ connected: [] }))), githubRepo };
+  const servicesNote = codeServicesNote(services);
+  const system = [CODE_SYSTEM, aiNote, servicesNote, CODE_WORKFLOW, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort), task.phase === "plan" ? CODE_PLAN_PHASE : task.phase === "review" ? CODE_REVIEW_PHASE : ""].filter(Boolean).join("\n\n");
   const textOnly: ChatMsg[] = [{ role: "system", content: system }, { role: "user", content: userText }];
   response?.sendChunk({ status: task.phase === "plan" ? "Planeando los pasos" : task.phase === "step" ? `Paso ${task.step} de ${task.total}` : task.phase === "review" ? "Revisando el código" : "Analizando proyecto" });
   try {
@@ -1912,7 +1934,8 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
       fallbackModels: modelsForPlan(access.plan),
       onDelta: delta => response?.sendChunk({ delta })
     });
-    return { text: r.answer, provider: r.provider, model: r.modelId, usage };
+    // Si pidió subirlo a GitHub, Mon Code le muestra el botón para confirmarlo al terminar.
+    return { text: r.answer, provider: r.provider, model: r.modelId, usage, githubPush: services.connected.includes("github") && wantsGithubPush(instruction) };
   } catch (e) {
     await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
     if (demo) await refundDemoGlobal(nowMs).catch(() => undefined);
@@ -3728,6 +3751,7 @@ export const connectorConnect = onCall(async request => {
     catch (e) { if (e instanceof ConnectorError) throw new HttpsError("invalid-argument", e.auth ? `${def.name} rechazó esos datos. Revisa que los copiaste completos y que tienen los permisos indicados.` : e.message); throw e; }
   }
   await connectorDoc(uid, def.id).set({ uid, id: def.id, account, ...(def.auth === "token" ? { cred: encrypt(connectorKey(), cred) } : {}), connectedAt: FieldValue.serverTimestamp() });
+  codeServicesCache.delete(uid);
   await audit("connector_connect", uid, { id: def.id });
   return { id: def.id, account };
 });
@@ -3760,6 +3784,7 @@ export async function connectorCallback(q: URLSearchParams): Promise<string> {
     const cred = await exchangeCode(def, client.id, client.secret, String(q.get("code")).slice(0, 2000), CONNECTOR_REDIRECT());
     const account = await whoami(def, cred).catch(() => def.name);
     await connectorDoc(state.u, def.id).set({ uid: state.u, id: def.id, account: account || def.name, cred: encrypt(connectorKey(), cred), connectedAt: FieldValue.serverTimestamp() });
+    codeServicesCache.delete(state.u);
     await audit("connector_connect", state.u, { id: def.id });
     return back("ok", def.id);
   } catch (e) { console.error("connectorCallback", def.id, e instanceof Error ? e.message : e); return back("error", def.id); }
@@ -3769,6 +3794,7 @@ export const connectorDisconnect = onCall(async request => {
   const def = connectorById(request.data?.id);
   if (!def) throw new HttpsError("not-found", "Ese conector no existe.");
   await connectorDoc(uid, def.id).delete();
+  codeServicesCache.delete(uid);
   await audit("connector_disconnect", uid, { id: def.id });
   return { ok: true };
 });

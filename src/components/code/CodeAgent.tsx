@@ -43,8 +43,10 @@ export function narrate(acc: string): { text: string; writing: string } {
 }
 const fenceName = (info: string) => (info.includes(":") ? info.slice(info.indexOf(":") + 1).trim() : info.trim()) || "código";
 
-export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel, aiChoices, onAiModel }: {
+export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel, aiChoices, onAiModel, github, onGithubPush }: {
   plan: string; files: Record<string, string>; logs: Log[]; mobile: boolean;
+  /** Repositorio vinculado (para que la IA sepa dónde está) y cómo abrir «Subir a GitHub» cuando lo pide. */
+  github?: { repo: string; branch: string }; onGithubPush?: (instruction: string) => void;
   /** IA dentro del proyecto (window.MonIA): modelo elegido, modelos del plan y cómo cambiarlo. */
   aiModel: string; aiChoices: string[]; onAiModel: (m: string) => void;
   /** Cambia los archivos del proyecto. snap: guardar antes una versión en el historial. */
@@ -66,15 +68,18 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   const [askAi, setAskAi] = useState<string | null>(null); const aiNow = useRef("");
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, build, askAi]);
   const add = (t: Turn) => setTurns(x => [...x, t]);
+  /** Pidió subir los cambios a GitHub: al terminar se le muestra el botón para confirmarlo. */
+  const [pushAsk, setPushAsk] = useState<string | null>(null);
 
   /** Una llamada al agente. phase: plan (solo pasos), step (un paso del plan) o single (todo de una vez). */
   async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }) {
     let acc = "";
     const list = Object.entries(current).map(([path, content]) => ({ path, content }));
-    const r = await streamCall<{ text: string }>("monCode", { instruction, files: list, model, effort, mode, ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
+    const r = await streamCall<{ text: string; githubPush?: boolean }>("monCode", { instruction, files: list, model, effort, mode, ...(github ? { github } : {}), ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
       acc += d; const n = narrate(acc); setLive(n.text); if (n.writing) setStatus(n.writing);
       else if (extra.phase === "plan") setStatus("Planeando los pasos");
     }, abort.current!.signal, setStatus);
+    if (r.githubPush && onGithubPush) setPushAsk(instruction);
     return r.text;
   }
   /** Ejecuta el proyecto en un navegador oculto, lo prueba y saca capturas. */
@@ -95,7 +100,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     // Si el pedido lleva IA dentro (un NPC que habla, un chatbot…), primero se elige el modelo entre los del plan.
     if (!fix && !ai && wantsAppAi(instruction) && aiChoices.length) { setText(""); setAskAi(instruction); return; }
     setAskAi(null); aiNow.current = ai;
-    setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setResume(null); setStatus("Leyendo tu proyecto");
+    setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setResume(null); setPushAsk(null); setStatus("Leyendo tu proyecto");
     add({ role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction });
     abort.current = new AbortController();
     try {
@@ -270,6 +275,10 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
         <div className="chips">{aiChoices.map(m => <button key={m} className="chip" onClick={() => { onAiModel(m); void send(askAi, "", false, m); }}>{m}</button>)}</div>
         <div className="row"><button className="ghost small" onClick={() => void send(askAi, "", false, "none")}>Seguir sin IA</button>
           <button className="ghost small" onClick={() => { setText(askAi); setAskAi(null); }}><X size={13}/> Cancelar</button></div>
+      </div>}
+      {pushAsk && !busy && !review && onGithubPush && <div className="code-turn assistant mc-push">
+        <p className="tiny">Pediste subir los cambios a GitHub{github ? <> (<b>{github.repo}</b>, rama {github.branch})</> : ""}. Revísalos y confirma:</p>
+        <div className="row"><button className="primary small" onClick={() => { onGithubPush(pushAsk); setPushAsk(null); }}>Subir a GitHub</button><button className="ghost small" onClick={() => setPushAsk(null)}>Ahora no</button></div>
       </div>}
       {review && <div className="mc-review">
         <b>Cambios propuestos ({review.changes.length})</b><p className="tiny muted">Elige cuáles aplicar. Se guarda una copia en el historial antes de cambiar nada. Después lo pruebo y te mando una captura.</p>

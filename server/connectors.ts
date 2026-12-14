@@ -80,6 +80,18 @@ export const CONNECTORS: ConnectorDef[] = [
       { id: "top", label: "Ranking", params: [P("app", "Proyecto (id)", true, 30), P("board", "Nombre del ranking", true, 60)], hint: "Mejores puntajes de un ranking." },
       { id: "set_doc", label: "Guardar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento (vacío = nuevo)", false, 60), P("data", "Datos en JSON", true, 20000)], hint: "Crea o reemplaza un documento (data es un objeto JSON)." }
     ] },
+  { id: "firebase", name: "Firebase", category: "Programación", auth: "token", description: "Tu proyecto de Firebase: Mon Code escribe tus apps con su base de datos y cuentas, y Mon IA lee tus colecciones (según tus reglas).",
+    keywords: /\bfire ?base\b|\bfirestore\b/i, tokenUrl: "https://console.firebase.google.com",
+    tokenSteps: ["Abre la consola de Firebase y elige (o crea gratis) tu proyecto.", "Ve a ⚙️ Configuración del proyecto → General → «Tus apps» → agrega una app web (</>) si no tienes.", "En «Configuración del SDK» copia projectId, apiKey y appId y pégalos aquí. Son datos públicos de tu app web: no son contraseñas."],
+    fields: [
+      { key: "projectId", label: "projectId", placeholder: "mi-proyecto-1234", pattern: /^[a-z][a-z0-9-]{4,29}$/ },
+      { key: "apiKey", label: "apiKey", placeholder: "AIza…", pattern: /^AIza[0-9A-Za-z_-]{35}$/ },
+      { key: "appId", label: "appId", placeholder: "1:1234567890:web:abc123…", pattern: /^1:\d{6,20}:web:[0-9a-f]{6,40}$/ }
+    ],
+    actions: [
+      { id: "config", label: "Ver configuración", params: [], hint: "La configuración web del proyecto (projectId, dominios) para usarla en código." },
+      { id: "docs", label: "Ver documentos", params: [P("collection", "Colección", true, 100)], hint: "Primeros documentos de una colección de Firestore (solo si las reglas permiten leerla)." }
+    ] },
   { id: "gitlab", name: "GitLab", category: "Programación", auth: "token", description: "Tus proyectos e issues de GitLab.",
     keywords: /\bgitlab\b/i, tokenUrl: "https://gitlab.com/-/user_settings/personal_access_tokens",
     tokenSteps: ["En GitLab abre tu perfil → Preferences → Access tokens.", "Crea un token con el permiso «read_api».", "Cópialo (empieza con «glpat-») y pégalo aquí."],

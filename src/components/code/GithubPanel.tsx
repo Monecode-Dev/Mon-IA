@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, GitBranch, Lock, Plus, Search, Upload, X } from "lucide-react";
 import { ApiError, call, type GithubRepo } from "../../lib/api";
+import { commitFrom } from "../../lib/actionSteps";
 import { baseOf, createProject, githubChanges, linkGithub, type CodeProject } from "../../lib/codeProjects";
 import ConnectorLogo from "../ConnectorLogo";
 
@@ -10,16 +11,17 @@ const msgOf = (e: unknown) => (e instanceof Error ? e.message : "Algo salió mal
 const slug = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "mi-proyecto";
 const today = () => new Date().toISOString().slice(0, 10);
 
-export default function GithubPanel({ uid, project, name, files, onOpened, onClose }: {
+export default function GithubPanel({ uid, project, name, files, onOpened, onClose, suggest }: {
   uid: string; project: CodeProject; name: string; files: Record<string, string>; onOpened: (id: string) => void; onClose: () => void;
+  /** Lo que pidió la persona al agente (para proponer el mensaje del commit). */ suggest?: string;
 }) {
   const link = project.github;
   const [repos, setRepos] = useState<GithubRepo[] | null>(null); const [account, setAccount] = useState("");
   const [missing, setMissing] = useState(false); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState<string | null>(null);
   const [q, setQ] = useState(""); const [done, setDone] = useState<{ text: string; url?: string } | null>(null);
-  const [message, setMessage] = useState(""); const [branch, setBranch] = useState(link?.branch ?? "main"); const [conflict, setConflict] = useState(false);
+  const [message, setMessage] = useState(() => commitFrom(suggest)); const [branch, setBranch] = useState(link?.branch ?? "main"); const [conflict, setConflict] = useState(false);
   const [newName, setNewName] = useState(slug(name)); const [priv, setPriv] = useState(true); const [desc, setDesc] = useState(""); const [upload, setUpload] = useState(true);
-  const [tab, setTab] = useState<"save" | "open" | "create">(link ? "save" : "open");
+  const [tab, setTab] = useState<"save" | "open" | "create">(link ? "save" : suggest ? "create" : "open");
 
   useEffect(() => {
     call.githubRepos().then(r => { setRepos(r.repos); setAccount(r.account); })

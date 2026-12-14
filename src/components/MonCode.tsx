@@ -45,7 +45,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const setLayout = (p: Partial<Layout>) => setLayoutState(o => { const n = { ...o, ...p }; localStorage.setItem(LAYOUT_KEY, JSON.stringify(n)); return n; });
   const [side, setSide] = useState<"files" | "ai">(() => window.matchMedia("(max-width: 900px)").matches ? "ai" : "files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
   const [runKey, setRunKey] = useState(0); const [logs, setLogs] = useState<Log[]>([]); const [showConsole, setShowConsole] = useState(false);
-  const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false); const [github, setGithub] = useState(false);
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false); const [github, setGithub] = useState(false); const [pushNote, setPushNote] = useState<string | undefined>(undefined);
   // Modelo de la IA del proyecto (window.MonIA): solo modelos del plan; cada respuesta gasta 1 mensaje del plan.
   const [aiModel, setAiModelState] = useState(""); const aiRef = useRef(""); aiRef.current = aiModel;
   const nameRef = useRef(""); nameRef.current = name;
@@ -251,7 +251,8 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
           <button className="ghost small" onClick={wideSide} title={layout.sideW > 500 ? "Panel normal" : "Agrandar el panel (más sitio para escribir)"} aria-label="Cambiar el ancho del panel">{layout.sideW > 500 ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
           <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
         {side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
-          : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel} onApply={(next, note, snap) => {
+          : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel}
+              github={current.github ? { repo: current.github.repo, branch: current.github.branch } : undefined} onGithubPush={t => { setPushNote(t); setGithub(true); }} onApply={(next, note, snap) => {
               if (snap) void snapshot(uid, current.id, files, note).catch(() => undefined);
               setFiles(next); const changed = Object.keys(next).filter(p => next[p] !== files[p]); if (changed[0]) openFile(changed[0]); setLogs([]); setRunKey(k => k + 1);
             }}/>
@@ -269,7 +270,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     </div>
     {publishing && entry && <PublishDialog html={bundleHtml({ path: entry, content: files[entry] }, Object.entries(files).map(([path, content]) => ({ path, content })))} files={files} name={name} source={current.id}
       aiModel={aiModel} aiChoices={aiChoices} usesAi={projectUsesAi} onAiModel={setAiModel} onClose={() => setPublishing(false)} onPlans={onPlans}/>}
-    {github && <GithubPanel uid={uid} project={current} name={name} files={files} onOpened={id => { loadedId.current = ""; setCurrentId(id); }} onClose={() => setGithub(false)}/>}
+    {github && <GithubPanel uid={uid} project={current} name={name} files={files} suggest={pushNote} onOpened={id => { loadedId.current = ""; setCurrentId(id); }} onClose={() => { setGithub(false); setPushNote(undefined); }}/>}
     {history && <div className="modal-wrap" onClick={() => setHistory(null)}><div className="modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="Historial">
       <div className="modal-head"><h2>Historial de «{name}»</h2><button className="ghost" onClick={() => setHistory(null)} aria-label="Cerrar"><X size={18}/></button></div>
       <div className="modal-body">{!history.length ? <p className="muted">Todavía no hay versiones guardadas. Se guarda una antes de cada cambio de la IA y cuando pulsas «Guardar versión».</p>

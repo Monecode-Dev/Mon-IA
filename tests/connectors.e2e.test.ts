@@ -169,3 +169,30 @@ describe("vuelta de OAuth", () => {
     expect((await db.doc("connectorTokens/ana__gmail").get()).exists).toBe(false);
   });
 });
+
+describe("Mon Code con los conectores", () => {
+  it("sabe qué proyectos de MonBase tiene, dónde está su repo y ofrece subir a GitHub", async () => {
+    const { Timestamp } = await import("firebase-admin/firestore");
+    await db.doc("config/modelMap").set({ routes: { "Mon-6.8-Code": [{ providerId: "groq", modelId: "codigo" }] } }, { merge: true });
+    await db.doc("users/codera").set({ plan: "coding", planExpiresAt: Timestamp.fromMillis(Date.now() + 86_400_000), displayName: "Codera" });
+    const KEY = `mbk_${"k".repeat(43)}`;
+    let system = "";
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
+      if (url.startsWith("https://text.test")) { system = String((JSON.parse(String(init?.body)) as { messages: { content: string }[] }).messages[0].content); return sse("Listo."); }
+      if (url === "https://api.github.com/user") return json({ login: "codera" });
+      if (url.endsWith("/api/monbase")) return json({ apps: [{ id: "carreras", name: "Carreras", domains: [], created: 0 }] });
+      return json({}, 404);
+    }));
+    await h.connectorConnect(as("codera", { id: "github", fields: { token: TOKEN } }));
+    await h.connectorConnect(as("codera", { id: "monbase", fields: { key: KEY } }));
+    const r = await h.monCode(as("codera", { instruction: "Agrega un ranking con MonBase y súbelo a GitHub", files: [{ path: "index.html", content: "<h1>Hola</h1>" }], model: "Mon-6.8-Code", github: { repo: "codera/carreras", branch: "main" } }), sink) as { text: string; githubPush: boolean };
+    expect(r.githubPush).toBe(true);
+    expect(system).toContain("«carreras» (Carreras");
+    expect(system).toContain("monbase.js");
+    expect(system).toContain("vinculado a codera/carreras (rama main)");
+    expect(system).not.toContain(KEY);
+    // Sin pedir subir nada, no se ofrece el botón.
+    const r2 = await h.monCode(as("codera", { instruction: "Cambia el color del título", files: [{ path: "index.html", content: "<h1>Hola</h1>" }], model: "Mon-6.8-Code" }), sink) as { githubPush: boolean };
+    expect(r2.githubPush).toBe(false);
+  });
+});

@@ -166,3 +166,35 @@ describe("MonBase", () => {
     expect(describeWrite(def, "set_doc", { app: "juego", collection: "c", data: "{}" })).toContain("documento nuevo");
   });
 });
+
+describe("Firebase", () => {
+  const def = connectorById("firebase")!;
+  const f = { projectId: "mi-app-123", apiKey: "AIza" + "B".repeat(35), appId: "1:123456789:web:abcdef123456" };
+  afterEach(() => vi.unstubAllGlobals());
+  it("valida projectId, apiKey y appId", () => {
+    expect(cleanFields(def, f).ok).toBe(true);
+    expect(cleanFields(def, { ...f, apiKey: "clave" }).ok).toBe(false);
+    expect(cleanFields(def, { ...f, appId: "1:12:android:x" }).ok).toBe(false);
+  });
+  it("arma la configuración web completa", async () => {
+    const out = await runAction(def, "config", {}, { fields: f });
+    expect(out).toContain('"authDomain": "mi-app-123.firebaseapp.com"');
+    expect(out).toContain('"messagingSenderId": "123456789"');
+  });
+  it("comprueba la apiKey al conectar", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "API key not valid. Please pass a valid API key." } }, { status: 400 })));
+    await expect(whoami(def, { fields: f })).rejects.toMatchObject({ auth: true });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "Missing or insufficient permissions." } }, { status: 403 })));
+    expect(await whoami(def, { fields: f })).toBe("Firebase · mi-app-123");
+  });
+  it("lee documentos y explica cuando las reglas no dejan", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { calls.push(url); return Response.json({ documents: [{ name: "projects/mi-app-123/databases/(default)/documents/niveles/n1", fields: { nombre: { stringValue: "Bosque" }, monedas: { integerValue: "30" } } }] }); }));
+    const out = await runAction(def, "docs", { collection: "niveles" }, { fields: f });
+    expect(out).toContain('n1 — {"nombre":"Bosque","monedas":30}');
+    expect(calls[0]).toContain("/projects/mi-app-123/databases/(default)/documents/niveles?pageSize=20&key=AIza");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "denied" } }, { status: 403 })));
+    await expect(runAction(def, "docs", { collection: "niveles" }, { fields: f })).rejects.toThrow(/reglas de seguridad/);
+    await expect(runAction(def, "docs", { collection: "../x" }, { fields: f })).rejects.toThrow(/nombre de la colección/);
+  });
+});
