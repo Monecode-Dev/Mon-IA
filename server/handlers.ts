@@ -19,6 +19,7 @@ import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstNam
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { geminiImageModels } from "./geminiImages.js";
+import { GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
@@ -3794,6 +3795,58 @@ export const connectorRun = onCall({ timeoutSeconds: 60 }, async request => {
 });
 
 export const CONNECTOR_STALE_MS = 6 * 60_000;
+
+/** Mon Code con GitHub: usa el token del conector GitHub de la persona (nunca sale del servidor). */
+export const codeGithub = onCall({ timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para usar GitHub en Mon Code.", { kind: "login_required" });
+  const def = connectorById("github")!;
+  const snap = await connectorDoc(uid, "github").get();
+  if (!snap.exists) throw new HttpsError("failed-precondition", "Conecta tu cuenta de GitHub en Conectores para trabajar con tus repositorios.", { kind: "github_missing" });
+  const token = (await connectorCredential(uid, def)).fields?.token;
+  if (!token) throw new HttpsError("failed-precondition", "Vuelve a conectar GitHub en Conectores.", { kind: "github_missing" });
+  const op = request.data?.op;
+  await countConnectorRun(uid);
+  const fail = async (e: unknown): Promise<never> => {
+    if (e instanceof GithubError) {
+      if (e.auth) await connectorDoc(uid, "github").update({ error: "auth" }).catch(() => undefined);
+      throw new HttpsError(e.status === 403 ? "permission-denied" : e.status === 404 ? "not-found" : "failed-precondition", e.message, { kind: e.status === 403 ? "github_permission" : "github" });
+    }
+    throw e;
+  };
+  /** Archivos que manda el editor: rutas seguras, solo texto y dentro de los límites de Mon Code. */
+  const cleanFiles = (v: unknown): Record<string, string> => {
+    const out: Record<string, string> = {}; let chars = 0;
+    if (!v || typeof v !== "object") return out;
+    for (const [k, c] of Object.entries(v as Record<string, unknown>)) {
+      const p = safeRepoPath(k);
+      if (!p || p !== k || typeof c !== "string") throw new HttpsError("invalid-argument", `Archivo inválido: ${k.slice(0, 80)}`);
+      out[p] = c; chars += p.length + c.length;
+    }
+    if (Object.keys(out).length > GH_MAX_FILES || chars > GH_MAX_CHARS + 50_000) throw new HttpsError("invalid-argument", "Demasiados cambios para un solo guardado.");
+    return out;
+  };
+  try {
+    if (op === "repos") return { repos: await listRepos(token), account: String(snap.get("account") ?? "") };
+    if (op === "open") return await openRepo(token, str(request.data?.repo, 140), str(request.data?.branch, 100) || undefined);
+    if (op === "save") {
+      const repo = str(request.data?.repo, 140); const branch = str(request.data?.branch, 100);
+      const deletes = Array.isArray(request.data?.deletes) ? (request.data.deletes as unknown[]).slice(0, GH_MAX_FILES).map(p => { const v = safeRepoPath(p); if (!v) throw new HttpsError("invalid-argument", "Ruta inválida."); return v; }) : [];
+      const r = await commitFiles(token, repo, branch, str(request.data?.message, 500), cleanFiles(request.data?.upserts), deletes, str(request.data?.expectSha, 40) || undefined);
+      await audit("code_github_commit", uid, { repo, branch: r.branch });
+      return r;
+    }
+    if (op === "create") {
+      const repo = await createRepo(token, str(request.data?.name, 100), request.data?.private !== false, str(request.data?.description, 300));
+      await audit("code_github_create", uid, { repo: repo.full });
+      const files = cleanFiles(request.data?.files);
+      if (!Object.keys(files).length) return { repo, sha: "" };
+      const c = await commitFiles(token, repo.full, repo.branch, "Primer commit desde Mon Code", files, []);
+      return { repo, sha: c.sha };
+    }
+  } catch (e) { return fail(e); }
+  throw new HttpsError("invalid-argument", "Operación inválida.");
+});
 
 /** Chat: decide si el mensaje necesita las cuentas conectadas, trae los datos y prepara las acciones que cambian algo. */
 async function connectorsForChat(uid: string, text: string, model: string, fallbackModels: string[], tz: string, nowMs: number, onStatus?: (s: string) => unknown): Promise<{ context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] }> {

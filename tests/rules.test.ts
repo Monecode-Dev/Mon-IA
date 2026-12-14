@@ -186,6 +186,9 @@ describe("Mon Code", () => {
     await assertFails(getDoc(doc(env.authenticatedContext("bob").firestore(), "users/alice/codeProjects/p1")));
     await assertFails(setDoc(doc(env.authenticatedContext("bob").firestore(), "users/alice/codeProjects/p2"), proj));
     await assertFails(setDoc(doc(alice(), "users/alice/codeProjects/p3"), { ...proj, plan: "max" }));
+    // Enlace con GitHub: solo repo, rama, commit y huellas.
+    await assertSucceeds(setDoc(doc(alice(), "users/alice/codeProjects/p4"), { ...proj, github: { repo: "alice/app", branch: "main", sha: "c1", base: { "index.html": "abc" } } }));
+    await assertFails(setDoc(doc(alice(), "users/alice/codeProjects/p5"), { ...proj, github: { repo: "alice/app", branch: "main", sha: "c1", base: {}, token: "ghp_x" } }));
     await assertSucceeds(setDoc(doc(alice(), "users/alice/codeProjects/p1/history/h1"), { files: {}, note: "antes", at: new Date() }));
     await assertFails(updateDoc(doc(alice(), "users/alice/codeProjects/p1/history/h1"), { note: "cambiada" }));
     await assertSucceeds(deleteDoc(doc(alice(), "users/alice/codeProjects/p1")));

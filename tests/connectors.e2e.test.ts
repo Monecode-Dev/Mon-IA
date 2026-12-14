@@ -121,6 +121,16 @@ describe("conectores en el chat", () => {
     const again = await h.connectorRun(as("ana", { from: { chatId, messageId: r.messageId, index: 0 } })) as { result: string };
     expect(again.result).toContain("#12");
   });
+  it("Mon Code usa el GitHub conectado sin mostrar el token", async () => {
+    const seen = fake("{}");
+    await expect(h.codeGithub(as("eva", { op: "repos" }))).rejects.toThrow("Conecta tu cuenta de GitHub");
+    const r = await h.codeGithub(as("ana", { op: "repos" })) as { repos: { full: string }[] };
+    expect(r.repos.map(x => x.full)).toEqual(["ana/app"]);
+    expect(JSON.stringify(r)).not.toContain(TOKEN);
+    expect(seen.some(s => s.url.startsWith("https://api.github.com/user/repos") && s.headers.Authorization === `Bearer ${TOKEN}`)).toBe(true);
+    await expect(h.codeGithub(as("ana", { op: "save", repo: "ana/app", branch: "main", upserts: { "../x": "1" } }))).rejects.toThrow("inválido");
+    await expect(h.codeGithub(as("ana", { op: "borrar-todo" }))).rejects.toThrow("Operación inválida");
+  });
   it("desconectar borra la credencial", async () => {
     await h.connectorDisconnect(as("ana", { id: "github" }));
     expect((await db.doc("connectorTokens/ana__github").get()).exists).toBe(false);

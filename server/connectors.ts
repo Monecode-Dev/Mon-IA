@@ -59,9 +59,9 @@ export const CONNECTORS: ConnectorDef[] = [
     keywords: /\bdropbox\b/i, oauth: { authorizeUrl: "https://www.dropbox.com/oauth2/authorize", tokenUrl: "https://api.dropboxapi.com/oauth2/token", scopes: ["account_info.read", "files.metadata.read"], clientId: "DROPBOX_APP_KEY", clientSecret: "DROPBOX_APP_SECRET", extraAuthParams: { token_access_type: "offline" } },
     actions: [{ id: "search", label: "Buscar archivos", params: [P("query", "Qué buscar", true)], hint: "Archivos y carpetas que coinciden." }] },
   // ── Programación ──
-  { id: "github", name: "GitHub", category: "Programación", auth: "token", description: "Tus repositorios e issues, y crea issues con tu permiso.",
+  { id: "github", name: "GitHub", category: "Programación", auth: "token", description: "Tus repositorios e issues; crea issues con tu permiso y trabaja tus repos en Mon Code.",
     keywords: /\b(github|repos?(itorios?)?|issues?|pull requests?|prs?|commits?)\b/i, tokenUrl: "https://github.com/settings/personal-access-tokens/new",
-    tokenSteps: ["Entra a GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens.", "Pulsa «Generate new token», elige los repositorios y da permiso de lectura a «Contents» y lectura/escritura a «Issues».", "Copia el token (empieza con «github_pat_») y pégalo aquí."],
+    tokenSteps: ["Entra a GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens.", "Pulsa «Generate new token», elige «All repositories» y da lectura/escritura a «Contents» e «Issues» (y a «Administration» si quieres crear repositorios desde Mon Code).", "Copia el token (empieza con «github_pat_») y pégalo aquí."],
     fields: [{ key: "token", label: "Token personal", placeholder: "github_pat_…", secret: true, pattern: /^(github_pat_|ghp_|gho_)[A-Za-z0-9_]{20,}$/ }],
     actions: [
       { id: "repos", label: "Mis repositorios", params: [], hint: "Repositorios recientes con estrellas e issues abiertos." },
