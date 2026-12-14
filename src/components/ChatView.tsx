@@ -5,6 +5,7 @@ import Markdown from "./Markdown";
 import { call } from "../lib/api";
 import { DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
 import ConnectorLogo from "./ConnectorLogo";
+import ToTasks from "./ToTasks";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
 import { COMMANDS, parseCommand, suggest } from "../lib/commands";
@@ -293,6 +294,7 @@ export default function ChatView(p: Props) {
             {m.role === "user" && !p.sending && !p.humanActive && <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={14}/></button>}
             {(m.id === lastAssistant && !m.human || m.id === unanswered) && !p.sending && !p.humanActive && <button className="ghost small" title={m.id === unanswered ? "Obtener respuesta" : "Regenerar"} aria-label="Regenerar" onClick={p.onRegenerate}><RefreshCw size={14}/></button>}
             {m.human && <span className="via human-tag" title="Este mensaje lo escribió una persona del equipo de Mon IA, no la IA">👤 Equipo Mon</span>}
+            {m.role === "assistant" && p.signedIn && !p.sending && m.content.length > 80 && <ToTasks text={m.content}/>}
             {m.role === "assistant" && m.content.length > 40 && <ExportMenu content={m.content} title={(p.messages.find(x => x.role === "user")?.content ?? "Respuesta de Mon IA").slice(0, 60)}/>}
             {m.role === "assistant" && !m.human && m.monModel && <span className="via" title={m.fallbackFrom ? `${m.fallbackFrom} estaba saturado; respondió ${m.monModel} automáticamente.` : undefined}>{m.monModel}{m.fallbackFrom ? ` · respaldo de ${m.fallbackFrom}` : ""}</span>}
           </div>}

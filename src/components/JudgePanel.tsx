@@ -1,6 +1,7 @@
 // /judge: cinco Mons opinan por separado y un juez da el veredicto con un solo siguiente paso.
 import { useEffect, useState } from "react";
 import { Gavel, X } from "lucide-react";
+import ToTasks from "./ToTasks";
 import Markdown from "./Markdown";
 import { call, explainError, type JudgeResult } from "../lib/api";
 
@@ -29,7 +30,7 @@ export default function JudgePanel({ question, model, onClose, onDone }: { quest
           </button>
           {o && open === id && <div className="judge-body"><Markdown text={o.text}/></div>}
         </article>; })}</div>
-      <div className="judge-verdict">{r ? <Markdown text={r.verdict}/> : !err && <p className="muted"><span className="typing"><i/><i/><i/></span> Los Mons están pensando por separado; luego el juez califica sin saber quién dijo qué…</p>}</div>
+      <div className="judge-verdict">{r ? <><Markdown text={r.verdict}/><ToTasks text={r.verdict} min={1} nextOnly label="Agregar el siguiente paso a mis tareas"/></> : !err && <p className="muted"><span className="typing"><i/><i/><i/></span> Los Mons están pensando por separado; luego el juez califica sin saber quién dijo qué…</p>}</div>
     </div>
   </section></div>;
 }

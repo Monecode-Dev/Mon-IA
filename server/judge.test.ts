@@ -10,3 +10,17 @@ describe("/judge", () => {
     expect([s[o[0]], s[o[1]], s[o[2]], s[o[3]], s[o[4]]]).toEqual([7, 9, 3, 10, 5]);
   });
 });
+
+import { MON_IA_FACTS, isAboutMonIA, roleSystem as roleSys, JUDGE_ROLES as ROLES } from "./judge.js";
+describe("consejeros con los pies en la tierra", () => {
+  it("si la pregunta es sobre Mon IA, opinan con lo que Mon IA es de verdad", () => {
+    expect(isAboutMonIA("Califícate a ti mismo, Mon IA")).toBe(true);
+    expect(isAboutMonIA("¿Abro una panadería en Xela?")).toBe(false);
+    expect(roleSys(ROLES[3], "¿Qué opinas de Mon IA?")).toContain(MON_IA_FACTS);
+    expect(roleSys(ROLES[3], "¿Abro una panadería?")).not.toContain("Mon Code");
+  });
+  it("todos deben proponer y no quedarse en pedir aclaraciones", () => {
+    for (const r of ROLES) expect(roleSys(r)).toMatch(/Propuesta:.*/);
+    expect(roleSys(ROLES[0])).toContain("no pidas más información");
+  });
+});

@@ -846,7 +846,7 @@ export const judge = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   const fallbackModels = [...judgeTools.slice(1), ...planModels.filter(m => m !== "Mon-2.4-Picture" && !judgeTools.includes(m))];
   try {
     const opinions = await Promise.all(JUDGE_ROLES.map(role => runRoutes({ model, maxTokens, fallbackModels,
-      messages: [{ role: "system", content: roleSystem(role) }, { role: "user", content: question }] }).then(r => r.answer.trim())));
+      messages: [{ role: "system", content: roleSystem(role, question) }, { role: "user", content: question }] }).then(r => r.answer.trim())));
     const order = shuffleOrder(JUDGE_ROLES.length, nowMs);
     const verdict = (await runRoutes({ model, maxTokens: Math.min(1100, access.limits.maxOutputTokens), fallbackModels,
       messages: [{ role: "system", content: JUDGE_SYSTEM }, { role: "user", content: judgePrompt(question, opinions, order) }] })).answer.trim();
