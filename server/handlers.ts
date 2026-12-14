@@ -3626,6 +3626,13 @@ function connectorFail(e: unknown): never {
   console.error("connector", e);
   throw new HttpsError("unavailable", "El servicio no respondió. Inténtalo de nuevo en un momento.");
 }
+/** Para el administrador: qué claves pide cada conector con inicio de sesión, con sus pasos (para configurarlo desde Conectores). */
+function oauthSetup(): Record<string, { name: string; label: string; url: string; steps: string[] }[]> {
+  const out: Record<string, { name: string; label: string; url: string; steps: string[] }[]> = {};
+  for (const d of CONNECTORS) if (d.oauth) out[d.id] = [d.oauth.clientId, d.oauth.clientSecret].map(n => PANEL_SECRETS.find(x => x.name === n)).filter((x): x is typeof PANEL_SECRETS[number] => !!x)
+    .map(x => ({ name: x.name, label: x.label, url: x.url, steps: (x.steps ?? []).map(t => t.replaceAll("https://mon-ia-system.vercel.app/api/connectorCallback", CONNECTOR_REDIRECT())) }));
+  return out;
+}
 async function oauthClient(def: ConnectorDef): Promise<{ id: string; secret: string } | null> {
   if (!def.oauth) return null;
   const [id, secret] = await Promise.all([secretValue(def.oauth.clientId), secretValue(def.oauth.clientSecret)]);
@@ -3650,7 +3657,11 @@ async function connectorCredential(uid: string, def: ConnectorDef): Promise<Cred
   if (def.auth === "oauth" && cred.expiresAt && cred.expiresAt < Date.now() + 60_000) {
     const client = await oauthClient(def);
     if (!client) throw new HttpsError("failed-precondition", `${def.name} no está disponible ahora.`);
-    const fresh = await refreshCredential(def, client.id, client.secret, cred).catch(connectorFail);
+    const fresh = await refreshCredential(def, client.id, client.secret, cred).catch(async e => {
+      // El servicio ya no acepta la renovación (permiso quitado o vencido): la tarjeta pide reconectar.
+      if (e instanceof ConnectorError && e.auth) await ref.update({ error: "auth" }).catch(() => undefined);
+      return connectorFail(e);
+    });
     await ref.update({ cred: encrypt(connectorKey(), fresh) });
     return fresh;
   }
@@ -3689,7 +3700,7 @@ export const connectorsList = onCall(async request => {
       ...snap.docs.filter(d => connectorById(d.get("id")) && connectorById(d.get("id"))!.auth !== "none").map(d => ({ id: String(d.get("id")), account: String(d.get("account") ?? ""), connectedAtMs: tsMs(d.get("connectedAt")) ?? 0, needsReconnect: d.get("error") === "auth" })),
       ...ALWAYS_ON.map(id => ({ id, account: "", connectedAtMs: 0, needsReconnect: false, always: true }))
     ],
-    ...(request.auth?.token.admin === true ? { redirectUri: CONNECTOR_REDIRECT() } : {})
+    ...(request.auth?.token.admin === true ? { redirectUri: CONNECTOR_REDIRECT(), ...(isOwner(uid) ? { setup: oauthSetup() } : {}) } : {})
   };
 });
 export const connectorConnect = onCall(async request => {

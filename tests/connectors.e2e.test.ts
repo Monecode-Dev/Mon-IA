@@ -65,6 +65,23 @@ describe("conectar cuentas", () => {
   it("las acciones que cambian algo no se pueden lanzar directo", async () => {
     await expect(h.connectorRun(as("ana", { id: "github", action: "create_issue", params: { repo: "ana/app", title: "x" } }))).rejects.toThrow("Pídeselo a Mon IA");
   });
+  it("el dueño puede activar Google desde Conectores y entonces Gmail ya se puede conectar", async () => {
+    process.env.MON_ADMIN_BOOTSTRAP_UID = "dueno";
+    const dueno = (data: unknown) => ({ auth: { uid: "dueno", token: { admin: true, firebase: { sign_in_provider: "google.com" } } }, data } as never);
+    expect((await h.connectorsList(as("ana", {})) as { setup?: unknown }).setup).toBeUndefined();
+    const before = await h.connectorsList(dueno({})) as { setup: Record<string, { name: string; steps: string[] }[]>; oauthReady: Record<string, boolean> };
+    expect(before.oauthReady.gmail).toBe(false);
+    expect(before.setup.gmail.map(f => f.name)).toEqual(["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"]);
+    expect(before.setup.gmail[0].steps.join(" ")).toContain("/api/connectorCallback");
+    await h.adminSetSecret(dueno({ name: "GOOGLE_OAUTH_CLIENT_ID", value: "123.apps.googleusercontent.com" }));
+    await h.adminSetSecret(dueno({ name: "GOOGLE_OAUTH_CLIENT_SECRET", value: "GOCSPX-prueba" }));
+    const after = await h.connectorsList(dueno({})) as { oauthReady: Record<string, boolean> };
+    expect([after.oauthReady.gmail, after.oauthReady.gcalendar, after.oauthReady.gdrive, after.oauthReady.youtube]).toEqual([true, true, true, true]);
+    expect(JSON.stringify(after)).not.toContain("GOCSPX-prueba");
+    const start = await h.connectorStart(as("ana", { id: "gmail" })) as { url: string };
+    expect(start.url).toContain("client_id=123.apps.googleusercontent.com");
+    await h.adminSetSecret(dueno({ name: "GOOGLE_OAUTH_CLIENT_ID", value: "" })); await h.adminSetSecret(dueno({ name: "GOOGLE_OAUTH_CLIENT_SECRET", value: "" }));
+  });
   it("sin la app registrada, Conectar con Google explica qué falta", async () => {
     await expect(h.connectorStart(as("ana", { id: "gmail" }))).rejects.toThrow("todavía no está disponible");
   });

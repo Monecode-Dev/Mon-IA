@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, ExternalLink, LogIn, Plug, Search, ShieldCheck, Unplug, X } from "lucide-react";
 import ConnectorLogo from "./ConnectorLogo";
-import { call, type ConnectorInfo, type ConnectorsInfo } from "../lib/api";
+import { call, type ConnectorInfo, type ConnectorsInfo, type OAuthSetupField } from "../lib/api";
 import ErrorCard from "./ErrorCard";
 
 const AUTH_LABEL: Record<ConnectorInfo["auth"], string> = { oauth: "Inicias sesión en el servicio", token: "Pegas una clave del servicio", none: "Sin cuenta" };
@@ -26,6 +26,7 @@ export default function Connectors({ signedIn, onLogin }: { signedIn: boolean; o
 
   const connected = useMemo(() => new Map((info?.connected ?? []).map(c => [c.id, c])), [info]);
   const mineCount = (info?.connected ?? []).filter(c => !c.always).length;
+  const setupOf = (id: string) => info?.setup?.[id];
   const cats = useMemo(() => ["Todos", "Conectados", ...new Set((info?.catalog ?? []).map(c => c.category))], [info]);
   const shown = (info?.catalog ?? []).filter(c => (cat === "Todos" || (cat === "Conectados" ? connected.has(c.id) : c.category === cat))
     && `${c.name} ${c.description} ${c.category}`.toLowerCase().includes(q.trim().toLowerCase()));
@@ -71,11 +72,15 @@ export default function Connectors({ signedIn, onLogin }: { signedIn: boolean; o
         <p className="tiny">{c.description}</p>
         {conn && conn.account && c.auth !== "none" && <p className="tiny muted">Cuenta: {conn.account}</p>}
         <div className="row">
-          {(!conn || conn.needsReconnect) && <button className="primary small" disabled={busy === c.id || !ready} onClick={() => connect(c)}>{busy === c.id ? "Conectando…" : !ready ? "Próximamente" : c.auth === "none" ? "Activar" : conn ? "Reconectar" : "Conectar"}</button>}
+          {(!conn || conn.needsReconnect) && (ready || !setupOf(c.id)) && <button className="primary small" disabled={busy === c.id || !ready} onClick={() => connect(c)}>{busy === c.id ? "Conectando…" : !ready ? "Aún no disponible" : c.auth === "none" ? "Activar" : conn ? "Reconectar" : "Conectar"}</button>}
+          {!ready && setupOf(c.id) && <button className="primary small" onClick={() => setOpen(open === `setup:${c.id}` ? null : `setup:${c.id}`)}>Configurar (admin)</button>}
           {conn && <TryButton c={c}/>}
           {conn && !conn.always && <button className="ghost small" disabled={busy === c.id} onClick={() => { if (confirm(`¿Desconectar ${c.name}? Se borra la clave guardada.`)) void act(c, () => call.connectorDisconnect(c.id), `${c.name} se desconectó.`); }}><Unplug size={14}/> Desconectar</button>}
         </div>
-        {!ready && <p className="tiny muted">El equipo de Mon IA está terminando de habilitar {c.name}.</p>}
+        {!ready && !setupOf(c.id) && <p className="tiny muted">El administrador de Mon IA todavía no activó {c.name}.</p>}
+        {open === `setup:${c.id}` && setupOf(c.id) && <OAuthSetup c={c} fields={setupOf(c.id)!} redirectUri={info?.redirectUri ?? ""}
+          alsoFor={(info?.catalog ?? []).filter(x => x.id !== c.id && setupOf(x.id)?.[0]?.name === setupOf(c.id)![0].name).map(x => x.name)}
+          onDone={() => { setOpen(null); setNotice({ ok: true, text: `Listo: ${c.name} ya se puede conectar.` }); void load(); }}/>}
         {open === c.id && c.auth === "token" && <TokenForm c={c} busy={busy === c.id} onCancel={() => setOpen(null)}
           onSave={fields => void act(c, () => call.connectorConnect(c.id, fields), `${c.name} quedó conectado.`)}/>}
       </article>;
@@ -83,6 +88,27 @@ export default function Connectors({ signedIn, onLogin }: { signedIn: boolean; o
     {info && !shown.length && <p className="muted">No hay conectores con ese filtro.</p>}
     <p className="tiny muted">Ideas para el chat: {EXAMPLES.map(e => `«${e}»`).join(" · ")}</p>
   </section>;
+}
+
+/** Administrador: registra la app del servicio (una sola vez) y pega aquí su ID y secreto. */
+function OAuthSetup({ c, fields, redirectUri, alsoFor, onDone }: { c: ConnectorInfo; fields: OAuthSetupField[]; redirectUri: string; alsoFor: string[]; onDone: () => void }) {
+  const [v, setV] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try { for (const f of fields) await call.adminSetSecret(f.name, (v[f.name] ?? "").trim()); onDone(); }
+    catch (e) { setErr(e instanceof Error ? e.message : "No se pudo guardar."); }
+    finally { setBusy(false); }
+  };
+  return <form className="connector-form" onSubmit={e => { e.preventDefault(); void save(); }}>
+    <p className="tiny"><b>Solo una vez:</b> registra Mon IA como app en {c.name}{alsoFor.length ? ` (sirve también para ${alsoFor.join(", ")})` : ""}. Después cada persona conecta su propia cuenta.</p>
+    <ol className="tiny">{fields[0].steps.map(s => <li key={s}>{s}</li>)}{fields.slice(1).flatMap(f => f.steps).map(s => <li key={s}>{s}</li>)}</ol>
+    {redirectUri && <p className="tiny">Dirección de vuelta: <code className="copyable" onClick={() => void navigator.clipboard?.writeText(redirectUri)} title="Copiar">{redirectUri}</code></p>}
+    <a className="tiny" href={fields[0].url} target="_blank" rel="noreferrer">Abrir la consola de {c.name} <ExternalLink size={12}/></a>
+    {fields.map(f => <label key={f.name} className="tiny">{f.label}
+      <input type={/SECRET/.test(f.name) ? "password" : "text"} autoComplete="off" spellCheck={false} value={v[f.name] ?? ""} onChange={e => setV(x => ({ ...x, [f.name]: e.target.value }))} required/></label>)}
+    {err && <p className="tiny error-text">{err}</p>}
+    <div className="row"><button className="primary small" disabled={busy || fields.some(f => !(v[f.name] ?? "").trim())}>{busy ? "Guardando…" : "Guardar y activar"}</button></div>
+  </form>;
 }
 
 function TokenForm({ c, busy, onSave, onCancel }: { c: ConnectorInfo; busy: boolean; onSave: (f: Record<string, string>) => void; onCancel: () => void }) {
