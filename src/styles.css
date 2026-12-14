@@ -1126,6 +1126,7 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
 .connector .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:auto}
 .connector-top{display:flex;gap:10px;align-items:center}.connector-name{display:flex;flex-direction:column;min-width:0;flex:1}.connector-name b{font-size:14px}
 .connector-badge{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;color:#fff;font-weight:700;font-size:16px;flex-shrink:0}
+.connector-badge.logo{background:#fff;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
 .connector-state{font-size:11px;font-weight:600;color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent);padding:3px 8px;border-radius:20px;white-space:nowrap}.connector-state.warn{color:var(--warn);background:var(--warn-bg)}
 .connector-form{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px;width:100%}.connector-form ol{margin:0;padding-left:18px;line-height:1.55}.connector-form label{display:flex;flex-direction:column;gap:4px}
 .connector-form a{display:inline-flex;gap:4px;align-items:center;color:var(--accent2)}

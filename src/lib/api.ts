@@ -86,7 +86,7 @@ export interface PubItem { id: string; title: string; ownerName: string; at: num
 export type Score = { title: string; bpm: number; bars: number; tracks: { instrument: string; volume: number; loop: number; notes: number[][] }[] };
 export interface ConnectorInfo { id: string; name: string; category: string; auth: "oauth" | "token" | "none"; description: string; tokenUrl: string | null; tokenSteps: string[];
   fields: { key: string; label: string; placeholder: string; secret: boolean }[]; actions: { id: string; label: string; write: boolean; params: { key: string; label: string; required: boolean }[] }[] }
-export interface ConnectorsInfo { catalog: ConnectorInfo[]; oauthReady: Record<string, boolean>; connected: { id: string; account: string; connectedAtMs: number; needsReconnect: boolean }[]; redirectUri?: string }
+export interface ConnectorsInfo { catalog: ConnectorInfo[]; oauthReady: Record<string, boolean>; connected: { id: string; account: string; connectedAtMs: number; needsReconnect: boolean; always?: boolean }[]; redirectUri?: string }
 export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit" | "image" | "remix"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
 export type VideoProvider = "veo" | "fal" | "runway";
 export interface MediaStep { provider: VideoProvider; model: string }

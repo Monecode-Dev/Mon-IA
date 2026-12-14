@@ -30,7 +30,7 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
-import { CONNECTORS, authorizeUrl, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
+import { ALWAYS_ON, CONNECTORS, authorizeUrl, connectorsAwareness, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
 import { ConnectorError, describeWrite, exchangeCode, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
@@ -3631,14 +3631,19 @@ async function oauthClient(def: ConnectorDef): Promise<{ id: string; secret: str
   return id.value && secret.value ? { id: id.value, secret: secret.value } : null;
 }
 async function connectedIds(uid: string): Promise<string[]> {
+  return (await connectedState(uid)).filter(c => !c.needsReconnect).map(c => c.id);
+}
+/** Cuentas conectadas de la persona (con su estado). */
+async function connectedState(uid: string): Promise<{ id: string; needsReconnect: boolean }[]> {
   const snap = await db.collection("connectorTokens").where("uid", "==", uid).limit(60).get();
-  return snap.docs.map(d => String(d.get("id"))).filter(id => !!connectorById(id));
+  return snap.docs.map(d => ({ id: String(d.get("id")), needsReconnect: d.get("error") === "auth" })).filter(c => !!connectorById(c.id) && connectorById(c.id)!.auth !== "none");
 }
 /** Credencial lista para usar (renueva el acceso de OAuth si venció). */
 async function connectorCredential(uid: string, def: ConnectorDef): Promise<Credential> {
+  // Los que no piden cuenta (clima, Wikipedia…) están siempre activos.
+  if (def.auth === "none") return {};
   const ref = connectorDoc(uid, def.id); const snap = await ref.get();
   if (!snap.exists) throw new HttpsError("failed-precondition", `Primero conecta ${def.name} en Conectores.`, { kind: "connector_missing" });
-  if (def.auth === "none") return {};
   const cred = decrypt<Credential>(connectorKey(), String(snap.get("cred") ?? ""));
   if (!cred) throw new HttpsError("failed-precondition", `Vuelve a conectar ${def.name} en Conectores.`, { kind: "connector_auth" });
   if (def.auth === "oauth" && cred.expiresAt && cred.expiresAt < Date.now() + 60_000) {
@@ -3679,7 +3684,10 @@ export const connectorsList = onCall(async request => {
   for (const d of CONNECTORS) if (d.oauth) oauthReady[d.id] = !!(await oauthClient(d));
   return {
     catalog: publicCatalog(), oauthReady,
-    connected: snap.docs.filter(d => connectorById(d.get("id"))).map(d => ({ id: String(d.get("id")), account: String(d.get("account") ?? ""), connectedAtMs: tsMs(d.get("connectedAt")) ?? 0, needsReconnect: d.get("error") === "auth" })),
+    connected: [
+      ...snap.docs.filter(d => connectorById(d.get("id")) && connectorById(d.get("id"))!.auth !== "none").map(d => ({ id: String(d.get("id")), account: String(d.get("account") ?? ""), connectedAtMs: tsMs(d.get("connectedAt")) ?? 0, needsReconnect: d.get("error") === "auth" })),
+      ...ALWAYS_ON.map(id => ({ id, account: "", connectedAtMs: 0, needsReconnect: false, always: true }))
+    ],
     ...(request.auth?.token.admin === true ? { redirectUri: CONNECTOR_REDIRECT() } : {})
   };
 });
@@ -3789,9 +3797,13 @@ export const CONNECTOR_STALE_MS = 6 * 60_000;
 
 /** Chat: decide si el mensaje necesita las cuentas conectadas, trae los datos y prepara las acciones que cambian algo. */
 async function connectorsForChat(uid: string, text: string, model: string, fallbackModels: string[], tz: string, nowMs: number, onStatus?: (s: string) => unknown): Promise<{ context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] }> {
-  const empty = { context: "", actions: [] };
+  const state = await connectedState(uid).catch(() => [] as { id: string; needsReconnect: boolean }[]);
+  // Mon IA siempre sabe qué conectores tiene la persona (y que puede conectar más), aunque este mensaje no los use.
+  const aware = connectorsAwareness(state);
+  const empty = { context: aware, actions: [] };
   if (!text || text.length < 3) return empty;
-  const ids = await connectedIds(uid).catch(() => [] as string[]);
+  // Los conectores sin cuenta (clima, noticias…) funcionan siempre, sin activarlos.
+  const ids = [...state.filter(c => !c.needsReconnect).map(c => c.id), ...ALWAYS_ON];
   const likely = likelyConnectors(text, ids);
   if (!likely.length) return empty;
   await onStatus?.("Revisando tus conectores");
@@ -3808,5 +3820,5 @@ async function connectorsForChat(uid: string, text: string, model: string, fallb
     try { results.push({ name: def.name, label: action.label, text: await runConnector(uid, def, action.id, call.p, tz) }); }
     catch (e) { results.push({ name: def.name, label: action.label, text: `(No se pudo consultar: ${e instanceof Error ? e.message : "error"})` }); }
   }));
-  return { context: connectorContext(results, actions), actions: actions.slice(0, 3) };
+  return { context: [aware, connectorContext(results, actions)].filter(Boolean).join("\n\n"), actions: actions.slice(0, 3) };
 }

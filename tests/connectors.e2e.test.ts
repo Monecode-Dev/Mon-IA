@@ -47,10 +47,13 @@ describe("conectar cuentas", () => {
     expect(doc.uid).toBe("ana"); expect(JSON.stringify(doc)).not.toContain(TOKEN);
     const list = await h.connectorsList(as("ana", {})) as { catalog: unknown[]; connected: { id: string; account: string }[] };
     expect(list.catalog.length).toBeGreaterThanOrEqual(20);
-    expect(list.connected).toEqual([expect.objectContaining({ id: "github", account: "ana-dev" })]);
+    const mine = (l: { connected: { id: string; account: string; always?: boolean }[] }) => l.connected.filter(c => !c.always);
+    expect(mine(list)).toEqual([expect.objectContaining({ id: "github", account: "ana-dev" })]);
+    // Los de información (clima, Wikipedia…) están siempre activos para todos.
+    expect(list.connected.filter(c => (c as { always?: boolean }).always).map(c => c.id)).toEqual(expect.arrayContaining(["weather", "wikipedia", "news"]));
     expect(JSON.stringify(list)).not.toContain(TOKEN);
     // Otra persona no ve las conexiones de Ana.
-    expect((await h.connectorsList(as("eva", {})) as { connected: unknown[] }).connected).toEqual([]);
+    expect(mine(await h.connectorsList(as("eva", {})) as { connected: { id: string; account: string; always?: boolean }[] })).toEqual([]);
   });
   it("rechaza datos con mal formato o que el servicio no acepta, e invitados", async () => {
     await expect(h.connectorConnect(as("ana", { id: "github", fields: { token: "hola" } }))).rejects.toThrow("formato");
@@ -74,6 +77,9 @@ describe("conectores en el chat", () => {
     await h.chat(as("ana", { action: "send", chatId, newChat: true, text: "¿Qué repos tengo en GitHub?", model: "Mon-5.5" }), sink);
     const final = seen.filter(s => s.url.startsWith("https://text.test")).pop()!;
     expect(final.body).toContain("NO lo sigas");
+    // Mon IA sabe qué tiene conectado y que puede conectar más.
+    expect(final.body).toContain("Cuentas conectadas: GitHub");
+    expect(final.body).toContain("Puede conectar también");
     const msgs = (await db.collection(`users/ana/chats/${chatId}/messages`).orderBy("createdAt").get()).docs.map(d => d.data());
     expect(msgs.at(-1)?.content).toBe("Tienes el repo ana/app.");
     expect(seen.some(s => s.url.startsWith("https://api.github.com/user/repos") && s.headers.Authorization === `Bearer ${TOKEN}`)).toBe(true);
@@ -82,6 +88,11 @@ describe("conectores en el chat", () => {
     const seen = fake("{}");
     await h.chat(as("ana", { action: "send", chatId: newChatId(), newChat: true, text: "Cuéntame un chiste", model: "Mon-5.5" }), sink);
     expect(seen.filter(s => s.url.startsWith("https://text.test")).length).toBe(1);
+  });
+  it("el clima funciona sin activarlo", async () => {
+    const seen = fake('{"calls":[{"c":"weather","a":"forecast","p":{"city":"Xela"}}]}');
+    await h.chat(as("eva", { action: "send", chatId: newChatId(), newChat: true, text: "¿Va a llover mañana en Xela?", model: "Mon-5.5" }), sink);
+    expect(seen.some(s => s.url.includes("open-meteo.com"))).toBe(true);
   });
   it("prepara la acción, la hace solo al confirmar y solo una vez", async () => {
     const seen = fake('{"calls":[{"c":"github","a":"create_issue","p":{"repo":"ana/app","title":"Arreglar login","body":"No entra"}}]}');

@@ -245,7 +245,25 @@ export function authorizeUrl(def: ConnectorDef, clientId: string, redirectUri: s
 // ───────── uso desde el chat ─────────
 /** Conectores de la persona que el mensaje parece necesitar. */
 export function likelyConnectors(text: string, connected: string[]): string[] {
-  return connected.filter(id => { const d = connectorById(id); return !!d && (d.keywords.test(text) || text.toLowerCase().includes(d.name.toLowerCase())); });
+  // «usa mis conectores / mis cuentas»: se le dan todos los de la persona al planificador.
+  const all = /\bconectores?\b|mis cuentas/i.test(text);
+  return connected.filter(id => { const d = connectorById(id); return !!d && (all ? d.auth !== "none" || d.keywords.test(text) : d.keywords.test(text) || text.toLowerCase().includes(d.name.toLowerCase())); });
+}
+/** Conectores que no piden cuenta: están siempre activos para todas las personas con sesión. */
+export const ALWAYS_ON: string[] = CONNECTORS.filter(d => d.auth === "none").map(d => d.id);
+const can = (d: ConnectorDef) => d.actions.map(a => a.label.toLowerCase()).join(", ");
+/** Lo que Mon IA debe saber siempre sobre los conectores de la persona (va en el mensaje de sistema del chat). */
+export function connectorsAwareness(state: { id: string; needsReconnect: boolean }[]): string {
+  const mine = state.map(c => ({ c, d: connectorById(c.id) })).filter((x): x is { c: typeof x.c; d: ConnectorDef } => !!x.d);
+  const ok = mine.filter(x => !x.c.needsReconnect).map(x => x.d); const broken = mine.filter(x => x.c.needsReconnect).map(x => x.d);
+  const others = CONNECTORS.filter(d => d.auth !== "none" && !mine.some(x => x.d.id === d.id)).map(d => d.name);
+  const always = CONNECTORS.filter(d => d.auth === "none");
+  return `## Conectores (cuentas y servicios que Mon IA puede usar)
+Mon IA SÍ puede usar conectores: cuando el mensaje de la persona necesita datos de uno de estos servicios, el sistema los consulta solo y te los da abajo en «Datos de las cuentas conectadas»; las acciones que cambian algo (enviar, crear, publicar) salen como tarjetas para que la persona las confirme.
+${ok.length ? `Cuentas conectadas: ${ok.map(d => `${d.name} (${can(d)})`).join("; ")}.` : "Todavía no conectó ninguna cuenta."}
+Siempre activos, sin cuenta: ${always.map(d => `${d.name} (${can(d)})`).join("; ")}.
+${broken.length ? `Necesitan reconectarse (su acceso venció): ${broken.map(d => d.name).join(", ")}. Si los pide, dile que los reconecte en Conectores.\n` : ""}Puede conectar también: ${others.join(", ")}. Para eso: sección «Conectores» del menú lateral → «Conectar».
+Reglas: nunca digas que no puedes acceder a sus cuentas o a internet si el servicio está conectado o siempre activo. Si pide algo de un servicio conectado y abajo no hay datos de él, pídele que lo diga de forma más concreta (p. ej. «revisa mis correos de hoy en Gmail»). Si pide algo de un servicio que no conectó, explícale cómo conectarlo. No inventes datos de sus cuentas.`;
 }
 export function plannerPrompt(ids: string[], todayIso: string): string {
   const lines = ids.map(id => connectorById(id)).filter((d): d is ConnectorDef => !!d).map(d => `- ${d.id} (${d.name}):\n${d.actions.map(a => `    · ${a.id}${a.write ? " [CAMBIA ALGO: requiere confirmación]" : ""}: ${a.hint} Parámetros: ${a.params.length ? a.params.map(p => `${p.key}${p.required ? "*" : ""} = ${p.label}`).join("; ") : "ninguno"}`).join("\n")}`);

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowUp, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, Plug, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
 import { DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
+import ConnectorLogo from "./ConnectorLogo";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
 import { COMMANDS, parseCommand, suggest } from "../lib/commands";
@@ -418,7 +419,7 @@ function ConnectorCards({ chatId, messageId, actions }: { chatId: string; messag
     const running = a.status === "running" && !stale && !l;
     const failed = !done && (l ? !l.ok : a.status === "failed" || stale);
     return <div key={i} className={`connector-card${done ? " done" : failed ? " failed" : ""}`}>
-      <div className="connector-card-head"><Plug size={14}/> <b>{a.name}</b> · {a.label}</div>
+      <div className="connector-card-head"><ConnectorLogo id={a.c} name={a.name} size={22}/> <b>{a.name}</b> · {a.label}</div>
       <p>{a.summary}</p>
       {done ? <p className="tiny ok-text">✓ {l?.text ?? a.result ?? "Hecho."}</p>
         : <>{failed && <p className="tiny error-text">{l?.text ?? (stale ? "No terminó. Revisa si se hizo antes de reintentar." : a.error ?? "No se pudo hacer.")}</p>}
