@@ -917,9 +917,13 @@ async function startOnChain(steps: MediaStep[], from: number, kind: MediaKind, m
   throw new HttpsError("failed-precondition", isAdmin ? (missing.length ? `Falta la clave ${[...new Set(missing)].join(" o ")} en el panel (Manual y instalación).` : "No hay modelos configurados para esto en «Modelos por función».") : "Esta sección todavía no está lista. El equipo de Mon IA la está configurando.");
 }
 const PUBLIC_ORIGIN = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "mon-ia-system.vercel.app"}`;
+/** Video con modelos de pago: apagado a pedido del dueño. Cambiar a true solo si decide pagar un proveedor. */
+const REAL_VIDEO = false as boolean;
 export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   const uid = requireAuth(request);
   const kind: MediaKind = request.data?.kind === "music" ? "music" : "video";
+  // Mon Videos ya no usa modelos de video de pago: los videos se hacen como animación con voz y música, gratis.
+  if (kind === "video" && !REAL_VIDEO) throw new HttpsError("unavailable", "Los videos se crean en Mon Videos como animación, sin costo.", { kind: "video_real_off" });
   // Referencias: en video, una foto (video desde la foto) o un video (se transforma); en música, una canción (remezcla o edición).
   const rawMode = request.data?.mode;
   const mode: MediaMode = kind === "video"
@@ -1035,16 +1039,6 @@ export const myMedia = onCall(async request => {
   const snap = await db.collection("mediaJobs").where("uid", "==", uid).limit(60).get();
   return { items: snap.docs.map(d => ({ id: d.id, kind: d.get("kind"), mode: ["edit", "image", "remix"].includes(d.get("mode")) ? d.get("mode") : "create", status: d.get("status"), url: d.get("url") ?? null, error: d.get("error") ?? null, prompt: d.get("prompt") ?? "", createdAtMs: tsMs(d.get("createdAt")) ?? 0 }))
     .sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 30) };
-});
-/** ¿Hay video real (con un proveedor y su clave)? Mon Videos lo usa para elegir entre video real y animación. No revela claves. */
-export const mediaAvailable = onCall(async request => {
-  requireAuth(request);
-  return cached("mediaAvailable", 60_000, async () => {
-    const s = await mediaSettings();
-    const keyed = async (steps: MediaStep[]) => { for (const st of steps) if (await mediaKeyFor(st.provider)) return true; return false; };
-    const video = s.video.enabled && await keyed(s.videoChain);
-    return { video, image: video && await keyed(mediaSteps(s, "video", "image")), edit: video && s.editEnabled && await keyed(mediaSteps(s, "video", "edit")) };
-  });
 });
 /** Descarga del video de Veo a través del servidor (la URL de Google pide la clave). Solo GET /api/mediaFile. */
 export async function mediaFile(id: string): Promise<Response | null> {

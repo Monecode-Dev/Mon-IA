@@ -106,21 +106,15 @@ describe("corrección automática de una escena que falla", () => {
   });
 });
 
-describe("video real disponible", () => {
-  it("solo se ofrece cuando el proveedor del video tiene su clave, sin revelarla", async () => {
-    delete process.env.FAL_KEY;
-    const off = await h.mediaAvailable(as("estudio", {})) as { video: boolean; image: boolean; edit: boolean };
-    expect(off).toEqual({ video: false, image: false, edit: false });
+describe("sin video de pago", () => {
+  it("no se crea video con un proveedor aunque haya clave", async () => {
     process.env.FAL_KEY = "fal_test";
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 61_000);
+    const calls: string[] = []; const orig = globalThis.fetch;
+    globalThis.fetch = (async (u: string | URL | Request, i?: RequestInit) => { calls.push(String(u)); return orig(u, i); }) as typeof fetch;
     try {
-      const on = await h.mediaAvailable(as("estudio", {}));
-      expect(on).toEqual({ video: true, image: true, edit: true });
-      expect(JSON.stringify(on)).not.toContain("fal_test");
-    } finally { vi.useRealTimers(); delete process.env.FAL_KEY; }
-  });
-  it("pide iniciar sesión", async () => {
-    await expect(h.mediaAvailable({ data: {} } as never)).rejects.toThrow();
+      await expect(h.mediaStart(as("estudio", { kind: "video", prompt: "Un gato astronauta flotando en el espacio" }))).rejects.toThrow("sin costo");
+      expect(calls.some(c => c.includes("fal.run") || c.includes("fal.ai"))).toBe(false);
+    } finally { globalThis.fetch = orig; delete process.env.FAL_KEY; }
   });
 });
 

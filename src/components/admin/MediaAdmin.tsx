@@ -89,6 +89,7 @@ export default function MediaAdmin({ onGo }: { onGo?: (t: AdminTab) => void }) {
 
     <div className="panel">
       <h3>Mon Videos · crear</h3>
+      <p className="tiny muted">Los modelos de video de pago están apagados: Mon Videos crea los videos como animación con música y voz, gratis. Estos ajustes no se usan.</p>
       <label className="studio-toggle"><input type="checkbox" checked={s.video.enabled} onChange={e => setS({ ...s, video: { ...s.video, enabled: e.target.checked } })}/> Activado</label>
       <ChainList<MediaStep> items={s.videoChain} onChange={v => setS({ ...s, videoChain: v })} label="Añadir modelo" blank={() => ({ provider: "fal", model: "" })}
         render={(x, set) => <><select value={x.provider} onChange={e => set({ provider: e.target.value as VideoProvider, model: "" })}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>

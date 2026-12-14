@@ -105,7 +105,6 @@ export const call = {
   connectorStart: (id: string) => post<{ url: string }>("connectorStart", { id }),
   connectorDisconnect: (id: string) => post<{ ok: boolean }>("connectorDisconnect", { id }),
   connectorRun: (data: { id?: string; action?: string; params?: Record<string, string>; from?: { chatId: string; messageId: string; index: number } }) => post<{ result: string }>("connectorRun", { ...data, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-  mediaAvailable: () => post<{ video: boolean; image: boolean; edit: boolean }>("mediaAvailable", {}),
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
   studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean; scene?: string; images?: string[]; imageCount?: number; fileText?: string; fileName?: string; repairError?: string; voice?: boolean } = {}) => post<{ code?: string; score?: Score; sound?: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null; voice?: { t: number; text: string; voice: string; audio: string; type: string }[]; voiceError?: string; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
