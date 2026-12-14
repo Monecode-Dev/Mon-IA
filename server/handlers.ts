@@ -29,7 +29,7 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
-import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool } from "./siteai.js";
+import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -3433,8 +3433,10 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
   if (cfg.maintenance.active) throw new HttpsError("unavailable", "Mon IA está en mantenimiento. Vuelve en un rato.", { kind: "maintenance" });
   const site = await siteForRequest(request);
   if (site.data.paused === true) throw new HttpsError("failed-precondition", "El asistente de esta página está en pausa por ahora.", { kind: "site_paused" });
-  const tool: SiteTool | null = isSiteTool(request.data?.tool) ? request.data.tool : null;
-  if (!tool || !cleanTools(site.data.tools).includes(tool)) throw new HttpsError("invalid-argument", "Esa herramienta no está activada en esta página.");
+  // «agent» no es una herramienta aparte: es Mon Code con acciones, y solo lo ofrece una página que sabe hacerlas (el panel de Moncom).
+  const agent = request.data?.tool === "agent";
+  const tool: SiteTool | null = agent ? "code" : isSiteTool(request.data?.tool) ? request.data.tool : null;
+  if (!tool || !cleanTools(site.data.tools).includes(tool) || (agent && !agentAllowed(cleanTools(site.data.tools)))) throw new HttpsError("invalid-argument", "Esa herramienta no está activada en esta página.");
   const nowMs = Date.now(); const owner = String(site.data.owner);
   const u = (await db.doc(`users/${owner}`).get()).data() ?? {};
   if (u.suspended === true) throw new HttpsError("permission-denied", "Mon IA no está activado en esta página.", { kind: "site_off" });
@@ -3480,7 +3482,7 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
   }
 
   let messages;
-  try { messages = parseSiteMessages(request.data?.messages, access.limits.maxInputChars); }
+  try { messages = parseSiteMessages(request.data?.messages, agent ? Math.max(access.limits.maxInputChars, AGENT_PER_MESSAGE * 2) : access.limits.maxInputChars, agent ? AGENT_PER_MESSAGE : undefined); }
   catch (e) { await refundSlot(); if (e instanceof SiteInputError) throw new HttpsError("invalid-argument", e.message); throw e; }
   const reserved = await reserveUserMessage(owner, access.limits, nowMs, access.unlimited, usageUid);
   if (!reserved.ok) { await refundSlot(); throw new HttpsError("resource-exhausted", "El asistente de esta página ya respondió todo lo de hoy. Vuelve más tarde.", { kind: "site_owner_limit" }); }
@@ -3489,8 +3491,10 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
   const model = preferred ?? (planModels.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : planModels[0] ?? DEFAULT_MODEL);
   try {
     const r = await runRoutes({
-      model, maxTokens: Math.min(tool === "code" ? 3000 : 1200, access.limits.maxOutputTokens || 1200),
-      messages: [{ role: "system", content: siteSystemPrompt(tool, String(site.data.name ?? ""), String(site.data.domain ?? "")) }, ...messages],
+      model, maxTokens: Math.min(agent ? 6000 : tool === "code" ? 3000 : 1200, Math.max(access.limits.maxOutputTokens || 1200, agent ? 4000 : 0)),
+      messages: [{ role: "system", content: agent
+        ? siteAgentPrompt(String(site.data.name ?? ""), String(site.data.domain ?? ""), cleanAgentContext(request.data?.context))
+        : siteSystemPrompt(tool, String(site.data.name ?? ""), String(site.data.domain ?? "")) }, ...messages],
       fallbackModels: planModels, temperature: tool === "code" ? CODE_TEMPERATURE : CHAT_TEMPERATURE
     });
     return { text: r.answer };
