@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
@@ -18,7 +18,9 @@ import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig 
 import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstName, sanitizeGame } from "./games.js";
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
-import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
+import { geminiImageModels } from "./geminiImages.js";
+import { GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
+import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
@@ -29,6 +31,9 @@ import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSy
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
+import { ALWAYS_ON, CONNECTORS, authorizeUrl, connectorsAwareness, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
+import { ConnectorError, describeWrite, exchangeCode, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
+import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
@@ -97,6 +102,11 @@ async function apiKeyFor(providerId: string): Promise<string | null> {
   const envKey = getApiKey(providerId); if (envKey) return envKey;
   const name = secretNameFor(providerId); if (!name) return null;
   return (await secretValue(name)).value || null;
+}
+/** Respaldo de Mon Pics con Gemini (si hay clave de Gemini): se usa cuando Cloudflare está saturado o sin cupo. */
+async function imageBackup(): Promise<GeminiBackup | null> {
+  const key = await apiKeyFor("gemini"); if (!key) return null;
+  return { key, models: await geminiImageModels(key) };
 }
 async function cfConfig(): Promise<ImageConfig | null> {
   return imageConfig({ accountId: (await secretValue("CLOUDFLARE_ACCOUNT_ID")).value, token: (await secretValue("CLOUDFLARE_AI_TOKEN")).value });
@@ -442,6 +452,8 @@ async function generateReply(opts: {
   fallbackModels?: string[];
   /** Mon Duet proactivo: memoria, pendientes y marcas que se aplican al terminar. */
   duet?: { uid: string; tz: string; context: string; channelId?: string };
+  /** Conectores: datos traídos de las cuentas de la persona y acciones para confirmar. */
+  connectors?: { context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] };
 }): Promise<ReplyResult> {
   const { chatRef, model, limits, nowMs } = opts;
   const effort = opts.effort ?? DEFAULT_EFFORT;
@@ -476,7 +488,7 @@ async function generateReply(opts: {
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
     firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
     canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
-  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? ""].filter(Boolean).join("\n\n");
+  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
@@ -493,7 +505,8 @@ async function generateReply(opts: {
         duetExtra = { ...(applied.next.length ? { duetNext: applied.next } : {}), ...(ch.added.length || ch.done.length || ch.remembered.length || ch.forgotten.length ? { duetChanges: ch } : {}), ...(applied.proposeChannel ? { duetProposeChannel: applied.proposeChannel } : {}) };
       }
     }
-    const saved = await messages.add({ role: "assistant", content: r.answer, ...duetExtra, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
+    const connectorActions = opts.connectors?.actions.length ? { connectorActions: opts.connectors.actions } : {};
+    const saved = await messages.add({ role: "assistant", content: r.answer, ...duetExtra, ...connectorActions, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
     return { messageId: saved.id, provider: r.provider, model: r.modelId };
   } catch (e) {
     if (e instanceof PartialAnswer) {
@@ -674,8 +687,10 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       duetChannelName = channel?.name ?? "";
       duet = { uid, tz, context: duetContext(st, nowMs, tz, channel?.id), ...(channel ? { channelId: channel.id } : {}) };
     }
+    const fallbackModels = modelsForPlan(limitedGuest ? "free" : access.plan);
+    const connectors = !guest && !isDuet && (action === "send" || action === "edit") ? await connectorsForChat(uid, text, model, fallbackModels, tz, nowMs, st => response?.sendChunk({ status: st })) : undefined;
     const reply = await generateReply({
-      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, duet, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
+      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, duet, connectors, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
       onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
     });
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
@@ -831,7 +846,7 @@ export const judge = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   const fallbackModels = [...judgeTools.slice(1), ...planModels.filter(m => m !== "Mon-2.4-Picture" && !judgeTools.includes(m))];
   try {
     const opinions = await Promise.all(JUDGE_ROLES.map(role => runRoutes({ model, maxTokens, fallbackModels,
-      messages: [{ role: "system", content: roleSystem(role) }, { role: "user", content: question }] }).then(r => r.answer.trim())));
+      messages: [{ role: "system", content: roleSystem(role, question) }, { role: "user", content: question }] }).then(r => r.answer.trim())));
     const order = shuffleOrder(JUDGE_ROLES.length, nowMs);
     const verdict = (await runRoutes({ model, maxTokens: Math.min(1100, access.limits.maxOutputTokens), fallbackModels,
       messages: [{ role: "system", content: JUDGE_SYSTEM }, { role: "user", content: judgePrompt(question, opinions, order) }] })).answer.trim();
@@ -909,9 +924,13 @@ async function startOnChain(steps: MediaStep[], from: number, kind: MediaKind, m
   throw new HttpsError("failed-precondition", isAdmin ? (missing.length ? `Falta la clave ${[...new Set(missing)].join(" o ")} en el panel (Manual y instalación).` : "No hay modelos configurados para esto en «Modelos por función».") : "Esta sección todavía no está lista. El equipo de Mon IA la está configurando.");
 }
 const PUBLIC_ORIGIN = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "mon-ia-system.vercel.app"}`;
+/** Video con modelos de pago: apagado a pedido del dueño. Cambiar a true solo si decide pagar un proveedor. */
+const REAL_VIDEO = false as boolean;
 export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   const uid = requireAuth(request);
   const kind: MediaKind = request.data?.kind === "music" ? "music" : "video";
+  // Mon Videos ya no usa modelos de video de pago: los videos se hacen como animación con voz y música, gratis.
+  if (kind === "video" && !REAL_VIDEO) throw new HttpsError("unavailable", "Los videos se crean en Mon Videos como animación, sin costo.", { kind: "video_real_off" });
   // Referencias: en video, una foto (video desde la foto) o un video (se transforma); en música, una canción (remezcla o edición).
   const rawMode = request.data?.mode;
   const mode: MediaMode = kind === "video"
@@ -1130,9 +1149,25 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
 // ---------- Mon Videos y Mon Música sin proveedores externos ----------
 // El modelo escribe una animación (canvas 2D) o una partitura; la app la graba o la sintetiza en el navegador.
 const VIDEO_SYSTEM = `Eres el director de animación de Mon Videos. Respondes SOLO con el cuerpo de una función de JavaScript, sin explicación ni bloques de código.
-La función se llama una vez por cuadro con (ctx, t, W, H, rand): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), y rand(n) da un número pseudoaleatorio estable entre 0 y 1 para el entero n.
-Dibuja el cuadro COMPLETO cada vez (empieza pintando todo el fondo). Haz una escena cinematográfica, bonita y llena de detalle que cuente lo que pide la persona: cielo o fondo con degradados, varias capas con paralaje, personajes u objetos dibujados con formas (arcos, curvas bezier, elipses), sombras suaves, luces, partículas y movimiento de cámara suave (paneo o zoom con ctx.save/translate/scale/restore). Si pide 3D, simula profundidad con perspectiva, tamaños que cambian con la distancia y sombreado.
-Usa solo matemáticas y la API de canvas 2D. No uses fetch, import, document, window, eval, setTimeout, imágenes externas ni texto visible salvo que lo pidan. Todo debe moverse de forma fluida y continua durante los 8 segundos. Escala todo con W y H para que funcione en horizontal y en vertical. No guardes estado entre cuadros: todo depende de t.`;
+La función se llama una vez por cuadro con (ctx, t, W, H, rand, img, K): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), rand(n) da un número estable entre 0 y 1, img es la lista de fotos que adjuntó la persona (vacía si no hay) y K es el KIT DE CINE de Mon Videos. El video recibe solo una viñeta y grano de película al final.
+
+USA EL KIT K para que se vea profesional (no dibujes paisajes ni personajes con figuras sueltas si el kit los tiene). Las medidas son fracciones de la pantalla (0 a 1) salvo que diga píxeles; los colores, "#rrggbb".
+- Cielo y luz: K.sky(colorArriba, colorHorizonte), K.sun(x,y,radio,color), K.moon(x,y,radio), K.stars(cantidad), K.rays(x,y,color,alfa) rayos de luz, K.glow(x,y,radio,color,alfa), K.clouds(y,cantidad,color,velocidad,semilla,escala,alfa), K.fog(y,color,alfa), K.lightning(x,semilla,alfa).
+- Paletas listas K.PAL.dia | atardecer | noche | amanecer | tormenta | magia | bosque | espacio | playa = [cieloArriba, horizonte, luz, sombra].
+- Paisaje: K.mountains(base,color,colorNeblina,capas,semilla), K.hills(base,color,capas), K.ridge(base,altura,color,semilla), K.ground(y,color), K.grass(y,color,densidad,viento), K.water(y,color,colorCielo,brillo), K.reflect(xPx,yPx,anchoPx,color), K.tree(xPx,yPx,tamañoPx,color,"pino"|"palma"|"redondo"), K.forest(base,cantidad,color,tipo,semilla,tamaño).
+- Clima y partículas: K.particles("lluvia"|"nieve"|"chispas"|"luciernagas"|"petalos"|"hojas"|"confeti"|"burbujas"|"polvo", cantidad, color).
+- Objetos y personajes (posición en píxeles, se apoyan en y): K.bunny(x,y,tamaño,color,"parado"|"saltando"|"caminando"|"saludando",dirección 1|-1) conejito de peluche de Clan Peluche, K.house(x,y,tamaño,pared,techo,lucesEncendidas), K.car(x,y,tamaño,color,dirección), K.sphere(x,y,r,color), K.planet(x,y,r,color,anillo), K.shadow(x,y,ancho).
+- Fotos de la persona: K.photo(img[i], {zoom:[1,1.15], pan:[[0,0],[-.05,0]], t0, t1, x, y, w, h, fit:"cover"|"contain", radius, frame:color}) con movimiento documental y SIN deformarla.
+- Texto: K.title("texto", {y, size, color, t0, t1, glowColor}) solo si la persona pide texto o un título.
+- Cámara y tomas: dentro de ctx.save()/ctx.restore() llama K.camera({zoom:[1,1.15], pan:[[0,0],[-.04,0]], t0, t1, shake, rotate}) antes de dibujar el mundo. Para varias tomas: const s = K.shots([3,5.5]) da s.i (número de toma), s.k (avance 0→1) y s.fade; termina con K.fadeBlack(1 - s.fade) para cortes suaves.
+- Utilidades: K.ease.inOut|out|in|sine(k), K.lerp(a,b,k), K.clamp(x), K.noise(x,y), K.fbm(x,y), K.mix(colorA,colorB,k), K.shade(color,-1..1), K.rgba(color,alfa), K.grade(color,alfa).
+
+Cómo dirigir:
+- Cuenta lo que pide la persona como una pequeña película de 8 segundos: 1 a 3 tomas (plano general → acercamiento al protagonista → cierre), siempre con movimiento de cámara suave.
+- Dibuja por capas de atrás hacia adelante: cielo, astros, nubes, montañas lejanas, colinas, agua o suelo, árboles y casas, personajes, partículas y luz encima. Usa la paleta de la hora del día y repite sus colores en todo.
+- El protagonista debe verse grande y claro, moviéndose (caminar, saltar, volar, girar). Si lo que pide no está en el kit (un dragón, un barco, una persona…), dibújalo tú con curvas, degradados y sombreado, en el mismo estilo, y anímalo.
+- Pinta el cuadro COMPLETO cada vez (empieza por K.sky o un fondo). No guardes estado entre cuadros: todo depende de t. Escala todo con W y H para que sirva en horizontal y vertical.
+- No uses fetch, import, document, window, eval, setTimeout ni imágenes externas (solo las de img). Comprueba que cada función del kit que uses exista con ese nombre exacto.`;
 const MUSIC_INSTRUMENTS = ["piano", "epiano", "guitar", "eguitar", "bass", "strings", "violin", "cello", "pizzicato", "marimba", "vibraphone", "harp", "flute", "trumpet", "sax", "brass", "choir", "pad", "organ", "accordion", "bell", "synth", "timpani", "drums"];
 const MUSIC_GUIDE = `Instrumentos disponibles (todos suenan a instrumentos reales grabados): piano, epiano (piano eléctrico), guitar (guitarra acústica), eguitar (guitarra eléctrica limpia), bass (bajo eléctrico), strings (orquesta de cuerdas), violin, cello, pizzicato (cuerdas pellizcadas), marimba, vibraphone, harp (arpa), flute (flauta), trumpet (trompeta), sax (saxofón), brass (sección de metales), choir (coro), pad (fondo suave), organ (órgano), accordion (acordeón), bell (campanitas), synth (sintetizador moderno), timpani (timbales de orquesta), drums (batería).
 En "drums" usa 36 bombo, 38 caja, 37 aro, 39 palmada, 42 platillo cerrado, 46 platillo abierto, 49 crash, 51 ride, 41 43 45 47 48 50 toms, 54 pandereta, 70 maracas.
@@ -1180,6 +1215,38 @@ function parseScore(a: string) {
     return { title: typeof o.title === "string" ? o.title.slice(0, 80) : "", bpm, bars, tracks };
   } catch { return null; }
 }
+export const STUDIO_FREE_REPAIRS = 10;
+export const STUDIO_VOICE_SECONDS = 12;
+/** Voces de cada tipo (Deepgram Aura 2 en español; Gemini como respaldo). Los niños usan una voz aguda y el navegador la sube un poco. */
+const VOICE_SPEAKERS: Record<VoiceKind, { aura: string; gemini: string }> = {
+  narrador: { aura: "javier", gemini: "Charon" }, narradora: { aura: "diana", gemini: "Kore" },
+  hombre: { aura: "nestor", gemini: "Puck" }, mujer: { aura: "celeste", gemini: "Aoede" },
+  "niño": { aura: "sirio", gemini: "Puck" }, "niña": { aura: "estrella", gemini: "Leda" }
+};
+/** Escribe y crea las voces de un video. Cuenta como un audio del límite diario de voz. */
+async function studioVoice(uid: string, guest: boolean, scene: string, routeOpts: (m: ChatMsg[], n: number) => Parameters<typeof runRoutes>[0]): Promise<{ lines: (VoiceLine & { audio: string; type: string })[] } | { error: string }> {
+  const ref = db.doc(`userUsage/${uid}_tts${dayKey(Date.now())}`);
+  const max = guest ? TTS_PER_DAY.guest : TTS_PER_DAY.user;
+  const ok = await db.runTransaction(async tx => {
+    const n = Number((await tx.get(ref)).data()?.count ?? 0); if (n >= max) return false;
+    tx.set(ref, { uid, count: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true }); return true;
+  });
+  if (!ok) return { error: `Ya usaste tus ${max} audios con voz de hoy; el video salió sin voz.` };
+  const refund = () => ref.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+  try {
+    const r = await runRoutes(routeOpts([{ role: "system", content: VOICE_SYSTEM(STUDIO_VOICE_SECONDS) }, { role: "user", content: `Video: ${scene}` }], 900));
+    const lines = parseVoiceScript(r.answer, STUDIO_VOICE_SECONDS);
+    if (!lines.length) { await refund(); return { error: "No se pudo escribir lo que dice la voz; el video salió sin voz." }; }
+    const out = await Promise.all(lines.map(async l => {
+      const sp = VOICE_SPEAKERS[l.voice];
+      const a = (await ttsCloudflare(l.text, "es", sp.aura)) ?? (await ttsGemini(l.text, sp.gemini));
+      return a ? { ...l, ...a } : null;
+    }));
+    const done = out.filter((x): x is VoiceLine & { audio: string; type: string } => !!x);
+    if (!done.length) { await refund(); return { error: "La voz no está disponible ahora; el video salió sin voz." }; }
+    return { lines: done };
+  } catch (e) { console.warn("studio voice", e instanceof Error ? e.message : e); await refund(); return { error: "La voz no está disponible ahora; el video salió sin voz." }; }
+}
 export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
   const uid = requireAuth(request);
   const demo = await demoFor(request);
@@ -1193,37 +1260,71 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
   if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
   const usageUid = familyUsageUid(uid, u, nowMs);
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlanOf(u, nowMs), planLimits: (await loadPlanLimits())[userPlanOf(u, nowMs)] });
-  const r = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
-  if (!r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
   const previous = str(request.data?.previous, 14000);
   const vertical = request.data?.vertical === true;
+  // Corrección automática: la prueba del navegador encontró que la escena falla. Es culpa de la IA, así que no gasta
+  // mensaje (hasta STUDIO_FREE_REPAIRS al día por persona; después cuenta como un pedido normal).
+  const repairError = kind === "video" && previous ? str(request.data?.repairError, 400) : "";
+  const freeRepair = !!repairError && await db.runTransaction(async tx => {
+    const ref = db.doc(`studioRepairs/${uid}_${dayKey(nowMs)}`); const n = Number((await tx.get(ref)).get("n") ?? 0);
+    if (n >= STUDIO_FREE_REPAIRS) return false;
+    tx.set(ref, { n: n + 1, at: Timestamp.now() }); return true;
+  });
+  const r = freeRepair ? null : await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+  if (r && !r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
+  const usage = () => (r?.ok ? usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) : undefined);
+  // Adjuntos: fotos (la IA las ve; en Mon Videos el navegador las dibuja en la escena) y texto de archivos (letra, guion…).
+  const images = cleanStudioImages(request.data?.images);
+  const keptImages = images.length ? images.length : Math.min(MAX_STUDIO_IMAGES, Math.max(0, Math.floor(Number(request.data?.imageCount) || 0)));
+  const fileText = cleanFileText(request.data?.fileText);
+  const fileName = str(request.data?.fileName, 80);
   try {
-    const ask = kind === "video"
-      ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
-      : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`);
-    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask }];
     const tools3d = (await mediaSettings()).tools.model3d;
     const routeOpts = (msgs: ChatMsg[], maxTokens: number) => ({ model: tools3d[0] ?? DEFAULT_MODEL, maxTokens, messages: msgs, fallbackModels: [...tools3d.slice(1), ...modelsForPlan(access.plan).filter(m => m !== "Mon-2.4-Picture" && !tools3d.includes(m))] });
+    // Un modelo con visión mira las fotos. Si ninguno puede, se sigue sin la descripción (las fotos igual salen en el video).
+    const photos = images.length ? await Promise.race([
+      runRoutes({ ...routeOpts([{ role: "user", content: [{ type: "text", text: DESCRIBE_PHOTOS(images.length, kind) }, ...images.map(url => ({ type: "image_url" as const, image_url: { url } }))] }], 600), model: DEFAULT_MODEL, fallbackModels: modelsForPlan(access.plan) })
+        .then(x => cleanFileText(x.answer).slice(0, 1500)).catch(() => ""),
+      new Promise<string>(res => setTimeout(() => res(""), 35000))
+    ]) : "";
+    const refs = refsPrompt(kind, { images: keptImages, photos, fileName, fileText });
+    const ask = repairError ? `Esta animación FALLA al ejecutarse: «${repairError}».\n${previous}\n\nCorrígela para que funcione sin errores y se vea completa, manteniendo la misma escena (${prompt}). Revisa que cada función del kit K que uses exista con ese nombre exacto y que no uses variables sin definir.${refs}` : (kind === "video"
+      ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
+      : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`)) + refs;
+    const voiceNote = kind === "video" && request.data?.voice === true && !repairError ? "\n\nEn este video alguien habla (la voz se agrega aparte): si es un personaje, muéstralo de frente y bien visible, con un gesto o movimiento mientras habla. No escribas texto ni subtítulos en la escena: la app los pone." : "";
+    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask + voiceNote }];
     const run = () => runRoutes(routeOpts(messages, Math.min(8000, Math.max(3000, access.limits.maxOutputTokens))));
     // La música y los efectos del video se escriben al mismo tiempo que la escena. Si no llegan a tiempo, el video sale igual.
-    const scene = str(request.data?.scene, 1500) || prompt;
-    const soundP = kind === "video" ? Promise.race([
-      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
+    const scene = [str(request.data?.scene, 1500) || prompt, photos ? `Fotos que salen en el video: ${photos}` : "", fileText ? `Guion: ${fileText.slice(0, 1200)}` : ""].filter(Boolean).join("\n");
+    // Voz: solo si la persona la pidió (interruptor «Con voz»). La IA escribe las frases y se convierten en voz real.
+    const withVoice = kind === "video" && !repairError && request.data?.voice === true;
+    const voiceP: Promise<{ lines: (VoiceLine & { audio: string; type: string })[] } | { error: string } | null> = withVoice ? Promise.race([
+      studioVoice(uid, isGuest(request), scene, routeOpts),
+      new Promise<{ error: string }>(res => setTimeout(() => res({ error: "La voz tardó demasiado; el video salió sin voz." }), 60000))
+    ]) : Promise.resolve(null);
+    const soundP = kind === "video" && !repairError ? Promise.race([
+      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}${withVoice ? "\nHabrá voces hablando encima: la música debe ser suave y dejar espacio a la voz (sin melodías fuertes ni coro)." : ""}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
       new Promise<null>(res => setTimeout(() => res(null), 40000))
     ]) : Promise.resolve(null);
     for (let attempt = 0; attempt < 2; attempt++) {
       const { answer } = await run();
       if (kind === "video") {
         const code = cleanAnswer(answer);
-        if (/ctx\./.test(code) && code.length > 80) { try { new Function("ctx", "t", "W", "H", "rand", code); const sound = await soundP; return { code, sound, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) }; } catch { /* reintenta */ } }
+        if (/\b(?:ctx|K)\./.test(code) && code.length > 80) {
+          let ok = false; try { new Function("ctx", "t", "W", "H", "rand", "img", "K", code); ok = true; } catch { /* reintenta */ }
+          if (ok) {
+            const [sound, v] = await Promise.all([soundP, voiceP]);
+            return { code, sound, ...(v && "lines" in v ? { voice: v.lines } : v && "error" in v ? { voiceError: v.error } : {}), usage: usage() };
+          }
+        }
       } else {
         const score = parseScore(answer);
-        if (score) return { score, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
+        if (score) return { score, usage: usage() };
       }
     }
     throw new HttpsError("unavailable", kind === "video" ? "No se pudo crear el video. Prueba con otra descripción. No se gastó tu mensaje." : "No se pudo crear la canción. Prueba con otra descripción. No se gastó tu mensaje.");
   } catch (e) {
-    await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
+    if (r?.ok) await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
     if (e instanceof HttpsError) throw e;
     throw new HttpsError("unavailable", `${label} no respondió ahora. No se gastó tu mensaje.`);
   }
@@ -1840,15 +1941,15 @@ async function recordImageAttempts(attempts: Attempt[]): Promise<void> {
   await db.doc("config/imageModelStatus").set(patch, { merge: true }).catch(() => undefined);
 }
 
-export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => {
+export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => {
   const uid = requireAuth(request);
   const demo = await demoFor(request);
   if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para crear imágenes con Mon Pics.", { kind: "login_required" });
   const icfg = await appConfig();
   if (!icfg.images.enabled) throw featureOff("Mon Pics");
   if (request.data?.kind === "sticker" && !icfg.images.stickys) throw featureOff("Mon Stickys");
-  const cf = await cfConfig();
-  if (!cf) throw new HttpsError("failed-precondition", "Mon Pics no está disponible en este momento.", { kind: "images_unconfigured" });
+  const cf = await cfConfig(); const gem = await imageBackup();
+  if (!cf && !gem) throw new HttpsError("failed-precondition", "Mon Pics no está disponible en este momento.", { kind: "images_unconfigured" });
   const prompt = cleanPrompt(request.data?.prompt);
   const sticker = request.data?.kind === "sticker";
   const requestedImageModel = sticker ? PICTURE_MODEL : (str(request.data?.model, 60) || (request.data?.image ? PICTURE_EDIT_MODEL : icfg.images.defaultModel || PICTURE_MODEL));
@@ -1894,7 +1995,7 @@ export const generatePicture = onCall({ timeoutSeconds: 120 }, async request => 
   try {
     const b64 = (d: string) => Buffer.from(d.slice(d.indexOf(",") + 1), "base64");
     const r = await runImageChain(settings.chains[task], task, { prompt: finalPrompt, image: source ? b64(source) : undefined, mask: mask ? b64(mask) : undefined, strength }, cf,
-      { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 52_000, perAttemptMs: 35_000 });
+      { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 120_000, perAttemptMs: 35_000, gemini: gem });
     image = r.image; engine = r.model; fallback = r.attempts.length > 1;
     await recordImageAttempts(r.attempts);
   }
@@ -2868,14 +2969,16 @@ function pcmToWav(pcm: Buffer, rate = 24000, channels = 1, bits = 16): Buffer {
   h.writeUInt16LE(channels * bits / 8, 32); h.writeUInt16LE(bits, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([h, pcm]);
 }
-async function ttsCloudflare(text: string, lang: string): Promise<{ audio: string; type: string } | null> {
+async function ttsCloudflare(text: string, lang: string, speaker?: string): Promise<{ audio: string; type: string } | null> {
   const cfg = await cfConfig(); if (!cfg) { console.warn("tts cloudflare: sin configuración"); return null; }
   // MeloTTS fue retirado (410). Deepgram Aura 2 tiene voz en español e inglés y devuelve MP3.
   const models = lang === "es" ? ["@cf/deepgram/aura-2-es", "@cf/deepgram/aura-2-en", "@cf/deepgram/aura-1"] : ["@cf/deepgram/aura-2-en", "@cf/deepgram/aura-1"];
-  for (const model of models) {
+  // Con voz elegida se prueba primero con ella; si el modelo no la acepta, con su voz normal.
+  const tries = models.flatMap(model => (speaker && model === "@cf/deepgram/aura-2-es" ? [{ model, speaker }, { model, speaker: "" }] : [{ model, speaker: "" }]));
+  for (const { model, speaker: sp } of tries) {
     const res = await fetch(`${cfg.base}/accounts/${encodeURIComponent(cfg.accountId)}/ai/run/${model}`, {
       method: "POST", headers: { Authorization: `Bearer ${cfg.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, encoding: "mp3" }), signal: AbortSignal.timeout(60_000)
+      body: JSON.stringify({ text, encoding: "mp3", ...(sp ? { speaker: sp } : {}) }), signal: AbortSignal.timeout(60_000)
     }).catch(() => null);
     if (!res?.ok) { console.warn("tts cloudflare", model, res?.status, (await res?.text().catch(() => ""))?.slice(0, 160)); continue; }
     const ct = res.headers.get("content-type") ?? "";
@@ -2891,11 +2994,11 @@ async function ttsCloudflare(text: string, lang: string): Promise<{ audio: strin
   }
   return null;
 }
-async function ttsGemini(text: string): Promise<{ audio: string; type: string } | null> {
+async function ttsGemini(text: string, voiceName = "Kore"): Promise<{ audio: string; type: string } | null> {
   const key = await apiKeyFor("gemini"); if (!key) { console.warn("tts gemini: sin clave"); return null; }
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", {
     method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } } }),
+    body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } } } }),
     signal: AbortSignal.timeout(90_000)
   }).catch(() => null);
   if (!res?.ok) { console.warn("tts gemini", res?.status); return null; }
@@ -3452,8 +3555,8 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
 
   if (tool === "pics") {
     if (!cfg.images.enabled) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "feature_off" }); }
-    const cf = await cfConfig();
-    if (!cf) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "images_unconfigured" }); }
+    const cf = await cfConfig(); const gem = await imageBackup();
+    if (!cf && !gem) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "images_unconfigured" }); }
     const prompt = cleanPrompt(request.data?.prompt);
     if (prompt.length < 3) { await refundSlot(); throw new HttpsError("invalid-argument", "Describe la imagen que quieres (al menos unas palabras)."); }
     const perDay = Math.max(0, Number(access.limits.imagesPerDay ?? 0));
@@ -3470,7 +3573,7 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
     if (got !== "ok") { await refundSlot(); throw new HttpsError("resource-exhausted", "Las imágenes de esta página se acabaron por hoy. Vuelve mañana.", { kind: "image_limit" }); }
     try {
       const settings = await imageSettings();
-      const r = await runImageChain(settings.chains.create, "create", { prompt }, cf, { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 50_000, perAttemptMs: 35_000 });
+      const r = await runImageChain(settings.chains.create, "create", { prompt }, cf, { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 110_000, perAttemptMs: 35_000, gemini: gem });
       await recordImageAttempts(r.attempts);
       return { image: r.image };
     } catch (e) {
@@ -3504,3 +3607,286 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
     throw new HttpsError("unavailable", "El asistente no pudo responder ahora. Inténtalo de nuevo en un momento.");
   }
 });
+
+// ───────────────────────── Conectores ─────────────────────────
+// Cada persona conecta sus propias cuentas. Las credenciales se guardan cifradas en «connectorTokens» (solo el servidor las lee).
+const MAX_CONNECTOR_RUNS = 300;
+let connectorKeyCache: Buffer | null = null;
+function connectorKey(): Buffer {
+  if (connectorKeyCache) return connectorKeyCache;
+  const own = (process.env.CONNECTORS_SECRET ?? "").trim();
+  let base = own.length >= 16 ? own : "";
+  if (!base) { try { base = String((JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT ?? "{}") as { private_key?: string }).private_key ?? ""); } catch { base = ""; } }
+  if (!base && process.env.FIRESTORE_EMULATOR_HOST) base = "solo-para-pruebas-locales";
+  if (!base) throw new HttpsError("failed-precondition", "Los conectores no están listos todavía. El equipo de Mon IA los está configurando.");
+  connectorKeyCache = deriveKey(base);
+  return connectorKeyCache;
+}
+const connectorDoc = (uid: string, id: string) => db.doc(`connectorTokens/${uid}__${id}`);
+const CONNECTOR_REDIRECT = () => `${PUBLIC_ORIGIN()}/api/connectorCallback`;
+function connectorFail(e: unknown): never {
+  if (e instanceof HttpsError) throw e;
+  if (e instanceof ConnectorError) throw new HttpsError("failed-precondition", e.message, { kind: e.auth ? "connector_auth" : "connector" });
+  console.error("connector", e);
+  throw new HttpsError("unavailable", "El servicio no respondió. Inténtalo de nuevo en un momento.");
+}
+/** Para el administrador: qué claves pide cada conector con inicio de sesión, con sus pasos (para configurarlo desde Conectores). */
+function oauthSetup(): Record<string, { name: string; label: string; url: string; steps: string[] }[]> {
+  const out: Record<string, { name: string; label: string; url: string; steps: string[] }[]> = {};
+  for (const d of CONNECTORS) if (d.oauth) out[d.id] = [d.oauth.clientId, d.oauth.clientSecret].map(n => PANEL_SECRETS.find(x => x.name === n)).filter((x): x is typeof PANEL_SECRETS[number] => !!x)
+    .map(x => ({ name: x.name, label: x.label, url: x.url, steps: (x.steps ?? []).map(t => t.replaceAll("https://mon-ia-system.vercel.app/api/connectorCallback", CONNECTOR_REDIRECT())) }));
+  return out;
+}
+async function oauthClient(def: ConnectorDef): Promise<{ id: string; secret: string } | null> {
+  if (!def.oauth) return null;
+  const [id, secret] = await Promise.all([secretValue(def.oauth.clientId), secretValue(def.oauth.clientSecret)]);
+  return id.value && secret.value ? { id: id.value, secret: secret.value } : null;
+}
+async function connectedIds(uid: string): Promise<string[]> {
+  return (await connectedState(uid)).filter(c => !c.needsReconnect).map(c => c.id);
+}
+/** Cuentas conectadas de la persona (con su estado). */
+async function connectedState(uid: string): Promise<{ id: string; needsReconnect: boolean }[]> {
+  const snap = await db.collection("connectorTokens").where("uid", "==", uid).limit(60).get();
+  return snap.docs.map(d => ({ id: String(d.get("id")), needsReconnect: d.get("error") === "auth" })).filter(c => !!connectorById(c.id) && connectorById(c.id)!.auth !== "none");
+}
+/** Credencial lista para usar (renueva el acceso de OAuth si venció). */
+async function connectorCredential(uid: string, def: ConnectorDef): Promise<Credential> {
+  // Los que no piden cuenta (clima, Wikipedia…) están siempre activos.
+  if (def.auth === "none") return {};
+  const ref = connectorDoc(uid, def.id); const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError("failed-precondition", `Primero conecta ${def.name} en Conectores.`, { kind: "connector_missing" });
+  const cred = decrypt<Credential>(connectorKey(), String(snap.get("cred") ?? ""));
+  if (!cred) throw new HttpsError("failed-precondition", `Vuelve a conectar ${def.name} en Conectores.`, { kind: "connector_auth" });
+  if (def.auth === "oauth" && cred.expiresAt && cred.expiresAt < Date.now() + 60_000) {
+    const client = await oauthClient(def);
+    if (!client) throw new HttpsError("failed-precondition", `${def.name} no está disponible ahora.`);
+    const fresh = await refreshCredential(def, client.id, client.secret, cred).catch(async e => {
+      // El servicio ya no acepta la renovación (permiso quitado o vencido): la tarjeta pide reconectar.
+      if (e instanceof ConnectorError && e.auth) await ref.update({ error: "auth" }).catch(() => undefined);
+      return connectorFail(e);
+    });
+    await ref.update({ cred: encrypt(connectorKey(), fresh) });
+    return fresh;
+  }
+  return cred;
+}
+async function countConnectorRun(uid: string) {
+  const ref = db.doc(`connectorUsage/${uid}_${dayKey(Date.now())}`);
+  await db.runTransaction(async t => {
+    const n = Number((await t.get(ref)).data()?.n ?? 0);
+    if (n >= MAX_CONNECTOR_RUNS) throw new HttpsError("resource-exhausted", "Usaste muchas veces los conectores hoy. Mañana tienes más.");
+    t.set(ref, { n: n + 1, uid }, { merge: true });
+  });
+}
+async function runConnector(uid: string, def: ConnectorDef, actionId: string, params: Record<string, string>, tz: string): Promise<string> {
+  const cred = await connectorCredential(uid, def);
+  await countConnectorRun(uid);
+  try {
+    const out = await runAction(def, actionId, params, cred, tz);
+    await connectorDoc(uid, def.id).update({ lastUsedAt: FieldValue.serverTimestamp(), error: FieldValue.delete() }).catch(() => undefined);
+    return out;
+  } catch (e) {
+    if (e instanceof ConnectorError && e.auth) await connectorDoc(uid, def.id).update({ error: "auth" }).catch(() => undefined);
+    return connectorFail(e);
+  }
+}
+
+export const connectorsList = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para conectar tus cuentas.", { kind: "login_required" });
+  const snap = await db.collection("connectorTokens").where("uid", "==", uid).limit(60).get();
+  const oauthReady: Record<string, boolean> = {};
+  for (const d of CONNECTORS) if (d.oauth) oauthReady[d.id] = !!(await oauthClient(d));
+  return {
+    catalog: publicCatalog(), oauthReady,
+    connected: [
+      ...snap.docs.filter(d => connectorById(d.get("id")) && connectorById(d.get("id"))!.auth !== "none").map(d => ({ id: String(d.get("id")), account: String(d.get("account") ?? ""), connectedAtMs: tsMs(d.get("connectedAt")) ?? 0, needsReconnect: d.get("error") === "auth" })),
+      ...ALWAYS_ON.map(id => ({ id, account: "", connectedAtMs: 0, needsReconnect: false, always: true }))
+    ],
+    ...(request.auth?.token.admin === true ? { redirectUri: CONNECTOR_REDIRECT(), ...(isOwner(uid) ? { setup: oauthSetup() } : {}) } : {})
+  };
+});
+export const connectorConnect = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para conectar tus cuentas.", { kind: "login_required" });
+  const def = connectorById(request.data?.id);
+  if (!def) throw new HttpsError("not-found", "Ese conector no existe.");
+  if (def.auth === "oauth") throw new HttpsError("invalid-argument", "Este conector se conecta con el botón «Conectar».");
+  let cred: Credential = {}; let account = def.name;
+  if (def.auth === "token") {
+    const f = cleanFields(def, request.data?.fields);
+    if (!f.ok) throw new HttpsError("invalid-argument", f.message);
+    cred = { fields: f.values };
+    try { account = (await whoami(def, cred)) || def.name; }
+    catch (e) { if (e instanceof ConnectorError) throw new HttpsError("invalid-argument", e.auth ? `${def.name} rechazó esos datos. Revisa que los copiaste completos y que tienen los permisos indicados.` : e.message); throw e; }
+  }
+  await connectorDoc(uid, def.id).set({ uid, id: def.id, account, ...(def.auth === "token" ? { cred: encrypt(connectorKey(), cred) } : {}), connectedAt: FieldValue.serverTimestamp() });
+  await audit("connector_connect", uid, { id: def.id });
+  return { id: def.id, account };
+});
+export const connectorStart = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para conectar tus cuentas.", { kind: "login_required" });
+  const def = connectorById(request.data?.id);
+  if (!def?.oauth) throw new HttpsError("not-found", "Ese conector no existe.");
+  const client = await oauthClient(def);
+  if (!client) throw new HttpsError("failed-precondition", request.auth?.token.admin === true ? `Falta registrar la app de ${def.name}: agrega ${def.oauth.clientId} y ${def.oauth.clientSecret} en «Manual y instalación».` : `${def.name} todavía no está disponible. El equipo de Mon IA lo está configurando.`);
+  const nonce = randomUUID().replace(/-/g, "");
+  const exp = Date.now() + 10 * 60_000;
+  await db.doc(`connectorStates/${nonce}`).set({ uid, c: def.id, exp });
+  return { url: authorizeUrl(def, client.id, CONNECTOR_REDIRECT(), signState(connectorKey(), { u: uid, c: def.id, n: nonce, e: exp })) };
+});
+/** Vuelta de OAuth (GET /api/connectorCallback). Devuelve a dónde redirigir. Solo la usa api/[fn].ts. */
+export async function connectorCallback(q: URLSearchParams): Promise<string> {
+  const back = (status: string, c = "") => `/?tab=connectors&conector=${encodeURIComponent(status)}${c ? `&c=${encodeURIComponent(c)}` : ""}`;
+  const state = readState(connectorKey(), q.get("state"), Date.now());
+  if (!state) return back("expirado");
+  const ref = db.doc(`connectorStates/${state.n}`);
+  const saved = await db.runTransaction(async t => { const s = await t.get(ref); if (s.exists) t.delete(ref); return s.data(); });
+  if (!saved || saved.uid !== state.u || saved.c !== state.c) return back("expirado");
+  const def = connectorById(state.c);
+  if (!def?.oauth) return back("error");
+  if (q.get("error") || !q.get("code")) return back("cancelado", def.id);
+  const client = await oauthClient(def);
+  if (!client) return back("error", def.id);
+  try {
+    const cred = await exchangeCode(def, client.id, client.secret, String(q.get("code")).slice(0, 2000), CONNECTOR_REDIRECT());
+    const account = await whoami(def, cred).catch(() => def.name);
+    await connectorDoc(state.u, def.id).set({ uid: state.u, id: def.id, account: account || def.name, cred: encrypt(connectorKey(), cred), connectedAt: FieldValue.serverTimestamp() });
+    await audit("connector_connect", state.u, { id: def.id });
+    return back("ok", def.id);
+  } catch (e) { console.error("connectorCallback", def.id, e instanceof Error ? e.message : e); return back("error", def.id); }
+}
+export const connectorDisconnect = onCall(async request => {
+  const uid = requireAuth(request);
+  const def = connectorById(request.data?.id);
+  if (!def) throw new HttpsError("not-found", "Ese conector no existe.");
+  await connectorDoc(uid, def.id).delete();
+  await audit("connector_disconnect", uid, { id: def.id });
+  return { ok: true };
+});
+/** Ejecuta una acción. Las que cambian algo solo se aceptan si vienen de una tarjeta que la IA propuso en tu chat y aún no se hizo. */
+export const connectorRun = onCall({ timeoutSeconds: 60 }, async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para usar tus conectores.", { kind: "login_required" });
+  const tz = validTz(request.data?.tz);
+  const from = request.data?.from as { chatId?: unknown; messageId?: unknown; index?: unknown } | undefined;
+  if (from) {
+    const chatId = str(from.chatId, 40); const messageId = str(from.messageId, 40); const index = Number(from.index);
+    if (!/^[A-Za-z0-9]{10,30}$/.test(chatId) || !/^[A-Za-z0-9]{10,30}$/.test(messageId) || !Number.isInteger(index) || index < 0 || index > 5) throw new HttpsError("invalid-argument", "Acción inválida.");
+    const ref = db.doc(`users/${uid}/chats/${chatId}/messages/${messageId}`);
+    // Se marca como «en curso» dentro de una transacción para que un doble toque no la haga dos veces.
+    const act = await db.runTransaction(async t => {
+      const m = await t.get(ref); const list = (m.data()?.connectorActions ?? []) as { c: string; a: string; p: Record<string, string>; status?: string; runningAt?: number }[];
+      const x = list[index];
+      if (!x) throw new HttpsError("not-found", "No encontré esa acción.");
+      // «En curso» de hace más de 6 min = la función se cortó (máx. 5 min): se deja reintentar.
+      const stale = x.status === "running" && Date.now() - Number(x.runningAt ?? 0) > CONNECTOR_STALE_MS;
+      if (x.status && x.status !== "failed" && !stale) throw new HttpsError("already-exists", x.status === "done" ? "Esa acción ya se hizo." : "Esa acción ya se está haciendo.");
+      list[index] = { ...x, status: "running", runningAt: Date.now() }; t.update(ref, { connectorActions: list });
+      return x;
+    });
+    const def = connectorById(act.c); const action = def?.actions.find(a => a.id === act.a);
+    const finish = async (patch: Record<string, unknown>) => db.runTransaction(async t => {
+      const m = await t.get(ref); const list = [...((m.data()?.connectorActions ?? []) as Record<string, unknown>[])];
+      if (list[index]) list[index] = { ...list[index], ...patch }; t.update(ref, { connectorActions: list });
+    });
+    try {
+      if (!def || !action) throw new HttpsError("not-found", "Ese conector ya no existe.");
+      const result = await runConnector(uid, def, action.id, act.p, tz);
+      await finish({ status: "done", result: result.slice(0, 1000) });
+      await audit("connector_action", uid, { id: def.id, action: action.id });
+      return { result };
+    } catch (e) { await finish({ status: "failed", error: e instanceof Error ? e.message.slice(0, 300) : "Error" }).catch(() => undefined); throw e; }
+  }
+  const def = connectorById(request.data?.id);
+  const action = def?.actions.find(a => a.id === request.data?.action);
+  if (!def || !action) throw new HttpsError("not-found", "Esa acción no existe.");
+  if (action.write) throw new HttpsError("permission-denied", "Pídeselo a Mon IA en el chat: te mostrará la acción para que la confirmes.");
+  const cp = cleanParams(action, request.data?.params);
+  if (!cp.ok) throw new HttpsError("invalid-argument", cp.message);
+  return { result: await runConnector(uid, def, action.id, cp.params, tz) };
+});
+
+export const CONNECTOR_STALE_MS = 6 * 60_000;
+
+/** Mon Code con GitHub: usa el token del conector GitHub de la persona (nunca sale del servidor). */
+export const codeGithub = onCall({ timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para usar GitHub en Mon Code.", { kind: "login_required" });
+  const def = connectorById("github")!;
+  const snap = await connectorDoc(uid, "github").get();
+  if (!snap.exists) throw new HttpsError("failed-precondition", "Conecta tu cuenta de GitHub en Conectores para trabajar con tus repositorios.", { kind: "github_missing" });
+  const token = (await connectorCredential(uid, def)).fields?.token;
+  if (!token) throw new HttpsError("failed-precondition", "Vuelve a conectar GitHub en Conectores.", { kind: "github_missing" });
+  const op = request.data?.op;
+  await countConnectorRun(uid);
+  const fail = async (e: unknown): Promise<never> => {
+    if (e instanceof GithubError) {
+      if (e.auth) await connectorDoc(uid, "github").update({ error: "auth" }).catch(() => undefined);
+      throw new HttpsError(e.status === 403 ? "permission-denied" : e.status === 404 ? "not-found" : "failed-precondition", e.message, { kind: e.status === 403 ? "github_permission" : "github" });
+    }
+    throw e;
+  };
+  /** Archivos que manda el editor: rutas seguras, solo texto y dentro de los límites de Mon Code. */
+  const cleanFiles = (v: unknown): Record<string, string> => {
+    const out: Record<string, string> = {}; let chars = 0;
+    if (!v || typeof v !== "object") return out;
+    for (const [k, c] of Object.entries(v as Record<string, unknown>)) {
+      const p = safeRepoPath(k);
+      if (!p || p !== k || typeof c !== "string") throw new HttpsError("invalid-argument", `Archivo inválido: ${k.slice(0, 80)}`);
+      out[p] = c; chars += p.length + c.length;
+    }
+    if (Object.keys(out).length > GH_MAX_FILES || chars > GH_MAX_CHARS + 50_000) throw new HttpsError("invalid-argument", "Demasiados cambios para un solo guardado.");
+    return out;
+  };
+  try {
+    if (op === "repos") return { repos: await listRepos(token), account: String(snap.get("account") ?? "") };
+    if (op === "open") return await openRepo(token, str(request.data?.repo, 140), str(request.data?.branch, 100) || undefined);
+    if (op === "save") {
+      const repo = str(request.data?.repo, 140); const branch = str(request.data?.branch, 100);
+      const deletes = Array.isArray(request.data?.deletes) ? (request.data.deletes as unknown[]).slice(0, GH_MAX_FILES).map(p => { const v = safeRepoPath(p); if (!v) throw new HttpsError("invalid-argument", "Ruta inválida."); return v; }) : [];
+      const r = await commitFiles(token, repo, branch, str(request.data?.message, 500), cleanFiles(request.data?.upserts), deletes, str(request.data?.expectSha, 40) || undefined);
+      await audit("code_github_commit", uid, { repo, branch: r.branch });
+      return r;
+    }
+    if (op === "create") {
+      const repo = await createRepo(token, str(request.data?.name, 100), request.data?.private !== false, str(request.data?.description, 300));
+      await audit("code_github_create", uid, { repo: repo.full });
+      const files = cleanFiles(request.data?.files);
+      if (!Object.keys(files).length) return { repo, sha: "" };
+      const c = await commitFiles(token, repo.full, repo.branch, "Primer commit desde Mon Code", files, []);
+      return { repo, sha: c.sha };
+    }
+  } catch (e) { return fail(e); }
+  throw new HttpsError("invalid-argument", "Operación inválida.");
+});
+
+/** Chat: decide si el mensaje necesita las cuentas conectadas, trae los datos y prepara las acciones que cambian algo. */
+async function connectorsForChat(uid: string, text: string, model: string, fallbackModels: string[], tz: string, nowMs: number, onStatus?: (s: string) => unknown): Promise<{ context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] }> {
+  const state = await connectedState(uid).catch(() => [] as { id: string; needsReconnect: boolean }[]);
+  // Mon IA siempre sabe qué conectores tiene la persona (y que puede conectar más), aunque este mensaje no los use.
+  const aware = connectorsAwareness(state);
+  const empty = { context: aware, actions: [] };
+  if (!text || text.length < 3) return empty;
+  // Los conectores sin cuenta (clima, noticias…) funcionan siempre, sin activarlos.
+  const ids = [...state.filter(c => !c.needsReconnect).map(c => c.id), ...ALWAYS_ON];
+  const likely = likelyConnectors(text, ids);
+  if (!likely.length) return empty;
+  await onStatus?.("Revisando tus conectores");
+  let calls: PlannedCall[] = [];
+  try {
+    const r = await runRoutes({ model, maxTokens: 400, fallbackModels, messages: [{ role: "system", content: plannerPrompt(likely, new Date(nowMs).toISOString().slice(0, 16)) }, { role: "user", content: text.slice(0, 4000) }] });
+    calls = parsePlan(r.answer, likely);
+  } catch (e) { console.warn("connector planner", e instanceof Error ? e.message : e); return empty; }
+  const results: { name: string; label: string; text: string }[] = []; const actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] = [];
+  await Promise.all(calls.map(async call => {
+    const def = connectorById(call.c)!; const action = def.actions.find(a => a.id === call.a)!;
+    if (action.write) { actions.push({ ...call, name: def.name, label: action.label, summary: describeWrite(def, action.id, call.p) }); return; }
+    await onStatus?.(`Consultando ${def.name}`);
+    try { results.push({ name: def.name, label: action.label, text: await runConnector(uid, def, action.id, call.p, tz) }); }
+    catch (e) { results.push({ name: def.name, label: action.label, text: `(No se pudo consultar: ${e instanceof Error ? e.message : "error"})` }); }
+  }));
+  return { context: [aware, connectorContext(results, actions)].filter(Boolean).join("\n\n"), actions: actions.slice(0, 3) };
+}

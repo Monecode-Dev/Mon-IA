@@ -4,7 +4,25 @@ import { db } from "./firebase";
 import { extractFiles, safePath } from "./files";
 import { applyEdits, extractEdits } from "./codeEdits";
 
-export interface CodeProject { id: string; name: string; files: Record<string, string>; folders: string[]; kind: "web" | "general"; updatedAt?: Timestamp; createdAt?: Timestamp }
+/** Repositorio de GitHub enlazado: base = huella de cada archivo tal como está en GitHub (para saber qué cambió). */
+export interface GithubLink { repo: string; branch: string; sha: string; base: Record<string, string> }
+export interface CodeProject { id: string; name: string; files: Record<string, string>; folders: string[]; kind: "web" | "general"; github?: GithubLink; updatedAt?: Timestamp; createdAt?: Timestamp }
+/** Huella corta de un archivo (FNV-1a de 32 bits + largo). */
+export function fileHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return `${h.toString(16).padStart(8, "0")}${text.length.toString(36)}`;
+}
+export const baseOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([p, c]) => [p, fileHash(c)]));
+/** Qué cambió respecto a GitHub: archivos nuevos o modificados y los borrados. */
+export function githubChanges(files: Record<string, string>, base: Record<string, string>): { upserts: Record<string, string>; deletes: string[] } {
+  const upserts: Record<string, string> = {};
+  for (const [p, c] of Object.entries(files)) if (base[p] !== fileHash(c)) upserts[p] = c;
+  return { upserts, deletes: Object.keys(base).filter(p => !(p in files)) };
+}
+export async function linkGithub(uid: string, id: string, github: GithubLink) {
+  await setDoc(doc(col(uid), id), { github, updatedAt: serverTimestamp() }, { merge: true });
+}
 export const MAX_PROJECT_CHARS = 750_000; // un documento de Firestore admite ~1 MB
 export const projectChars = (files: Record<string, string>) => Object.entries(files).reduce((n, [p, c]) => n + p.length + c.length, 0);
 
@@ -15,9 +33,9 @@ export const STARTER: Record<string, string> = {
 };
 
 const col = (uid: string) => collection(db!, "users", uid, "codeProjects");
-export async function createProject(uid: string, name: string, files: Record<string, string> = STARTER, folders: string[] = []): Promise<string> {
+export async function createProject(uid: string, name: string, files: Record<string, string> = STARTER, folders: string[] = [], github?: GithubLink): Promise<string> {
   const ref = doc(col(uid));
-  await setDoc(ref, { name: name.slice(0, 60) || "Proyecto", files, folders, kind: "web", createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  await setDoc(ref, { name: name.slice(0, 60) || "Proyecto", files, folders, kind: "web", ...(github ? { github } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   return ref.id;
 }
 export async function saveProject(uid: string, p: Pick<CodeProject, "id" | "name" | "files" | "folders" | "kind">) {

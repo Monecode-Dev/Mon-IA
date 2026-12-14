@@ -113,6 +113,7 @@ describe("respaldo: pausa por modelo", () => {
     expect(cooldownMsFor("retryable", 503)).toBe(30_000);
     expect(cooldownMsFor("fatal", 400)).toBe(0);
     expect(cooldownMsFor("fatal", 401)).toBe(0);
+    expect(cooldownMsFor("fatal", 404)).toBe(6 * 3600_000);
   });
   it("la clave no rompe con puntos ni barras", () => {
     expect(cooldownKey("gemini-3.5-flash-lite")).toBe("gemini-3_5-flash-lite");

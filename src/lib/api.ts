@@ -10,11 +10,48 @@ export class ApiError extends Error {
 const toApiError = (e?: { code?: string; message?: string; details?: unknown }) =>
   new ApiError(`functions/${e?.code ?? "internal"}`, e?.message ?? "Ocurrió un error inesperado.", e?.details ?? undefined);
 
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+/** Falla de red del lado del navegador: distingue «sin internet» de «la solicitud no llegó» (antes ambas decían «revisa tu conexión»). */
+const networkError = () => offline()
+  ? new ApiError("functions/unavailable", "No hay conexión a internet. Revisa tu Wi-Fi o datos e inténtalo otra vez.", { kind: "offline" })
+  : new ApiError("functions/unavailable", "La solicitud no llegó a Mon IA. Inténtalo otra vez; si sigue pasando, recarga la página.", { kind: "network" });
+
 async function headers(stream = false): Promise<Record<string, string>> {
   const h: Record<string, string> = { "Content-Type": "application/json", Accept: stream ? "application/x-ndjson" : "application/json" };
-  const token = await auth?.currentUser?.getIdToken();
-  if (token) h.Authorization = `Bearer ${token}`;
+  const user = auth?.currentUser;
+  if (user) {
+    // Renovar la sesión a veces falla un instante (cambio de red, teléfono que despierta): se reintenta antes de avisar.
+    let token = "";
+    for (let i = 0; i < 3 && !token; i++) {
+      try { token = await user.getIdToken(); }
+      catch (e) { if (i === 2) { if ((e as { code?: string }).code === "auth/network-request-failed") throw networkError(); throw e; } await wait(500 * (i + 1)); }
+    }
+    if (token) h.Authorization = `Bearer ${token}`;
+  }
   return h;
+}
+/**
+ * fetch con un reintento si la conexión ni siquiera se pudo abrir (falla rápida: red que cambia, servidor que despierta).
+ * No se reintenta si ya pasó tiempo, porque la solicitud pudo haber llegado y se haría dos veces.
+ */
+async function send(url: string, init: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const t0 = Date.now();
+    try { return await fetch(url, init); }
+    catch (e) {
+      if ((e as Error).name === "AbortError" || init.signal?.aborted) throw e;
+      if (attempt === 0 && !offline() && Date.now() - t0 < 4000) { await wait(800); continue; }
+      throw networkError();
+    }
+  }
+}
+/** Respuesta sin JSON (p. ej. la plataforma cortó una función que tardó demasiado). */
+function httpError(status: number): ApiError {
+  if (status === 504 || status === 502 || status === 503) return new ApiError("functions/unavailable", "El servidor tardó demasiado en responder. Inténtalo otra vez en un momento.", { kind: "server_busy" });
+  if (status === 413) return new ApiError("functions/invalid-argument", "Lo que enviaste es demasiado grande. Prueba con un archivo más pequeño.");
+  if (status === 404) return new ApiError("functions/not-found", "No se encontró esa acción. Recarga la página para usar la versión más reciente.");
+  return new ApiError("functions/internal", "Ocurrió un error inesperado.");
 }
 
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
@@ -22,11 +59,12 @@ async function headers(stream = false): Promise<Record<string, string>> {
 const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research"]);
 async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
-  let res: Response;
-  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(), body: JSON.stringify({ data }), signal }); }
-  catch (e) { if ((e as Error).name === "AbortError") throw e; throw new ApiError("functions/unavailable", "No se pudo conectar con el servidor. Revisa tu conexión."); }
-  const body = await res.json().catch(() => null) as { result?: O; error?: { code?: string; message?: string; details?: unknown } } | null;
-  if (!res.ok || !body || body.error) throw toApiError(body?.error ?? { code: res.status === 404 ? "not-found" : "internal" });
+  const res = await send(`/api/${name}`, { method: "POST", headers: await headers(), body: JSON.stringify({ data }), signal });
+  let body: { result?: O; error?: { code?: string; message?: string; details?: unknown } } | null = null;
+  try { body = await res.json(); }
+  catch (e) { if ((e as Error).name === "AbortError" || signal?.aborted) throw e; if (res.ok) throw networkError(); }
+  if (body?.error) throw toApiError(body.error);
+  if (!res.ok || !body) throw httpError(res.status);
   return body.result as O;
 }
 /** Compatibilidad con el código anterior: fn(name)(data) devuelve { data }. */
@@ -46,6 +84,10 @@ export type AppCategory = "juego" | "app" | "web";
 /** Una publicación de la galería (sin datos de quien la publicó, salvo su nombre). */
 export interface PubItem { id: string; title: string; ownerName: string; at: number; cat?: AppCategory; v?: boolean; size?: number; mime?: string; mine: boolean; owner?: string; reports?: number; hidden?: boolean }
 export type Score = { title: string; bpm: number; bars: number; tracks: { instrument: string; volume: number; loop: number; notes: number[][] }[] };
+export interface ConnectorInfo { id: string; name: string; category: string; auth: "oauth" | "token" | "none"; description: string; tokenUrl: string | null; tokenSteps: string[];
+  fields: { key: string; label: string; placeholder: string; secret: boolean }[]; actions: { id: string; label: string; write: boolean; params: { key: string; label: string; required: boolean }[] }[] }
+export interface ConnectorsInfo { catalog: ConnectorInfo[]; oauthReady: Record<string, boolean>; connected: { id: string; account: string; connectedAtMs: number; needsReconnect: boolean; always?: boolean }[]; redirectUri?: string; setup?: Record<string, OAuthSetupField[]> }
+export interface OAuthSetupField { name: string; label: string; url: string; steps: string[] }
 export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit" | "image" | "remix"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
 export type VideoProvider = "veo" | "fal" | "runway";
 export interface MediaStep { provider: VideoProvider; model: string }
@@ -56,12 +98,21 @@ export const call = {
   deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
   redeemPromoCode: (code: string) => fn<{ code: string }, { ok: true }>("redeemPromoCode")({ code }),
   getMyUsage: async () => (await fn<Record<string, never>, MyUsage>("getMyUsage")({})).data,
+  githubRepos: () => post<{ repos: GithubRepo[]; account: string }>("codeGithub", { op: "repos" }),
+  githubOpen: (repo: string, branch?: string) => post<{ repo: string; branch: string; sha: string; files: Record<string, string>; skipped: string[] }>("codeGithub", { op: "open", repo, ...(branch ? { branch } : {}) }),
+  githubSave: (repo: string, branch: string, message: string, upserts: Record<string, string>, deletes: string[], expectSha?: string) => post<{ sha: string; url: string; branch: string }>("codeGithub", { op: "save", repo, branch, message, upserts, deletes, ...(expectSha ? { expectSha } : {}) }),
+  githubCreate: (name: string, isPrivate: boolean, description: string, files?: Record<string, string>) => post<{ repo: GithubRepo; sha: string }>("codeGithub", { op: "create", name, private: isPrivate, description, ...(files ? { files } : {}) }),
   mediaStart: (kind: MediaKind, prompt: string, vertical = false, extra?: { mode?: "edit" | "image" | "remix"; sourceId?: string; video?: string; image?: string; audio?: string }) => post<{ id: string; kind: MediaKind }>("mediaStart", { kind, prompt, vertical, ...(extra ?? {}) }),
   mediaStatus: (id: string) => post<MediaJob>("mediaStatus", { id }),
   myMedia: () => post<{ items: MediaJob[] }>("myMedia", {}),
+  connectorsList: () => post<ConnectorsInfo>("connectorsList", {}),
+  connectorConnect: (id: string, fields?: Record<string, string>) => post<{ id: string; account: string }>("connectorConnect", { id, fields }),
+  connectorStart: (id: string) => post<{ url: string }>("connectorStart", { id }),
+  connectorDisconnect: (id: string) => post<{ ok: boolean }>("connectorDisconnect", { id }),
+  connectorRun: (data: { id?: string; action?: string; params?: Record<string, string>; from?: { chatId: string; messageId: string; index: number } }) => post<{ result: string }>("connectorRun", { ...data, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
-  studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean; scene?: string } = {}) => post<{ code?: string; score?: Score; sound?: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
+  studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean; scene?: string; images?: string[]; imageCount?: number; fileText?: string; fileName?: string; repairError?: string; voice?: boolean } = {}) => post<{ code?: string; score?: Score; sound?: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null; voice?: { t: number; text: string; voice: string; audio: string; type: string }[]; voiceError?: string; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
   model3d: (prompt: string, previous?: string, image?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous, ...(image ? { image } : {}) }),
   judge: (question: string, model?: string) => post<JudgeResult>("judge", { question, model }),
   research: (question: string) => post<ResearchResult>("research", { question }),
@@ -207,32 +258,38 @@ export async function streamChat(req: ChatRequest, onDelta: (d: string) => void,
 /** Igual que streamChat, para cualquier acción con streaming (p. ej. Mon Code). */
 export async function streamCall<Final>(name: string, req: unknown, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<Final> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
-  let res: Response;
-  try { res = await fetch(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { ...(req as object), tz: localTz(), ...duetChannelFor(name, req) } }), signal }); }
-  catch (e) { if ((e as Error).name === "AbortError") throw e; throw new ApiError("functions/unavailable", "No se pudo conectar con el servidor. Revisa tu conexión."); }
+  const res = await send(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { ...(req as object), tz: localTz(), ...duetChannelFor(name, req) } }), signal });
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string; details?: unknown } } | null;
-    throw toApiError(body?.error ?? { code: "internal" });
+    throw body?.error ? toApiError(body.error) : httpError(res.status);
   }
   const reader = res.body.getReader(); const decoder = new TextDecoder();
   let buffer = ""; let final: Final | null = null;
   const handle = (line: string) => {
     if (!line.trim()) return;
-    const msg = JSON.parse(line) as { chunk?: { delta?: string; status?: string }; result?: Final; error?: { code?: string; message?: string; details?: unknown } };
+    let parsed: unknown;
+    try { parsed = JSON.parse(line); } catch { return; } // una línea rota (corte de la plataforma) no debe tumbar la respuesta
+    const msg = parsed as { chunk?: { delta?: string; status?: string }; result?: Final; error?: { code?: string; message?: string; details?: unknown } };
     if (msg.chunk?.status) onStatus?.(msg.chunk.status);
     if (msg.chunk?.delta) onDelta(msg.chunk.delta);
     if (msg.error) throw toApiError(msg.error);
     if (msg.result) final = msg.result;
   };
   for (;;) {
-    const { done, value } = await reader.read();
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try { chunk = await reader.read(); }
+    catch (e) {
+      if ((e as Error).name === "AbortError" || signal?.aborted) throw e;
+      throw new ApiError("functions/unavailable", offline() ? "Se perdió la conexión a internet mientras Mon IA respondía. Puedes regenerar la respuesta." : "La respuesta se cortó en el camino. Puedes regenerarla.", { kind: "partial" });
+    }
+    const { done, value } = chunk;
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     let i: number;
     while ((i = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, i); buffer = buffer.slice(i + 1); handle(line); }
   }
   handle(buffer);
-  if (!final) throw new ApiError("functions/unavailable", "La respuesta se cortó. Puedes regenerarla.");
+  if (!final) throw new ApiError("functions/unavailable", "La respuesta se cortó. Puedes regenerarla.", { kind: "partial" });
   return final as Final;
 }
 
@@ -282,7 +339,10 @@ export function describeError(e: unknown): ErrorInfo {
     case "images_unconfigured": return r("Mon Pics no está disponible ahora", "Estamos preparando la creación de imágenes. Vuelve a intentarlo más tarde.", "info");
     case "plan_required": return r("Esto es de un plan superior", err.message ?? "Mejora tu plan para usarlo.", "info", "plans");
     case "login_required": return r("Inicia sesión para continuar", err.message ?? "Necesitas una cuenta para usar esto.", "info", "login");
-    case "partial": return r("La respuesta se cortó", "Se perdió la conexión con la IA a mitad de la respuesta. Puedes volver a pedirla.", "warn", "retry");
+    case "partial": return r("La respuesta se cortó", err.message && !(pub && VENDOR_TXT.test(err.message)) ? err.message : "La respuesta se interrumpió a la mitad. Puedes volver a pedirla.", "warn", "retry");
+    case "offline": return r("Sin conexión a internet", "Revisa tu Wi-Fi o datos móviles e inténtalo otra vez.", "warn", "retry");
+    case "network": return r("No se pudo contactar con Mon IA", "Tu internet parece funcionar, pero la solicitud no llegó. Inténtalo otra vez; si sigue pasando, recarga la página.", "warn", "retry");
+    case "server_busy": return r("Mon IA tardó demasiado", "El servidor no respondió a tiempo. Inténtalo otra vez en un momento.", "warn", "retry");
     case "maintenance": return r("Mon IA está en mantenimiento", err.message ?? "Vuelve en unos minutos.", "info");
     case "feature_off": return r("Esta función está pausada", err.message ?? "El administrador la desactivó por ahora.", "info");
     case "owner_only": return r("Solo el propietario", err.message ?? "Esto solo lo puede hacer el creador de Mon IA.", "info");
@@ -301,7 +361,8 @@ export function describeError(e: unknown): ErrorInfo {
     case "permission-denied": return r("No tienes acceso a esto", err.message ?? "Tu cuenta no puede hacer esta acción.", "warn");
     case "invalid-argument": case "failed-precondition": case "already-exists": case "not-found":
       return r("No se pudo completar", err.message ?? "Revisa lo que escribiste e inténtalo de nuevo.", "warn");
-    case "unavailable": return r("Sin conexión con Mon IA", "Revisa tu internet e inténtalo otra vez.", "warn", "retry");
+    // «unavailable» del servidor casi nunca es tu internet: es un modelo o servicio que no respondió a tiempo.
+    case "unavailable": return r("Mon IA no pudo responder ahora", err.message && !(pub && VENDOR_TXT.test(err.message)) ? err.message : "Los modelos Mon no respondieron a tiempo. Inténtalo otra vez en un momento.", "warn", "retry");
     case "aborted": return r("No se pudo terminar", err.message ?? "Vuelve a intentarlo en un momento.", "warn", "retry");
     case "resource-exhausted": return r("Se alcanzó un límite", err.message ?? "Inténtalo de nuevo en unos minutos.", "warn", "retry");
     case "internal": return r("Algo falló de nuestro lado", "No es tu culpa. Inténtalo otra vez en un momento.", "error", "retry");
@@ -341,3 +402,4 @@ export type ImageTestResult = { ok: true; ms: number; image: string; chars: numb
 
 /** Resultado de /investigar: informe con fuentes reales de la búsqueda de Google. */
 export interface ResearchResult { answer: string; sources: { url: string; title: string }[]; queries: string[]; cost: number }
+export interface GithubRepo { full: string; private: boolean; branch: string; description: string; updatedAt: string; canPush: boolean }

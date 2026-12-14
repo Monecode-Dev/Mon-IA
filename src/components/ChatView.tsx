@@ -2,13 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
 import { ArrowUp, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
 import Markdown from "./Markdown";
+import { call } from "../lib/api";
 import { DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
+import ConnectorLogo from "./ConnectorLogo";
+import ToTasks from "./ToTasks";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
 import { COMMANDS, parseCommand, suggest } from "../lib/commands";
 import LearnCard from "./LearnCard";
 import { ExportMenu, FileCards } from "./FileCards";
-import type { ChatMessage, UsageSummary } from "../lib/types";
+import type { ChatMessage, ConnectorAction, UsageSummary } from "../lib/types";
 import type { SpecialInteraction } from "../lib/publicConfig";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
@@ -279,6 +282,7 @@ export default function ChatView(p: Props) {
           {m.partial && <small className="warn">La respuesta se cortó. Puedes regenerarla.</small>}
           </div>
           {m.role === "assistant" && m.duetChanges && <DuetChanges c={m.duetChanges}/>}
+          {m.role === "assistant" && m.connectorActions?.length && p.chatId ? <ConnectorCards chatId={p.chatId} messageId={m.id} actions={m.connectorActions}/> : null}
           {m.role === "assistant" && isDuet && m.duetProposeChannel && <DuetChannelOffer ch={m.duetProposeChannel} onOpen={p.onOpenDuet}/>}
           {m.role === "assistant" && m.id === lastAssistant && isDuet && !!m.duetNext?.length && !p.sending && !p.humanActive && <div className="chips duet-next">{m.duetNext.map(s =>
             <button key={s} className="chip" disabled={p.usage?.level === "out"} onClick={() => void p.onSend(s)}>{s}</button>)}</div>}
@@ -290,6 +294,7 @@ export default function ChatView(p: Props) {
             {m.role === "user" && !p.sending && !p.humanActive && <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={14}/></button>}
             {(m.id === lastAssistant && !m.human || m.id === unanswered) && !p.sending && !p.humanActive && <button className="ghost small" title={m.id === unanswered ? "Obtener respuesta" : "Regenerar"} aria-label="Regenerar" onClick={p.onRegenerate}><RefreshCw size={14}/></button>}
             {m.human && <span className="via human-tag" title="Este mensaje lo escribió una persona del equipo de Mon IA, no la IA">👤 Equipo Mon</span>}
+            {m.role === "assistant" && p.signedIn && !p.sending && m.content.length > 80 && <ToTasks text={m.content}/>}
             {m.role === "assistant" && m.content.length > 40 && <ExportMenu content={m.content} title={(p.messages.find(x => x.role === "user")?.content ?? "Respuesta de Mon IA").slice(0, 60)}/>}
             {m.role === "assistant" && !m.human && m.monModel && <span className="via" title={m.fallbackFrom ? `${m.fallbackFrom} estaba saturado; respondió ${m.monModel} automáticamente.` : undefined}>{m.monModel}{m.fallbackFrom ? ` · respaldo de ${m.fallbackFrom}` : ""}</span>}
           </div>}
@@ -400,6 +405,31 @@ function DuetChannelOffer({ ch, onOpen }: { ch: { name: string; emoji: string };
 }
 
 /** Lo que Mon Duet anotó o recordó con una respuesta (se ve debajo del mensaje). */
+/** Acciones que la IA preparó con los conectores: no se hacen hasta que la persona pulsa «Confirmar» (una sola vez). */
+function ConnectorCards({ chatId, messageId, actions }: { chatId: string; messageId: string; actions: ConnectorAction[] }) {
+  const [busy, setBusy] = useState<number | null>(null); const [local, setLocal] = useState<Record<number, { ok: boolean; text: string }>>({});
+  const run = async (i: number) => {
+    setBusy(i);
+    try { const r = await call.connectorRun({ from: { chatId, messageId, index: i } }); setLocal(x => ({ ...x, [i]: { ok: true, text: r.result } })); }
+    catch (e) { setLocal(x => ({ ...x, [i]: { ok: false, text: e instanceof Error ? e.message : "No se pudo hacer." } })); }
+    finally { setBusy(null); }
+  };
+  return <div className="connector-cards">{actions.map((a, i) => {
+    const l = local[i]; const done = a.status === "done" || l?.ok;
+    // Si quedó «en curso» más de 6 min, el servidor se cortó: se puede reintentar, avisando que revise antes.
+    const stale = a.status === "running" && !l && Date.now() - (a.runningAt ?? 0) > 6 * 60_000;
+    const running = a.status === "running" && !stale && !l;
+    const failed = !done && (l ? !l.ok : a.status === "failed" || stale);
+    return <div key={i} className={`connector-card${done ? " done" : failed ? " failed" : ""}`}>
+      <div className="connector-card-head"><ConnectorLogo id={a.c} name={a.name} size={22}/> <b>{a.name}</b> · {a.label}</div>
+      <p>{a.summary}</p>
+      {done ? <p className="tiny ok-text">✓ {l?.text ?? a.result ?? "Hecho."}</p>
+        : <>{failed && <p className="tiny error-text">{l?.text ?? (stale ? "No terminó. Revisa si se hizo antes de reintentar." : a.error ?? "No se pudo hacer.")}</p>}
+          <div className="row"><button className="primary small" disabled={busy !== null || running} onClick={() => void run(i)}>{busy === i || running ? "Haciéndolo…" : failed ? "Reintentar" : "Confirmar"}</button>
+          <span className="tiny muted">No se hace nada hasta que confirmes.</span></div></>}
+    </div>;
+  })}</div>;
+}
 function DuetChanges({ c }: { c: NonNullable<ChatMessage["duetChanges"]> }) {
   const parts = [
     ...c.added.map(t => `📌 Anoté: ${t}`),

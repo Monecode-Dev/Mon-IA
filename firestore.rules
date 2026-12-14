@@ -25,7 +25,11 @@ service cloud.firestore {
       match /codeProjects/{projectId} {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
-          && request.resource.data.keys().hasOnly(['name', 'files', 'folders', 'kind', 'createdAt', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['name', 'files', 'folders', 'kind', 'createdAt', 'updatedAt', 'github'])
+          && (!('github' in request.resource.data) || (request.resource.data.github is map
+              && request.resource.data.github.keys().hasOnly(['repo', 'branch', 'sha', 'base'])
+              && request.resource.data.github.repo is string && request.resource.data.github.repo.size() <= 140
+              && request.resource.data.github.base is map && request.resource.data.github.base.size() <= 300))
           && request.resource.data.name is string && request.resource.data.name.size() <= 60
           && request.resource.data.files is map && request.resource.data.files.size() <= 300
           && request.resource.data.folders is list && request.resource.data.folders.size() <= 100
@@ -96,6 +100,10 @@ service cloud.firestore {
     match /config/public { allow get: if true; }
     // Claves guardadas desde el panel: NADIE las lee ni escribe desde un navegador (solo el servidor).
     match /secrets/{id} { allow read, write: if false; }
+    // Conectores: credenciales cifradas de cada persona, estados de OAuth y uso. Solo el servidor.
+    match /connectorTokens/{id} { allow read, write: if false; }
+    match /connectorStates/{id} { allow read, write: if false; }
+    match /connectorUsage/{id} { allow read, write: if false; }
 
     match /manualPaymentRequests/{id} {
       allow create: if isOwner(request.resource.data.uid)

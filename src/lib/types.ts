@@ -36,7 +36,10 @@ export interface ChatMessage {
   duetNext?: string[]; duetChanges?: { added: string[]; done: string[]; remembered: string[]; forgotten: string[] };
   /** Mon Duet propone crear un canal para este tema (la persona decide con un botón). */
   duetProposeChannel?: { name: string; emoji: string };
+  /** Conectores: acciones que la IA preparó (enviar, crear…) y que la persona confirma con un botón. */
+  connectorActions?: ConnectorAction[];
 }
+export interface ConnectorAction { c: string; a: string; name: string; label: string; summary: string; status?: "running" | "done" | "failed"; runningAt?: number; result?: string; error?: string }
 export type DuetRepeat = "daily" | "weekdays" | "weekly" | "monthly";
 export interface DuetTask { id: string; text: string; dueMs?: number; done: boolean; createdMs: number; doneMs?: number; channelId?: string; important?: boolean; repeat?: DuetRepeat }
 export interface DuetFact { id: string; text: string; createdMs: number; channelId?: string }

@@ -1,15 +1,37 @@
 import type { Score } from "./api";
+import { VIDEO_KIT } from "./videoKit";
 
 /** Página aislada que dibuja la escena. Corre en un iframe sin acceso a Mon IA.
  *  Con relay=false la graba ella misma (sin sonido). Con relay=true envía cada cuadro a la app, que lo graba junto con el sonido. */
-export function videoRecorderHtml(code: string, W: number, H: number, seconds: number, relay = false) {
+export interface Caption { t: number; d: number; text: string }
+export function videoRecorderHtml(code: string, W: number, H: number, seconds: number, relay = false, images: string[] = [], captions: Caption[] = []) {
   const safe = JSON.stringify(code).replace(/</g, "\\u003c");
+  const caps = JSON.stringify(captions.slice(0, 8).map(c => ({ t: +c.t || 0, d: +c.d || 0, text: String(c.text).slice(0, 220) }))).replace(/</g, "\\u003c");
+  const imgs = JSON.stringify(images.filter(u => /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u))).replace(/</g, "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100%;height:100%;object-fit:contain;display:block}</style></head><body><canvas id="c" width="${W}" height="${H}"></canvas><script>
 const W=${W},H=${H},SECS=${seconds},FPS=30,RELAY=${relay ? "true" : "false"};const c=document.getElementById("c");const ctx=c.getContext("2d");
 const rand=n=>{const x=Math.sin((n|0)*12.9898+78.233)*43758.5453;return x-Math.floor(x)};
 const send=m=>parent.postMessage(Object.assign({monStudio:1},m),"*");
-let draw;try{draw=new Function("ctx","t","W","H","rand",${safe});}catch(e){send({type:"error",message:String(e&&e.message||e)});}
-let fails=0;const frame=t=>{try{ctx.save();draw(ctx,t,W,H,rand);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}};
+${VIDEO_KIT}
+let draw;try{draw=new Function("ctx","t","W","H","rand","img","K",${safe});}catch(e){send({type:"error",message:String(e&&e.message||e)});}
+const img=${imgs}.map(s=>{const i=new Image();i.src=s;return i});
+// Subtítulos de las voces: abajo, en una banda semitransparente, con aparición suave.
+const CAPS=${caps};
+const caption=t=>{const c=CAPS.find(x=>t>=x.t&&t<x.t+x.d+.15);if(!c)return;const a=Math.min(1,(t-c.t)/.15,(c.t+c.d+.15-t)/.15);
+ const fs=Math.round(Math.min(W,H)*.045);ctx.save();ctx.globalAlpha=Math.max(0,a);ctx.font="600 "+fs+"px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
+ const maxW=W*.86;const words=c.text.split(" ");const lines=[];let cur="";for(const w of words){const n=cur?cur+" "+w:w;if(ctx.measureText(n).width>maxW&&cur){lines.push(cur);cur=w}else cur=n}if(cur)lines.push(cur);
+ const lh=fs*1.3;const show=lines.slice(-3);const bw=Math.min(W*.94,Math.max(...show.map(l=>ctx.measureText(l).width))+fs*1.2);const bh=show.length*lh+fs*.6;const y0=H*.9-bh;
+ ctx.fillStyle="rgba(0,0,0,.55)";if(ctx.roundRect){ctx.beginPath();ctx.roundRect((W-bw)/2,y0,bw,bh,fs*.4);ctx.fill()}else ctx.fillRect((W-bw)/2,y0,bw,bh);
+ ctx.fillStyle="#fff";ctx.shadowColor="rgba(0,0,0,.6)";ctx.shadowBlur=4;show.forEach((l,i)=>ctx.fillText(l,W/2,y0+fs*.3+lh*(i+.5)));ctx.restore()};
+// La escena está escrita para 8 s: si la voz alarga el video, la animación se estira para cubrirlo todo (sin final en negro).
+const SCALE=SECS>8?8/SECS:1;
+let fails=0;const frame=rt=>{const t=rt*SCALE;try{ctx.save();K.begin(ctx,t,W,H);draw(ctx,t,W,H,rand,img,K);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}try{POST(ctx,t,W,H)}catch(_){}try{caption(rt)}catch(_){}};
+// Prueba previa: 5 cuadros antes de grabar. Si la escena da error o se ve de un solo color, se avisa para corregirla.
+const check=()=>{let err="",bad=0;for(const t of[.2,2,4,6,7.8]){try{ctx.save();K.begin(ctx,t,W,H);draw(ctx,t,W,H,rand,img,K);ctx.restore();}catch(e){bad++;if(!err)err=String(e&&e.message||e).slice(0,300);try{ctx.restore()}catch(_){}}}
+ let lo=[255,255,255],hi=[0,0,0];try{for(let i=0;i<64;i++){const p=ctx.getImageData((i%8+.5)*W/8|0,((i/8|0)+.5)*H/8|0,1,1).data;for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k])}}}catch(_){return ""}
+ if(bad>=2)return err;return Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])<10?"La escena se ve vacía: toda la pantalla queda de un solo color.":""};
+const go=()=>{
+if(draw){const problem=check();if(problem){send({type:"check",message:problem});return;}}
 if(draw&&RELAY){frame(0);let started=false;
 const push=()=>{createImageBitmap(c).then(b=>parent.postMessage({monStudio:1,type:"frame",bmp:b},"*",[b])).catch(()=>{})};
 window.addEventListener("message",e=>{if(e.source!==parent||!e.data||e.data.monStudio!==1||e.data.type!=="go"||started)return;started=true;
@@ -26,7 +48,9 @@ rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
 rec.onstop=()=>{const type=(rec.mimeType||mime||"video/webm").split(";")[0];if(fails>FPS*SECS*0.5){send({type:"error",message:"draw"});return;}send({type:"done",blob:new Blob(chunks,{type}),mime:type});};
 rec.start(500);const t0=performance.now();let last=-1;
 const tick=()=>{const t=(performance.now()-t0)/1000;if(t>=SECS){frame(SECS);clearInterval(iv);setTimeout(()=>rec.stop(),120);return;}frame(t);const s=Math.floor(t);if(s!==last){last=s;send({type:"progress",t:s})}};
-const iv=setInterval(tick,1000/FPS);}}
+const iv=setInterval(tick,1000/FPS);}}};
+// Las fotos adjuntas se cargan antes de grabar el primer cuadro (si una falla, la escena sigue sin ella).
+Promise.all(img.map((i,k)=>(i.decode?i.decode():Promise.resolve()).catch(()=>{const cv=document.createElement("canvas");cv.width=cv.height=1;img[k]=cv;}))).then(go);
 </script></body></html>`;
 }
 
@@ -237,6 +261,43 @@ export async function renderSoundtrack(st: Soundtrack, seconds: number): Promise
   if (st.music) { const bus = mx.ac.createGain(); bus.gain.value = 0.75; bus.connect(mx.master); await scheduleScore({ ...mx, master: bus }, st.music, seconds); }
   for (const fx of (st.sfx ?? []).slice(0, 24)) if (fx.t < seconds) playSfx(mx, fx);
   return mx.ac.startRendering();
+}
+
+/** Coloca las voces una tras otra (sin encimarse) y calcula cuánto dura el video: 8 s, o más si la voz lo necesita (máx. 15). */
+export function placeVoices(lines: { t: number; dur: number }[], base = 8, max = 15): { starts: number[]; seconds: number } {
+  const starts: number[] = []; let end = 0;
+  for (const l of lines) { const st = Math.max(l.t, end ? end + 0.25 : 0.3); starts.push(st); end = st + l.dur; }
+  return { starts, seconds: Math.min(max, Math.max(base, Math.ceil((end + 0.8) * 2) / 2)) };
+}
+/**
+ * Mezcla la música y efectos con las voces para que se escuchen claras: la música baja mientras alguien habla,
+ * la voz pasa por un filtro de graves y un compresor, y todo termina con un limitador.
+ */
+export async function mixWithVoices(bed: AudioBuffer | null, voices: { start: number; buf: AudioBuffer; rate?: number }[], seconds: number): Promise<AudioBuffer> {
+  const ac = new OfflineAudioContext(2, Math.ceil(SR * seconds), SR);
+  const limiter = ac.createDynamicsCompressor(); limiter.threshold.value = -3; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.1; limiter.knee.value = 0;
+  const out = ac.createGain(); out.gain.value = 0.82; limiter.connect(out); out.connect(ac.destination); // margen: nunca llega a saturar
+  if (bed) {
+    const g = ac.createGain(); const base = 0.85; const duck = 0.28; g.gain.setValueAtTime(base, 0);
+    for (const v of voices) {
+      const a = Math.max(0, v.start - 0.2); const b = v.start + v.buf.duration / (v.rate ?? 1) + 0.15;
+      g.gain.setValueAtTime(base, a); g.gain.linearRampToValueAtTime(duck, a + 0.2); g.gain.setValueAtTime(duck, b); g.gain.linearRampToValueAtTime(base, b + 0.35);
+    }
+    const src = ac.createBufferSource(); src.buffer = bed; src.connect(g); g.connect(limiter); src.start(0);
+  }
+  const hp = ac.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 90;
+  const presence = ac.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 3000; presence.gain.value = 3; presence.Q.value = 0.8;
+  const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 3; comp.attack.value = 0.005; comp.release.value = 0.15;
+  const vg = ac.createGain(); vg.gain.value = 1.15;
+  hp.connect(presence); presence.connect(comp); comp.connect(vg); vg.connect(limiter);
+  for (const v of voices) {
+    // Normaliza cada frase para que todas suenen al mismo volumen.
+    let peak = 0; for (let c = 0; c < v.buf.numberOfChannels; c++) { const d = v.buf.getChannelData(c); for (let i = 0; i < d.length; i += 4) peak = Math.max(peak, Math.abs(d[i])); }
+    const norm = ac.createGain(); norm.gain.value = peak > 0.01 ? Math.min(4, 0.8 / peak) : 1;
+    const src = ac.createBufferSource(); src.buffer = v.buf; if (v.rate) src.playbackRate.value = v.rate;
+    src.connect(norm); norm.connect(hp); src.start(Math.min(v.start, seconds - 0.1));
+  }
+  return ac.startRendering();
 }
 
 function wavBlob(buf: AudioBuffer) {

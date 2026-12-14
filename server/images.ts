@@ -3,6 +3,7 @@
 // en orden si el anterior falla (ocupado, caído, respuesta vacía o imagen demasiado grande). El administrador la cambia en el panel.
 import { ProviderError } from "./adapters.js";
 import { classifyHttpError } from "./router.js";
+import { runGeminiImage } from "./geminiImages.js";
 
 export const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 /** Modelo para transformar una foto (imagen + texto) o cambiar la zona pintada. FLUX.2 [klein] 9B: edita a partir de la foto. */
@@ -208,12 +209,22 @@ export class ChainError extends Error {
  * - Respeta un plazo total para no pasar el tiempo máximo de la función.
  * rejected = todos los intentos fallaron con 400 (normalmente el texto fue rechazado por el filtro del modelo).
  */
-export async function runImageChain(chain: string[], task: ImageTask, input: ImageInput, cfg: ImageConfig | null, opts: RunOptions & { maxChars?: number; deadlineMs?: number; perAttemptMs?: number } = {}): Promise<ChainResult> {
+/** Respaldo con Gemini: su clave y los modelos de imagen a probar (del mejor al más ligero). */
+export interface GeminiBackup { key: string; models: string[] }
+/** Tiempo que se guarda para Gemini cuando Cloudflare está lento. */
+export const GEMINI_RESERVE_MS = 45_000;
+
+export async function runImageChain(chain: string[], task: ImageTask, input: ImageInput, cfg: ImageConfig | null, opts: RunOptions & { maxChars?: number; deadlineMs?: number; perAttemptMs?: number; gemini?: GeminiBackup | null } = {}): Promise<ChainResult> {
   const attempts: Attempt[] = [];
   const deadline = Date.now() + (opts.deadlineMs ?? 52_000);
-  const list = chain.length ? chain : DEFAULT_IMAGE_CHAINS[task];
-  for (const [i, model] of list.entries()) {
-    const left = deadline - Date.now();
+  const gem = opts.gemini?.key && opts.gemini.models.length ? opts.gemini : null;
+  // Sin Cloudflare configurado se va directo a Gemini.
+  const cfList = cfg ? (chain.length ? chain : DEFAULT_IMAGE_CHAINS[task]) : [];
+  // Primero Cloudflare (gratis); si está saturado o sin cupo, los modelos de imagen de Gemini.
+  const list = [...cfList.map(m => ({ model: m, gemini: false })), ...(gem?.models ?? []).map(m => ({ model: m, gemini: true }))];
+  for (const [i, { model, gemini }] of list.entries()) {
+    // Mientras se prueba Cloudflare se deja tiempo para el respaldo de Gemini.
+    const left = deadline - Date.now() - (!gemini && gem ? GEMINI_RESERVE_MS : 0);
     if (left < 5_000) break;
     const ctl = new AbortController();
     // El último modelo de la cadena puede usar todo el tiempo que queda; los demás dejan margen para el respaldo.
@@ -222,16 +233,23 @@ export async function runImageChain(chain: string[], task: ImageTask, input: Ima
     opts.signal?.addEventListener("abort", onAbort);
     const t0 = Date.now();
     try {
-      const image = await runImageModel(model, task, input, cfg, { ...opts, signal: ctl.signal });
+      const image = gemini
+        ? await runGeminiImage(model, { prompt: input.prompt, image: input.image, mask: input.mask }, gem!.key, { signal: ctl.signal, maxChars: opts.maxChars })
+        : await runImageModel(model, task, input, cfg, { ...opts, signal: ctl.signal });
       if (opts.maxChars && image.length > opts.maxChars) throw new ProviderError(413, "retryable", "La imagen salió demasiado grande.");
-      attempts.push({ model, ok: true, status: 200, ms: Date.now() - t0 });
-      return { image, model, attempts };
+      const label = gemini ? `gemini/${model}` : model;
+      attempts.push({ model: label, ok: true, status: 200, ms: Date.now() - t0 });
+      return { image, model: label, attempts };
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 0;
       const code = e instanceof CloudflareError ? e.code : undefined;
-      attempts.push({ model, ok: false, status, ms: Date.now() - t0, ...(code ? { code } : {}), error: ctl.signal.aborted ? "tiempo agotado" : (e instanceof Error ? e.message : "error").slice(0, 160) });
-      // Sin cuenta, sin permiso o URL insegura: afecta a todos los modelos, no tiene sentido seguir.
-      if (stopsChain(e)) break;
+      attempts.push({ model: gemini ? `gemini/${model}` : model, ok: false, status, ms: Date.now() - t0, ...(code ? { code } : {}), error: ctl.signal.aborted ? "tiempo agotado" : (e instanceof Error ? e.message : "error").slice(0, 160) });
+      // Sin cuenta, sin permiso o URL insegura: afecta a todos los modelos de ese proveedor → se salta al respaldo de Gemini (si hay).
+      if (stopsChain(e)) {
+        const firstGemini = list.findIndex(x => x.gemini);
+        if (gemini || firstGemini < 0) break;
+        list.splice(i + 1, firstGemini - i - 1);
+      }
       if (opts.signal?.aborted) break;
     } finally {
       clearTimeout(timer); opts.signal?.removeEventListener("abort", onAbort);
