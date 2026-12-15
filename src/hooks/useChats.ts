@@ -88,6 +88,8 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
       return r;
     } catch (e) {
       if ((e as Error).name !== "AbortError") { setError(e); const u = (e as { details?: { usage?: UsageSummary } }).details?.usage; if (u) setUsage(u); }
+      // Si la respuesta se cortó, el mensaje ya quedó guardado: no se vuelve a mandar (la caja de texto se limpia) y se puede «Continuar».
+      if ((e as { details?: { kind?: string } }).details?.kind === "partial" && req.action !== "continue" && !req.messages) return { chatId: req.chatId, messageId: "", provider: "", model: "", cut: true };
       return null;
     } finally { setSending(false); setStreaming(""); setStatus(""); }
   }, []);
@@ -157,6 +159,16 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     if (aiMode === "cloud") await run({ action: "edit", chatId: activeId, messageId, text, model, effort });
   }, [activeId, sending, aiMode, localChats, model, effort, run, saveLocal]);
 
+  /** La respuesta se cortó: Mon IA sigue desde donde se quedó en ese mismo mensaje. */
+  const cont = useCallback(async () => {
+    if (!activeId || sending || aiMode !== "cloud") return;
+    await run({ action: "continue", chatId: activeId, model, effort });
+  }, [activeId, sending, aiMode, model, effort, run]);
+  /** Corregir un mensaje sin volver a enviarlo (tuyo o de Mon IA). */
+  const fix = useCallback(async (messageId: string, text: string) => {
+    if (!activeId || isLocal) return;
+    try { await call.chatEdit(activeId, "fix", { messageId, text }); } catch (e) { setError(e); }
+  }, [activeId, isLocal]);
   const stop = useCallback(() => abort.current?.abort(), []);
   const rename = useCallback(async (id: string, title: string) => {
     const t = title.trim().slice(0, 80); if (!t) return;
@@ -169,5 +181,5 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     try { await call.deleteChat(id); if (activeId === id) setActiveId(null); } catch (e) { setError(e); }
   }, [activeId, aiMode, localChats, saveLocal]);
 
-  return { chats, activeId, setActiveId, messages, streaming, sending, status, error, setError, send, guestLeft, setGuestLeft, usage, setUsage, startNew, regenerate, edit, stop, rename, remove };
+  return { chats, activeId, setActiveId, messages, streaming, sending, status, error, setError, send, guestLeft, setGuestLeft, usage, setUsage, startNew, regenerate, edit, cont, fix, stop, rename, remove };
 }

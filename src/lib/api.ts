@@ -112,6 +112,8 @@ export const call = {
   connectorDisconnect: (id: string) => post<{ ok: boolean }>("connectorDisconnect", { id }),
   connectorRun: (data: { id?: string; action?: string; params?: Record<string, string>; from?: { chatId: string; messageId: string; index: number } }) => post<{ result: string }>("connectorRun", { ...data, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]>; gemini?: GeminiModel[] }>("adminMedia", {}),
+  chatEdit: (chatId: string, op: "fix" | "learns", extra: { messageId?: string; text?: string; learns?: string[] }) => post<{ ok: true }>("chatEdit", { chatId, op, ...extra }),
+  monlearnsList: (all = false) => post<{ learns: import("./monlearns").MonLearnInfo[] }>("monlearnsList", all ? { all: true } : {}),
   adminGeminiModels: () => post<{ models: GeminiModel[] }>("adminGeminiModels", {}),
   mediaOptions: () => post<{ realVideo: boolean; perDay: { guest: number; free: number; paid: number } }>("mediaOptions", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
@@ -204,7 +206,7 @@ function duetChannelFor(name: string, req: unknown): { duetChannel?: string } {
 /** Zona horaria del dispositivo (Mon Duet la usa para fechas y recordatorios). */
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Guatemala"; } catch { return "America/Guatemala"; } };
 
-export interface ChatRequest { action: "send" | "regenerate" | "edit"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[] }
+export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[] }
 
 /** Llama al chat con streaming: el servidor envía líneas JSON { chunk: { delta } } y al final { result } o { error }. */
 export async function streamChat(req: ChatRequest, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void) {

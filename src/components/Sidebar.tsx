@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug } from "lucide-react";
+import { AtSign, Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
 /** Muestra Mon Videos y Mon Música (se crean en el navegador, sin proveedores externos). */
 export const STUDIO_ON = true;
-export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "siteai" | "connectors" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings";
+export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "siteai" | "connectors" | "monlearns" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings";
 
 interface Props {
   user: User | null; localMode: boolean; tab: Tab; setTab: (t: Tab) => void; open: boolean; close: () => void;
@@ -46,6 +46,7 @@ export default function Sidebar(p: Props) {
         {STUDIO_ON && nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}
         {nav("model3d", <Mascot kind="build" size={20} still/>, "Mon 3D")}
         {!p.localMode && nav("connectors", <Plug size={17}/>, "Conectores")}
+        {!p.localMode && nav("monlearns", <AtSign size={17}/>, "Monlearns")}
         {nav("siteai", <Globe size={17}/>, "IA en tu página web")}
         {nav("games", <Gamepad2 size={17}/>, "Juegos del clan")}
         {nav("pubs", <LayoutGrid size={17}/>, "Publicaciones")}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowUp, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
+import { ArrowUp, AtSign, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, Play, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
+import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
 import { ALL_MODELS, DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
@@ -69,6 +70,10 @@ interface Props {
   /** Comando secreto //adminMon//: devuelve true si se encargó (solo administradores). */
   onAdminMon: () => boolean;
   onSend: (t: string, forceNew?: boolean, image?: string) => Promise<boolean>; onRegenerate: () => void; onEdit: (id: string, t: string) => void; onStop: () => void;
+  /** Seguir una respuesta que se cortó, y corregir un mensaje sin reenviarlo. */
+  onContinue?: () => void; onFix?: (id: string, t: string) => void;
+  /** Monlearns activos en esta conversación (se activan escribiendo @nombre). */
+  chatLearns?: string[];
   /** Una persona del equipo está atendiendo esta conversación (modo operador). */
   humanActive: boolean;
   /** Conversación abierta (para que el soporte la vea si la persona pide ayuda). */
@@ -128,7 +133,12 @@ export default function ChatView(p: Props) {
   const [researchQ, setResearchQ] = useState("");
   const [help, setHelp] = useState(false); const [sel, setSel] = useState(0);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4500); return () => clearTimeout(t); }, [toast]);
-  const sugg = useMemo(() => suggest(text, { modelo: allowed }), [text, allowed]);
+  // Monlearns: al escribir @ se sugieren los que tienes encendidos.
+  const learnsHook = useMonlearns(p.signedIn && !p.localMode ? p.uid : null);
+  const at = mentionAt(text);
+  const sugg = useMemo(() => at && p.signedIn && !p.localMode
+    ? learnsHook.usable.filter(l => l.handle.startsWith(at.q) || l.name.toLowerCase().includes(at.q)).map(l => ({ insert: `${text.slice(0, at.start)}@${l.handle} `, label: `@${l.handle}`, desc: `${l.name} · ${l.description}` }))
+    : suggest(text, { modelo: allowed }), [text, allowed, at?.q, at?.start, learnsHook.usable, p.signedIn, p.localMode]);
   useEffect(() => setSel(0), [sugg.length]);
   function download(name: string, content: string, type: string) {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -212,7 +222,7 @@ export default function ChatView(p: Props) {
       {sugg.length > 0 && <div className="cmd-pop" role="listbox" aria-label="Comandos">{sugg.slice(0, 8).map((s, i) =>
         <button key={s.insert} role="option" aria-selected={i === sel} className={i === sel ? "on" : ""} onMouseDown={e => { e.preventDefault(); setText(s.insert); inputRef.current?.focus(); }}>
           <code>{s.label}</code><span>{s.desc}</span></button>)}
-        <small className="cmd-hint">↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA</small></div>}
+        <small className="cmd-hint">{at ? "↑↓ elegir · Tab o Enter para usar este Monlearn en la conversación" : "↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA"}</small></div>}
       <div className="composer-bar">
         {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
         {!p.localMode && <button className="tool" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
@@ -229,7 +239,10 @@ export default function ChatView(p: Props) {
 
   const agentBar = p.agent ? <div className="agent-bar"><span>{isDuet ? <Mascot kind="duet" size={18} still/> : p.agent.emoji} Hablando con <b>{p.agent.name}</b>{p.duetChannel ? <> en <b>#{p.duetChannel}</b></> : null}</span>
     <button className="ghost small" onClick={p.onClearAgent} title="Volver a Mon IA normal"><X size={13}/> Salir</button></div> : null;
-  const notices = <>{agentBar}
+  const activeLearns = (p.chatLearns ?? []).map(id => learnsHook.all.find(l => l.id === id)).filter((l): l is NonNullable<typeof l> => !!l);
+  const learnsBar = activeLearns.length && p.chatId ? <div className="learns-bar"><AtSign size={13}/> {activeLearns.map(l => <span key={l.id} className="learn-chip" title={l.description}>@{l.handle}
+    <button className="ghost small" aria-label={`Quitar @${l.handle} de esta conversación`} onClick={() => void call.chatEdit(p.chatId!, "learns", { learns: activeLearns.filter(x => x.id !== l.id).map(x => x.id) }).catch(() => setToast({ text: "No se pudo quitar ahora.", bad: true }))}><X size={11}/></button></span>)}</div> : null;
+  const notices = <>{agentBar}{learnsBar}
     {researchQ && <ResearchPanel question={researchQ} onClose={() => setResearchQ("")}/>}
     {judgeQ && <JudgePanel question={judgeQ} model={p.model} onClose={() => setJudgeQ("")}/>}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
@@ -275,11 +288,13 @@ export default function ChatView(p: Props) {
         <div className="msg-col"><div className="bubble">
           {editing?.id === m.id ? <div className="edit-box">
             <textarea value={editing.text} onChange={e => setEditing({ id: m.id, text: e.target.value })} rows={3} autoFocus/>
-            <div className="row"><button className="primary small" onClick={() => { p.onEdit(m.id, editing.text); setEditing(null); }}>Guardar y reenviar</button>
+            <div className="row">{m.role === "user" && <button className="primary small" onClick={() => { p.onEdit(m.id, editing.text); setEditing(null); }}>Guardar y reenviar</button>}
+              {p.onFix && <button className={m.role === "user" ? "secondary small" : "primary small"} disabled={!editing.text.trim()} title="Cambia el texto sin volver a pedir respuesta" onClick={() => { p.onFix!(m.id, editing.text.trim()); setEditing(null); }}>Solo guardar</button>}
               <button className="ghost small" onClick={() => setEditing(null)}>Cancelar</button></div>
           </div> : m.role === "assistant" ? <>{m.images?.map((src, i) => <img key={`${m.id}-img-${i}`} className="msg-img" src={src} alt={`Imagen de la enciclopedia ${i + 1}`} loading="lazy"/>)}{m.generatedPicId && <GeneratedPic uid={p.uid} picId={m.generatedPicId}/>}<Attachments items={m.attachments}/><Markdown text={m.content} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/>{m.kbImages?.filter(k => /^\/api\/knowledgeImage\?id=[A-Za-z0-9_-]+$/.test(k.url)).map(k => <figure key={`${m.id}-${k.url}`} className="kb-figure"><img className="md-image" src={k.url} alt={k.name} loading="lazy"/><figcaption>{k.name}{k.caption ? ` — ${k.caption}` : ""}</figcaption></figure>)}{!m.partial && <FileCards content={m.content} autoOpen={m.id === lastAssistant} title={(p.messages.find(x => x.role === "user")?.content ?? "Mi app").replace(/[`#*_]/g, "").split("\n")[0].slice(0, 40)}
             actions={{ signedIn: p.signedIn, onLogin: p.onLogin, onOpenInCode: p.onOpenInCode, onPlans: p.onUpgrade }}/>}{m.kind === "learn" && m.proposalId && <LearnCard proposalId={m.proposalId} canDecide={p.isAdmin}/>}</> : <>{m.image && m.image.startsWith("data:image") && <img className="msg-img" src={m.image} alt="Imagen enviada"/>}{m.content && <p className="plain">{m.content}</p>}</>}
-          {m.partial && <small className="warn">La respuesta se cortó. Puedes regenerarla.</small>}
+          {m.partial && <div className="cut-note"><small className="warn">La respuesta se cortó aquí. Lo que alcanzó a escribir quedó guardado.</small>
+            {m.id === lastAssistant && p.onContinue && !p.sending && <button className="secondary small" onClick={p.onContinue}><Play size={13}/> Continuar</button>}</div>}
           </div>
           {m.role === "assistant" && m.duetChanges && <DuetChanges c={m.duetChanges}/>}
           {m.role === "assistant" && m.connectorActions?.length && p.chatId ? <ConnectorCards chatId={p.chatId} messageId={m.id} actions={m.connectorActions}/> : null}
@@ -291,7 +306,9 @@ export default function ChatView(p: Props) {
           {editing?.id !== m.id && <div className="msg-actions">
             <button className="ghost small" title="Copiar" aria-label="Copiar" onClick={() => { void navigator.clipboard.writeText(m.content); setCopied(m.id); setTimeout(() => setCopied(""), 1200); }}>
               {copied === m.id ? <Check size={14}/> : <Copy size={14}/>}</button>
-            {m.role === "user" && !p.sending && !p.humanActive && <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={14}/></button>}
+            {(m.role === "user" || (p.onFix && !m.human && !m.partial && m.kind !== "learn")) && !p.sending && !p.humanActive && <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={14}/></button>}
+            {m.edited && <span className="via">editado</span>}
+            {m.role === "assistant" && m.learns?.length ? <span className="via learn-tag" title={m.routedFrom ? `Smart Router cambió ${m.routedFrom} por ${m.monModel}` : undefined}>{m.learns.map(l => `@${l}`).join(" ")}</span> : null}
             {(m.id === lastAssistant && !m.human || m.id === unanswered) && !p.sending && !p.humanActive && <button className="ghost small" title={m.id === unanswered ? "Obtener respuesta" : "Regenerar"} aria-label="Regenerar" onClick={p.onRegenerate}><RefreshCw size={14}/></button>}
             {m.human && <span className="via human-tag" title="Este mensaje lo escribió una persona del equipo de Mon IA, no la IA">👤 Equipo Mon</span>}
             {m.role === "assistant" && p.signedIn && !p.sending && m.content.length > 80 && <ToTasks text={m.content}/>}

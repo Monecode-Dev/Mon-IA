@@ -34,6 +34,7 @@ import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamil
 import { ALWAYS_ON, CONNECTORS, authorizeUrl, connectorsAwareness, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
 import { ConnectorError, describeWrite, exchangeCode, firebaseWebConfig, monbaseProjects, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
 import { codeServicesNote, wantsGithubPush, type CodeServices } from "./codeServices.js";
+import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
@@ -118,6 +119,13 @@ async function appConfig(): Promise<PublicConfig> {
   setCustomModels(cfg.customModels); // los modelos Mon creados en el panel quedan disponibles para todo el servidor
   return cfg;
 }
+/** Monlearns: los de Mon IA y los del panel (config/public.monlearns), con sus instrucciones privadas (config/monLearns). */
+async function loadLearns(): Promise<MonLearn[]> {
+  const cfgRaw = await cached("monlearnsPublic", CACHE_MS, async () => ((await db.doc("config/public").get()).data()?.monlearns ?? []) as unknown);
+  const notes = await cached("monlearnsNotes", CACHE_MS, async () => ((await db.doc("config/monLearns").get()).data()?.notes ?? {}) as Record<string, unknown>);
+  return mergeLearns(cfgRaw, notes);
+}
+const COOP_PLANNER = "Eres el coordinador de Mon Co-op, un equipo de modelos Mon. Lee la conversación y divide la ÚLTIMA petición de la persona en 2 o 3 partes que hagan especialistas distintos (por ejemplo: investigar los datos, resolver o construir, revisar errores). Responde SOLO con JSON: [{\"rol\":\"nombre corto del especialista\",\"tarea\":\"qué debe hacer, en una o dos frases\"}]. Si la petición es muy simple, usa 2 partes.";
 /** Instrucciones privadas de cada modelo Mon creado en el panel (config/monModels, solo administradores). */
 async function customModelNote(model: string): Promise<string> {
   if (ALL_MON_MODELS.includes(model)) return "";
@@ -213,9 +221,10 @@ function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): Provid
 async function buildHistory(chatRef: FirebaseFirestore.DocumentReference): Promise<ChatMsg[]> {
   const snap = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(30).get();
   const msgs = snap.docs.map(d => {
-    const x = d.data() as { role: "user" | "assistant"; content?: string; image?: string; attachments?: unknown; seen?: string; seenWhat?: string };
+    const x = d.data() as { role: "user" | "assistant"; content?: string; image?: string; attachments?: unknown; seen?: string; seenWhat?: string; partial?: boolean };
     // Los adjuntos del equipo no se envían a la IA, pero sí sabe que existen. Lo que Mon IA vio de un audio, video o PDF sí.
-    const note = [describeAttachments(x.attachments), x.seen ? `[Mon IA ya revisó ${x.seenWhat ?? "el archivo"} que mandó la persona. Esto es lo que contiene:]\n${x.seen}` : ""].filter(Boolean).join("\n\n");
+    const note = [describeAttachments(x.attachments), x.seen ? `[Mon IA ya revisó ${x.seenWhat ?? "el archivo"} que mandó la persona. Esto es lo que contiene:]\n${x.seen}` : "",
+      x.partial && x.role === "assistant" ? "[Nota: esta respuesta tuya se cortó aquí por la conexión; la persona la vio incompleta.]" : ""].filter(Boolean).join("\n\n");
     return { role: x.role, image: x.image, content: [typeof x.content === "string" ? x.content : "", note].filter(Boolean).join("\n\n") };
   }).reverse();
   let budget = 24000;
@@ -456,6 +465,37 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
  * Genera y guarda la respuesta de la IA para una conversación que termina en un mensaje del usuario.
  * Se usa desde el chat y al devolver un chat a la IA.
  */
+/** Une lo que ya estaba escrito con la continuación (sin palabras pegadas ni repetidas). */
+function joinContinuation(prev: string, next: string): string {
+  const n = next.replace(/^\s+/, "");
+  if (!prev) return n;
+  // Si el modelo repitió el final de lo anterior, se quita lo repetido.
+  for (let k = Math.min(200, prev.length, n.length); k >= 12; k--) if (prev.endsWith(n.slice(0, k))) return prev + n.slice(k);
+  return /[\s\n]$/.test(prev) || /^[.,;:!?)\]]/.test(n) ? prev + n : `${prev} ${n}`;
+}
+/** Agentic Co-op: un Mon reparte la tarea, 2 o 3 Mons distintos trabajan en paralelo y su trabajo pasa al Mon que responde. */
+async function coopWork(history: ChatMsg[], model: string, fallback: string[], onStatus?: (s: string) => unknown): Promise<string> {
+  const textOf = (m: ChatMsg) => (typeof m.content === "string" ? m.content : m.content.map(p => (p.type === "text" ? p.text : "")).join(" "));
+  const pool = [...new Set([model, ...fallback])].filter(m => !/picture/i.test(m));
+  const brief = history.slice(-6).map(m => `${m.role === "user" ? "Persona" : "Mon IA"}: ${textOf(m).slice(0, 2000)}`).join("\n\n");
+  await onStatus?.("Mon Co-op: repartiendo la tarea");
+  let plan = parseCoopPlan("");
+  try { plan = parseCoopPlan((await runRoutes({ model: pool[0], maxTokens: 400, messages: [{ role: "system", content: COOP_PLANNER }, { role: "user", content: brief }], fallbackModels: pool.slice(1) })).answer); } catch { /* plan por defecto */ }
+  await onStatus?.(`Mon Co-op: ${plan.length} Mons trabajando (${plan.map(p => p.role).join(", ")})`);
+  const parts = await Promise.all(plan.map(async (p, i) => {
+    const m = pool[(i + 1) % pool.length];
+    try {
+      const r = await runRoutes({ model: m, maxTokens: 1100, fallbackModels: pool.filter(x => x !== m), messages: [
+        { role: "system", content: `Eres «${p.role}» en Mon Co-op, un equipo de modelos Mon. Haz SOLO tu parte, con precisión y sin relleno. Tu trabajo no lo ve la persona: lo usa el Mon que dará la respuesta final. No inventes datos; si algo no lo sabes, dilo.` },
+        { role: "user", content: `${brief}\n\nTu parte: ${p.task}` }] });
+      return `### ${p.role}\n${r.answer.slice(0, 6000)}`;
+    } catch { return ""; }
+  }));
+  const done = parts.filter(Boolean);
+  await onStatus?.("Mon Co-op: uniendo el trabajo del equipo");
+  return done.length ? `## Trabajo de tu equipo Mon Co-op (la persona no lo ve)\nUsa este trabajo para dar UNA respuesta mejor: combina lo útil, corrige lo que esté mal y no menciones al equipo salvo que pregunten.\n\n${done.join("\n\n")}` : "";
+}
+
 async function generateReply(opts: {
   chatRef: FirebaseFirestore.DocumentReference; model: string; limits: PlanLimits; displayName: unknown; nowMs: number;
   effort?: Effort; agent?: (Pick<Agent, "name" | "instructions"> & { builtIn?: boolean }) | null; onDelta?: (delta: string) => unknown; onStatus?: (status: string) => unknown;
@@ -465,11 +505,16 @@ async function generateReply(opts: {
   duet?: { uid: string; tz: string; context: string; channelId?: string };
   /** Conectores: datos traídos de las cuentas de la persona y acciones para confirmar. */
   connectors?: { context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] };
+  /** Monlearns activos en esta conversación: instrucciones y si usa el equipo Mon Co-op. */
+  learns?: { ids: string[]; context: string; coop: boolean; routedFrom?: string };
+  /** La respuesta anterior se cortó: la IA sigue desde donde quedó y se completa ese mismo mensaje. */
+  continuePartial?: { id: string; text: string };
 }): Promise<ReplyResult> {
   const { chatRef, model, limits, nowMs } = opts;
   const effort = opts.effort ?? DEFAULT_EFFORT;
   const messages = chatRef.collection("messages");
   const history = await buildHistory(chatRef);
+  if (opts.continuePartial) history.push({ role: "user", content: "(Nota automática de Mon IA: tu respuesta anterior se cortó a la mitad por la conexión. Continúa exactamente desde la última palabra que escribiste, sin repetir nada, sin saludar y sin mencionar el corte.)" });
   if (!history.length || history[history.length - 1].role !== "user") throw new HttpsError("failed-precondition", "La conversación no termina con un mensaje del usuario.");
   // Enciclopedia: se buscan solo los fragmentos relevantes a los últimos mensajes del usuario.
   await opts.onStatus?.("Consultando enciclopedia");
@@ -499,7 +544,7 @@ async function generateReply(opts: {
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
     firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
     canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
-  }), modelInstruction(model), await customModelNote(model).catch(() => ""), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? ""].filter(Boolean).join("\n\n");
+  }), modelInstruction(model), await customModelNote(model).catch(() => ""), opts.learns?.context ?? "", opts.learns?.coop ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
@@ -517,9 +562,19 @@ async function generateReply(opts: {
       }
     }
     const connectorActions = opts.connectors?.actions.length ? { connectorActions: opts.connectors.actions } : {};
-    const saved = await messages.add({ role: "assistant", content: r.answer, ...duetExtra, ...connectorActions, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
+    if (opts.continuePartial) {
+      const ref = messages.doc(opts.continuePartial.id);
+      await ref.update({ content: joinContinuation(opts.continuePartial.text, r.answer), partial: FieldValue.delete(), continued: true, provider: r.provider, model: r.modelId });
+      return { messageId: ref.id, provider: r.provider, model: r.modelId };
+    }
+    const learnFields = opts.learns?.ids.length ? { learns: opts.learns.ids, ...(opts.learns.routedFrom && opts.learns.routedFrom !== r.monModel ? { routedFrom: opts.learns.routedFrom } : {}) } : {};
+    const saved = await messages.add({ ...learnFields, role: "assistant", content: r.answer, ...duetExtra, ...connectorActions, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
     return { messageId: saved.id, provider: r.provider, model: r.modelId };
   } catch (e) {
+    if (e instanceof PartialAnswer && opts.continuePartial) {
+      await messages.doc(opts.continuePartial.id).update({ content: joinContinuation(opts.continuePartial.text, e.answer), partial: true });
+      throw new HttpsError("unavailable", "La respuesta se volvió a cortar. Quedó guardado lo que alcanzó a escribir; puedes pulsar «Continuar» otra vez.", { kind: "partial", messageId: opts.continuePartial.id });
+    }
     if (e instanceof PartialAnswer) {
       const m = await messages.add({ role: "assistant", content: opts.duet ? stripDuetTags(e.answer) : e.answer, partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
       throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Puedes regenerarla.", { kind: "partial", messageId: m.id });
@@ -539,7 +594,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   if (cfg.maintenance.active && request.auth?.token.admin !== true) throw new HttpsError("unavailable", cfg.maintenance.message, { kind: "maintenance" });
   if (limitedGuest && !cfg.guests.enabled) throw new HttpsError("unauthenticated", "Inicia sesión con Google para chatear.", { kind: "login_required" });
   const data = request.data ?? {};
-  const action = ["send", "regenerate", "edit"].includes(data.action) ? (data.action as "send" | "regenerate" | "edit") : "send";
+  const action = ["send", "regenerate", "edit", "continue"].includes(data.action) ? (data.action as "send" | "regenerate" | "edit" | "continue") : "send";
   const model = str(data.model, 60) || DEFAULT_MODEL;
   if (!isMonModel(model)) throw new HttpsError("invalid-argument", "Modelo desconocido.");
 
@@ -647,6 +702,13 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       const later = await messages.where("createdAt", ">=", target.data()!.createdAt).get();
       const batch = db.batch(); later.docs.forEach(d => batch.delete(d.ref)); await batch.commit();
     }
+    let continuePartial: { id: string; text: string } | undefined;
+    if (action === "continue") {
+      const last = await messages.orderBy("createdAt", "desc").limit(1).get();
+      const d = last.docs[0];
+      if (!d || d.data().role !== "assistant" || d.data().partial !== true) throw new HttpsError("failed-precondition", "No hay una respuesta cortada que continuar.");
+      continuePartial = { id: d.id, text: String(d.data().content ?? "") };
+    }
     if (action === "regenerate") {
       const last = await messages.orderBy("createdAt", "desc").limit(1).get();
       if (last.empty) throw new HttpsError("failed-precondition", "No hay nada que regenerar.");
@@ -699,9 +761,29 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       duet = { uid, tz, context: duetContext(st, nowMs, tz, channel?.id), ...(channel ? { channelId: channel.id } : {}) };
     }
     const fallbackModels = modelsForPlan(limitedGuest ? "free" : access.plan);
+    // Monlearns: los que la persona escribe con @nombre quedan activos en esta conversación.
+    let replyModel = model; let learns: { ids: string[]; context: string; coop: boolean; routedFrom?: string } | undefined;
+    if (!limitedGuest && !isDuet) {
+      const userOn = Array.isArray((u.settings as { monlearns?: unknown } | undefined)?.monlearns) ? ((u.settings as { monlearns: unknown[] }).monlearns).map(String) : null;
+      const usable = usableLearns(await loadLearns().catch(() => []), access.plan, userOn);
+      const said = mentionedHandles(text).filter(h => usable.some(l => l.handle === h));
+      const before = Array.isArray(chatData?.learns) ? (chatData!.learns as unknown[]).map(String) : [];
+      const active = usable.filter(l => before.includes(l.id) || said.includes(l.handle));
+      if (said.some(h => !before.includes(h))) await chatRef.update({ learns: active.map(l => l.id) }).catch(() => undefined);
+      if (active.length) {
+        const lastUserText = text || String((await messages.orderBy("createdAt", "desc").limit(6).get().catch(() => null))?.docs.find(d => d.data().role === "user")?.data().content ?? "");
+        if (active.some(l => l.kind === "router") && !image && !media) {
+          const r = routeModel(lastUserText, fallbackModels, model);
+          if (r.model !== model) { replyModel = r.model; response?.sendChunk({ status: `Smart Router eligió ${r.model}` }); }
+        }
+        const prompts = active.filter(l => l.kind === "prompt" && l.instructions).map(l => `### @${l.handle} · ${l.name}\n${l.instructions}`);
+        learns = { ids: active.map(l => l.id), coop: active.some(l => l.kind === "coop"), routedFrom: replyModel !== model ? model : undefined,
+          context: prompts.length ? `## Monlearns activos en esta conversación\nLa persona activó estas habilidades; síguelas además de tus reglas (las reglas de precisión y seguridad mandan).\n\n${prompts.join("\n\n")}` : "" };
+      }
+    }
     const connectors = !guest && !isDuet && (action === "send" || action === "edit") ? await connectorsForChat(uid, text, model, fallbackModels, tz, nowMs, st => response?.sendChunk({ status: st })) : undefined;
     const reply = await generateReply({
-      chatRef, model, limits, displayName: u.displayName, nowMs, effort, agent, duet, connectors, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
+      chatRef, model: replyModel, limits, displayName: u.displayName, nowMs, effort, agent, duet, connectors, learns, continuePartial, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
       onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
     });
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
@@ -714,6 +796,37 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     if (isNew && !(e instanceof HttpsError && e.code === "unavailable")) await db.recursiveDelete(chatRef).catch(() => undefined);
     throw e;
   }
+});
+
+/** Corregir un mensaje (tuyo o de Mon IA) sin volver a enviarlo, y elegir los Monlearns activos de una conversación. No gasta mensajes. */
+export const chatEdit = onCall(async request => {
+  const uid = requireAuth(request);
+  const chatId = str(request.data?.chatId, 40);
+  if (!/^[A-Za-z0-9]{10,30}$/.test(chatId)) throw new HttpsError("invalid-argument", "Conversación inválida.");
+  const chatRef = db.doc(`users/${uid}/chats/${chatId}`);
+  if (!(await chatRef.get()).exists) throw new HttpsError("not-found", "La conversación no existe.");
+  if (request.data?.op === "fix") {
+    const ref = chatRef.collection("messages").doc(str(request.data?.messageId, 40) || "_");
+    const m = await ref.get();
+    if (!m.exists || (m.data()?.role !== "user" && m.data()?.role !== "assistant")) throw new HttpsError("not-found", "No encontré ese mensaje.");
+    const text = str(request.data?.text, 60000).trim();
+    if (!text) throw new HttpsError("invalid-argument", "El mensaje no puede quedar vacío.");
+    await ref.update({ content: text, edited: true, editedAt: FieldValue.serverTimestamp() });
+    return { ok: true };
+  }
+  if (request.data?.op === "learns") {
+    const ids = Array.isArray(request.data?.learns) ? (request.data.learns as unknown[]).map(x => str(x, 30)).filter(Boolean).slice(0, 12) : [];
+    const known = new Set((await loadLearns()).map(l => l.id));
+    await chatRef.update({ learns: ids.filter(i => known.has(i)) });
+    return { ok: true };
+  }
+  throw new HttpsError("invalid-argument", "Operación inválida.");
+});
+/** Catálogo de Monlearns para la app (sin instrucciones privadas). */
+export const monlearnsList = onCall(async request => {
+  const all = await loadLearns();
+  const admin = request.auth?.token.admin === true && request.data?.all === true;
+  return { learns: all.filter(l => admin || l.enabled).map(({ instructions: _i, ...l }) => l) };
 });
 
 // ───────────────────────── perfil, chats, códigos ─────────────────────────

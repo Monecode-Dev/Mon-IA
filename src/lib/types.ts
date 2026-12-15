@@ -14,10 +14,12 @@ export interface UserProfile {
 }
 export interface Attachment { name: string; url: string; type: string; size: number; kind: "image" | "audio" | "video" | "file" }
 export interface Takeover { by: string; sinceMs: number; heartbeatMs: number }
-export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string; duetChannelId?: string; duetChannelName?: string }
+export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string; duetChannelId?: string; duetChannelName?: string; /** Monlearns activos en la conversación. */ learns?: string[] }
 export interface ChatMessage {
   id: string; role: "user" | "assistant"; content: string;
   provider?: string; model?: string; partial?: boolean;
+  /** Monlearns que se usaron, modelo que eligió el Smart Router en lugar del elegido, y si se corrigió a mano. */
+  learns?: string[]; routedFrom?: string; edited?: boolean; continued?: boolean;
   /** Escrito por una persona del equipo (modo operador), no por la IA. */
   human?: boolean; monModel?: string; fallbackFrom?: string; createdAt?: Timestamp;
   /** Imagen adjunta por el usuario (data URL comprimida). */
