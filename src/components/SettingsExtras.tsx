@@ -1,0 +1,46 @@
+// Configuración de los grandes sistemas: Mon Ligero, Mon Memoria y el modo voz.
+import { useEffect, useState } from "react";
+import { Brain, Feather, Mic, Pencil, Plus, Trash2 } from "lucide-react";
+import ErrorCard from "./ErrorCard";
+import VoiceSettings from "./VoiceSettings";
+import { sys, type MemoryState } from "../lib/systems";
+
+export function LitePanel({ lite, setLite }: { lite: boolean; setLite: (on: boolean) => void }) {
+  return <div className="panel"><h3><Feather size={16}/> Mon Ligero</h3>
+    <p className="muted tiny">Para internet lento o teléfonos sencillos: quita animaciones y fondos, no abre solos los artefactos y pide respuestas más cortas. Se guarda en este dispositivo.</p>
+    <label className="switch-row"><input type="checkbox" checked={lite} onChange={e => setLite(e.target.checked)}/> <span>{lite ? "Mon Ligero está encendido" : "Mon Ligero está apagado"}</span></label>
+  </div>;
+}
+
+export function VoicePanel({ cloudAllowed }: { cloudAllowed: boolean }) {
+  return <div className="panel"><h3><Mic size={16}/> Modo voz</h3>
+    <p className="muted tiny">Abre el modo voz con el botón de ondas junto al micrófono del chat. Aquí eliges cómo suena Mon IA.</p>
+    <VoiceSettings cloudAllowed={cloudAllowed}/>
+  </div>;
+}
+
+/** Mon Memoria: lo que Mon IA recuerda de ti entre conversaciones. Puedes verlo, editarlo, borrarlo o apagarlo. */
+export function MemoryPanel() {
+  const [m, setM] = useState<MemoryState | null>(null); const [error, setError] = useState<unknown>(null);
+  const [text, setText] = useState(""); const [edit, setEdit] = useState<{ id: string; text: string } | null>(null);
+  useEffect(() => { void sys.memory("get").then(setM).catch(setError); }, []);
+  const run = async (op: Parameters<typeof sys.memory>[0], extra: Parameters<typeof sys.memory>[1] = {}) => { setError(null); try { setM(await sys.memory(op, extra)); return true; } catch (e) { setError(e); return false; } };
+  return <div className="panel"><h3><Brain size={16}/> Mon Memoria</h3>
+    <p className="muted tiny">Mon IA recuerda datos útiles que le cuentas (tus proyectos, cómo prefieres las respuestas) para ayudarte mejor en cualquier conversación. Nunca guarda claves, tarjetas ni datos de salud. Cuando recuerda algo te avisa debajo de la respuesta.</p>
+    <ErrorCard error={error} onClose={() => setError(null)} compact/>
+    {!m ? <p className="muted">Cargando…</p> : <>
+      <label className="switch-row"><input type="checkbox" checked={m.enabled} onChange={e => void run("enable", { enabled: e.target.checked })}/> <span>{m.enabled ? "La memoria está encendida" : "La memoria está apagada (Mon no usa ni guarda recuerdos)"}</span></label>
+      <ul className="memory-list">{m.items.map(i => <li key={i.id}>
+        {edit?.id === i.id ? <><input value={edit.text} maxLength={220} onChange={e => setEdit({ id: i.id, text: e.target.value })}/>
+          <button className="primary small" onClick={() => void run("edit", edit).then(ok => ok && setEdit(null))}>Guardar</button><button className="ghost small" onClick={() => setEdit(null)}>Cancelar</button></>
+          : <><span>{i.text}</span><small className="muted">{i.by === "persona" ? "lo escribiste tú" : "lo guardó Mon"}</small>
+            <button className="ghost small" aria-label="Editar recuerdo" onClick={() => setEdit({ id: i.id, text: i.text })}><Pencil size={13}/></button>
+            <button className="ghost small" aria-label="Borrar recuerdo" onClick={() => void run("delete", { id: i.id })}><Trash2 size={13}/></button></>}
+      </li>)}
+        {!m.items.length && <li className="muted tiny">Todavía no hay recuerdos.</li>}</ul>
+      <div className="row"><input value={text} maxLength={220} placeholder="Agregar algo que Mon debe recordar" onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && text.trim()) void run("add", { text }).then(ok => ok && setText("")); }}/>
+        <button className="secondary small" disabled={!text.trim()} onClick={() => void run("add", { text }).then(ok => ok && setText(""))}><Plus size={13}/> Agregar</button></div>
+      {m.items.length > 0 && <button className="ghost small danger" onClick={() => { if (confirm("¿Borrar todos los recuerdos? No se puede deshacer.")) void run("clear"); }}><Trash2 size={13}/> Borrar toda la memoria</button>}
+    </>}
+  </div>;
+}

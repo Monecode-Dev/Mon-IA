@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  classifyHttpError, cooldownKey, cooldownMsFor, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
+  classifyHttpError, cooldownKey, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
   type ProviderConfig, type Usage
 } from "./router.js";
 import { effectivePlan, hasMonCode, modelsForPlan } from "./plans.js";
@@ -111,7 +111,10 @@ describe("respaldo: pausa por modelo", () => {
     expect(cooldownMsFor("quota", 429)).toBe(60_000);
     expect(cooldownMsFor("quota", 429, 7)).toBe(7_000);
     expect(cooldownMsFor("retryable", 503)).toBe(30_000);
-    expect(cooldownMsFor("fatal", 400)).toBe(0);
+    expect(cooldownMsFor("fatal", 400)).toBe(10 * 60_000);
+    expect(cooldownMsFor("retryable", 408)).toBe(120_000);
+    expect(NON_CHAT_MODEL.test("gemini-3.8-flash-tts")).toBe(true);
+    expect(NON_CHAT_MODEL.test("llama-3.3-70b-versatile")).toBe(false);
     expect(cooldownMsFor("fatal", 401)).toBe(0);
     expect(cooldownMsFor("fatal", 404)).toBe(6 * 3600_000);
   });

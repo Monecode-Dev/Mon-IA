@@ -57,7 +57,7 @@ function httpError(status: number): ApiError {
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
 /** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
 const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research"]);
-async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
+export async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   const res = await send(`/api/${name}`, { method: "POST", headers: await headers(), body: JSON.stringify({ data }), signal });
   let body: { result?: O; error?: { code?: string; message?: string; details?: unknown } } | null = null;
@@ -206,7 +206,7 @@ function duetChannelFor(name: string, req: unknown): { duetChannel?: string } {
 /** Zona horaria del dispositivo (Mon Duet la usa para fechas y recordatorios). */
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Guatemala"; } catch { return "America/Guatemala"; } };
 
-export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[] }
+export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[]; /** Mon Sources: buscar en la web con fuentes. */ sources?: boolean; /** Mon Ligero: respuestas cortas. */ lite?: boolean }
 
 /** Llama al chat con streaming: el servidor envía líneas JSON { chunk: { delta } } y al final { result } o { error }. */
 export async function streamChat(req: ChatRequest, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void) {

@@ -8,7 +8,7 @@ import {
   allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  cooldownKey, cooldownMsFor, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  cooldownKey, cooldownMsFor, NON_CHAT_MODEL, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
   type ProviderConfig, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
@@ -43,6 +43,7 @@ import { MEMORY_MAX_ITEMS, applyMemoryTags, cleanMemText, memoryAllowed, memoryC
 import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, normalizeGraph, pickGraphNodes, stepInput, stepSystem, type Flow, type Graph } from "./graphflow.js";
 import { ROUTINES_MAX, ROUTINES_PROMPT, ROUTINE_TAG, afterRun, cleanTime, dueRoutines, firstRun, normalizeRoutines, parseRoutineTag, routineId, stripRoutineTags, type Routine } from "./routines.js";
 import { parseGrounded, searchRequest, sourcesContext, type SearchResult } from "./search.js";
+import { parseGameMove } from "./monGames.js";
 import { SPACES_PER_USER, SPACE_MAX_MEMBERS, SPACE_MSG_MAX, callsMon, fillTemplate, inviteCode, normalizeExtensions, spaceSystem, validCode, type Extension, type SpaceMember } from "./ecosystem.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
@@ -385,6 +386,8 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
     for (const route of (allRoutes[mon] ?? []) as Route[]) {
       const key = `${route.providerId}/${route.modelId}`;
       if (!route.providerId || !route.modelId || seen.has(key)) continue;
+      // Un modelo de voz, imagen o transcripción no sabe chatear: se salta sin gastar tiempo (antes fallaba con 400 en cada mensaje).
+      if (NON_CHAT_MODEL.test(route.modelId)) continue;
       seen.add(key); plan.push({ mon, route });
     }
   }
@@ -418,7 +421,7 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
     }
     let answer = ""; let usage: { input: number; output: number } | undefined; let started = false;
     try {
-      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, temperature: opts.temperature ?? CHAT_TEMPERATURE })) {
+      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: skipped.length ? 12_000 : undefined })) {
         if (ev.usage) usage = ev.usage;
         if (ev.delta) { started = true; answer += ev.delta; await opts.onDelta?.(ev.delta); }
       }
@@ -3308,7 +3311,14 @@ export const speak = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
     tx.set(ref, { uid, count: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true }); return true;
   });
   if (!ok) throw new HttpsError("resource-exhausted", `Llegaste al límite de ${max} audios por hoy.`);
-  const out = (await ttsCloudflare(text, lang)) ?? (await ttsGemini(text));
+  // Modo voz con la voz natural de la nube: la enciende el administrador (Plataforma) porque gasta la cuota del servidor.
+  if (request.data?.voiceMode === true) {
+    const w = await who(request, true);
+    const c = canUse(await featuresCfg(), "voiceCloud", w.guest ? "free" : w.access.plan, w.isAdmin);
+    if (!c.ok) { await ref.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined); throw new HttpsError("permission-denied", featureMessage("voiceCloud", c), { kind: "feature_off" }); }
+  }
+  const voice = Object.values(VOICE_SPEAKERS).find(v => v.aura === str(request.data?.speaker, 20));
+  const out = (await ttsCloudflare(text, lang, voice?.aura)) ?? (await ttsGemini(text, voice?.gemini));
   if (!out) {
     await ref.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
     throw new HttpsError("unavailable", "No se pudo crear el audio ahora. Prueba otra vez en un momento.");
@@ -4618,6 +4628,15 @@ export const spaceSend = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, a
   const sp = await mySpace(w.uid, id);
   const text = str(request.data?.text, SPACE_MSG_MAX);
   if (!text) throw new HttpsError("invalid-argument", "El mensaje está vacío.");
+  // Tope anti spam: 20 mensajes por minuto por persona en los espacios.
+  const rateRef = db.doc(`userUsage/${w.uid}_sp${minuteKey(Date.now())}`);
+  const tooFast = await db.runTransaction(async tx => {
+    const n = Number((await tx.get(rateRef)).get("n") ?? 0);
+    if (n >= 20) return true;
+    tx.set(rateRef, { uid: w.uid, n: FieldValue.increment(1) }, { merge: true });
+    return false;
+  });
+  if (tooFast) throw new HttpsError("resource-exhausted", "Estás enviando mensajes muy rápido. Espera un momento.");
   const name = sp.members.find(m => m.uid === w.uid)?.name ?? (str(w.u.displayName, 60) || "Persona");
   const msgs = spaceRef(id).collection("messages");
   await msgs.add({ role: "user", uid: w.uid, name, content: text, createdAt: Timestamp.now() });
@@ -4772,4 +4791,32 @@ export const adminPlatformStats = onCall(async request => {
     features: featureDocs.map((d, i) => ({ day: days[i], counts: Object.fromEntries(Object.entries(d.data() ?? {}).filter(([k]) => k !== "day").map(([k, v]) => [k, Number(v) || 0])) })),
     labels: FEATURE_LABEL, ids: FEATURE_IDS
   };
+});
+
+// ───────── Mon Games: Mon IA juega los juegos publicados en Apps y juegos ─────────
+// Solo juegos de la propia plataforma (corren aislados en el navegador de la persona). Cada jugada mira una captura
+// del juego y decide las teclas o toques siguientes. Gasta 1 mensaje por jugada.
+export const monGameTurn = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async request => {
+  const w = await who(request);
+  await needFeature("games", w);
+  const shot = typeof request.data?.shot === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(request.data.shot) && request.data.shot.length < 900_000 ? request.data.shot : "";
+  if (!shot) throw new HttpsError("invalid-argument", "No llegó la captura del juego. Vuelve a intentarlo.");
+  const title = str(request.data?.title, 60) || "un juego";
+  const goal = str(request.data?.goal, 200) || "jugar bien y avanzar lo más posible";
+  const seen = str(request.data?.text, 600);
+  const history = (Array.isArray(request.data?.history) ? request.data.history : []).slice(-6).map((h: unknown) => str(h, 160)).filter(Boolean);
+  const refund = await charge(w, 1);
+  const system = `Eres Mon IA jugando el juego web «${title}» en Mon Games, como en los videos «IA juega…». Tienes mucha experiencia en videojuegos.
+Objetivo: ${goal}.
+Mira la captura, entiende qué pasa (personaje, enemigos, puntos, botones) y decide las siguientes acciones. Si ves un botón para empezar, tócalo.
+Responde SOLO con JSON: {"comentario":"frase corta y divertida de lo que haces, como narrador de un video","acciones":[{"tipo":"tecla","tecla":"ArrowRight","ms":300},{"tipo":"toque","x":0.5,"y":0.7},{"tipo":"esperar","ms":400}]}
+Teclas válidas: ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Space, Enter, Escape, Shift, letras y números. «ms» es cuánto se mantiene (máximo 1500). En «toque», x e y van de 0 a 1 (fracción del ancho y alto de la captura). Máximo 6 acciones. Si es un juego de turnos o con botones, usa toques.`;
+  const user = [{ type: "text" as const, text: `Texto visible: ${seen || "(nada)"}\nTus últimas jugadas: ${history.join(" | ") || "(ninguna, recién empieza)"}` }, { type: "image_url" as const, image_url: { url: shot } }];
+  try {
+    const r = await runRoutes({ model: DEFAULT_MODEL, maxTokens: 300, temperature: 0.5, fallbackModels: modelsForPlan(w.access.plan), messages: [{ role: "system", content: system }, { role: "user", content: user }] });
+    const move = parseGameMove(r.answer);
+    if (!move.actions.length) move.actions = [{ type: "wait", ms: 300 }];
+    void bump("games");
+    return { ...move, model: r.monModel };
+  } catch (e) { await refund(); throw e; }
 });

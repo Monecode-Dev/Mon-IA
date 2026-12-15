@@ -136,3 +136,13 @@ describe("extensiones y espacios", () => {
     expect(callsMon("@mon ayúdanos")).toBe(true); expect(callsMon("correo@monica.com")).toBe(false);
   });
 });
+
+import { parseGameMove } from "./monGames.js";
+describe("Mon Games", () => {
+  it("lee la jugada y descarta lo que no es válido", () => {
+    const m = parseGameMove('Ok {"comentario":"¡Salto!","acciones":[{"tipo":"tecla","tecla":"Space","ms":5000},{"tipo":"tecla","tecla":"F12"},{"tipo":"toque","x":2,"y":0.5},{"tipo":"borrar"}]}');
+    expect(m.comment).toBe("¡Salto!");
+    expect(m.actions).toEqual([{ type: "key", key: " ", ms: 1500 }, { type: "click", x: 1, y: 0.5 }]);
+    expect(parseGameMove("nada").actions).toEqual([]);
+  });
+});

@@ -34,9 +34,12 @@ export function cooldownKey(modelId: string): string {
  */
 export function cooldownMsFor(cls: ErrorClass, status: number, retryAfterSec?: number): number {
   if (cls === "quota") return Math.min(Math.max(retryAfterSec ?? 60, 5), 3600) * 1000;
-  if (cls === "retryable") return 30_000;
+  // 408 = no empezó a responder a tiempo: se salta 2 minutos (antes 30 s hacían esperar 20 s en casi cada mensaje).
+  if (cls === "retryable") return status === 408 ? 120_000 : 30_000;
   // 404 = el proveedor retiró o renombró el modelo: se pausa 6 h para no gastar tiempo en cada mensaje (el panel muestra el error).
   if (status === 404) return 6 * 3600_000;
+  // 400 = ese modelo no acepta pedidos de chat (de voz, de imagen, un clasificador…): se salta 10 minutos.
+  if (status === 400) return 10 * 60_000;
   return status === 0 ? 15_000 : 0;
 }
 
@@ -156,3 +159,6 @@ export function usageSummary(limits: { messagesPerDay: number; messagesPerMonth:
   const level = left === 0 ? "out" : left <= 2 ? "last" : used >= 0.75 || left <= 5 ? "near" : "ok";
   return { ...base, left, resetAtMs, level };
 }
+
+/** Modelos que no son de chat (voz, imagen, transcripción, clasificadores): si alguien los puso en una ruta de chat, se saltan sin esperar. */
+export const NON_CHAT_MODEL = /(^|[\/-])(tts|whisper|orpheus|prompt-guard|guard-|embed|embedding|native-audio|live|image|imagen|nano-banana|veo|lyria|transcribe|translate|rerank|moderation)([\/.-]|$)/i;

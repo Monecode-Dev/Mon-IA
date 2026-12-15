@@ -14,7 +14,9 @@ export interface UserProfile {
 }
 export interface Attachment { name: string; url: string; type: string; size: number; kind: "image" | "audio" | "video" | "file" }
 export interface Takeover { by: string; sinceMs: number; heartbeatMs: number }
-export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string; duetChannelId?: string; duetChannelName?: string; /** Monlearns activos en la conversación. */ learns?: string[] }
+export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string; duetChannelId?: string; duetChannelName?: string; /** Monlearns activos en la conversación. */ learns?: string[];
+  /** Mon Background: la IA sigue escribiendo en el servidor (aunque se cierre la pestaña). */ working?: { since: number; atMs: number; status: string; text: string }; stopReq?: number;
+  /** Rutina de Mon Duet: hay una respuesta nueva sin leer. */ routineId?: string; routineUnread?: boolean }
 export interface ChatMessage {
   id: string; role: "user" | "assistant"; content: string;
   provider?: string; model?: string; partial?: boolean;
@@ -40,6 +42,18 @@ export interface ChatMessage {
   duetProposeChannel?: { name: string; emoji: string };
   /** Conectores: acciones que la IA preparó (enviar, crear…) y que la persona confirma con un botón. */
   connectorActions?: ConnectorAction[];
+  /** Historial de pasos: qué hizo Mon IA para esta respuesta (ms desde que empezó). */
+  steps?: { t: string; ms: number }[];
+  /** Mon Sources: páginas usadas para la respuesta, numeradas como las citas [1], [2]. */
+  sources?: { n: number; title: string; url: string }[];
+  /** Mon Memoria: lo que recordó u olvidó con esta respuesta (se puede deshacer). */
+  memoryChanges?: { added: { id: string; text: string }[]; removed: { id: string; text: string }[] };
+  /** Rutinas de Mon Duet creadas con esta respuesta. */
+  routinesAdded?: { id: string; text: string; time: string; repeat: string; nextMs: number }[];
+  /** Versiones anteriores del artefacto de este mensaje. */
+  artifactVersions?: { content: string; atMs: number; note?: string }[];
+  /** Mensaje que abrió una rutina programada. */
+  routine?: boolean;
 }
 export interface ConnectorAction { c: string; a: string; name: string; label: string; summary: string; status?: "running" | "done" | "failed"; runningAt?: number; result?: string; error?: string }
 export type DuetRepeat = "daily" | "weekdays" | "weekly" | "monthly";

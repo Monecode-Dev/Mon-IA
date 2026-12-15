@@ -6,6 +6,9 @@ import { notify } from "../lib/notify";
 import type { ChatMessage, ChatMeta, UsageSummary } from "../lib/types";
 import { readLocalAlias, type AiMode } from "../lib/monLocal";
 import { phoneModelById, readPhoneModel } from "../lib/phoneLocal";
+import { sys } from "../lib/systems";
+/** ¿Sigue trabajando el servidor en esa conversación? (Vercel corta a los 5 minutos.) */
+const fresh = (w?: ChatMeta["working"]) => !!w && Date.now() - Number(w.since || 0) < 330_000 && Date.now() - Number(w.atMs || 0) < 200_000;
 
 type LocalChat = { id: string; title: string; model: string; updatedAtMs: number; messages: ChatMessage[] };
 const LOCAL_CHATS_KEY = "mon-ai-local-chats-v1";
@@ -30,7 +33,7 @@ function localAlias(mode: AiMode): string {
   return mode === "phone" ? (phoneModelById(readPhoneModel())?.name ?? "Modelo del teléfono") : (readLocalAlias() || "Modelo local");
 }
 
-export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud") {
+export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean } = {}) {
   /** Computadora (Ollama) y teléfono (en el navegador) guardan las conversaciones solo en este dispositivo. */
   const isLocal = aiMode === "computer" || aiMode === "phone";
   const [chats, setChats] = useState<ChatMeta[]>([]);
@@ -44,7 +47,20 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   const [status, setStatus] = useState("");
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const abort = useRef<AbortController | null>(null);
-
+  const extraRef = useRef(extra); extraRef.current = extra;
+  const chatsRef = useRef<ChatMeta[]>([]); chatsRef.current = chats;
+  /** Conversación que este navegador está escribiendo en vivo (para no avisar dos veces). */
+  const liveId = useRef<string | null>(null);
+  // Mon Background: cuando una conversación termina de trabajar en el servidor (sin que este navegador la siguiera en vivo), se avisa.
+  const prevWorking = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const now = new Set(chats.filter(c => fresh(c.working)).map(c => c.id));
+    for (const id of prevWorking.current) if (!now.has(id) && id !== liveId.current) {
+      const c = chats.find(x => x.id === id);
+      if (c) notify({ kind: "reply", title: "Mon terminó en segundo plano", body: c.title, tab: "chat" });
+    }
+    prevWorking.current = now;
+  }, [chats]);
   // Al cambiar de cuenta o de modo se cierra la conversación abierta. No cuando alguien sin cuenta
   // envía su primer mensaje y se crea su sesión de invitado: ahí la conversación nueva debe seguir a la vista.
   const lastScope = useRef<{ uid: string | undefined; aiMode: AiMode } | null>(null);
@@ -77,7 +93,10 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     abort.current = new AbortController();
     try {
       let text = "";
-      const r = await streamChat(req, d => { text += d; setStatus(""); setStreaming(s => s + d); }, abort.current.signal, setStatus);
+      liveId.current = req.chatId;
+      const cloudExtra = aiMode === "cloud" && (req.action === "send" || req.action === "edit") ? { ...(extraRef.current.sources ? { sources: true } : {}), ...(extraRef.current.lite ? { lite: true } : {}) }
+        : aiMode === "cloud" && extraRef.current.lite ? { lite: true } : {};
+      const r = await streamChat({ ...req, ...cloudExtra }, d => { text += d; setStatus(""); setStreaming(s => s + d); }, abort.current.signal, setStatus);
       // Aviso si la persona cambió de pestaña o minimizó mientras la IA respondía.
       if (r && !("pending" in r && r.pending)) {
         const body = (text || ("localAnswer" in r ? String(r.localAnswer || "") : "")).replace(/[#*_`>\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
@@ -87,12 +106,16 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
       if ("usage" in r && r.usage) setUsage(r.usage);
       return r;
     } catch (e) {
-      if ((e as Error).name !== "AbortError") { setError(e); const u = (e as { details?: { usage?: UsageSummary } }).details?.usage; if (u) setUsage(u); }
+      // Si se cortó la conexión pero el servidor sigue trabajando (Mon Background), no es un error: la respuesta llega sola.
+      const kind = (e as { details?: { kind?: string } }).details?.kind;
+      const stillWorking = (kind === "partial" || kind === "network" || kind === "offline") && fresh(chatsRef.current.find(c => c.id === req.chatId)?.working);
+      if ((e as Error).name !== "AbortError" && !stillWorking) { setError(e); const u = (e as { details?: { usage?: UsageSummary } }).details?.usage; if (u) setUsage(u); }
+      if (stillWorking) return { chatId: req.chatId, messageId: "", provider: "", model: "", pending: true };
       // Si la respuesta se cortó, el mensaje ya quedó guardado: no se vuelve a mandar (la caja de texto se limpia) y se puede «Continuar».
       if ((e as { details?: { kind?: string } }).details?.kind === "partial" && req.action !== "continue" && !req.messages) return { chatId: req.chatId, messageId: "", provider: "", model: "", cut: true };
       return null;
-    } finally { setSending(false); setStreaming(""); setStatus(""); }
-  }, []);
+    } finally { setSending(false); setStreaming(""); setStatus(""); liveId.current = null; }
+  }, [aiMode]);
 
   const saveLocal = useCallback((next: LocalChat[]) => {
     const sorted = [...next].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, 100);
@@ -169,7 +192,10 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     if (!activeId || isLocal) return;
     try { await call.chatEdit(activeId, "fix", { messageId, text }); } catch (e) { setError(e); }
   }, [activeId, isLocal]);
-  const stop = useCallback(() => abort.current?.abort(), []);
+  /** Detener: corta la respuesta en el servidor también (si no, seguiría en segundo plano). */
+  const stop = useCallback(() => { const id = liveId.current ?? activeId; abort.current?.abort(); if (id && aiMode === "cloud" && uid) void sys.chatStop(id).catch(() => undefined); }, [activeId, aiMode, uid]);
+  const stopBackground = useCallback((id?: string) => { const c = id ?? activeId; if (c && uid) void sys.chatStop(c).catch(() => undefined); }, [activeId, uid]);
+  const working = chats.filter(c => fresh(c.working));
   const rename = useCallback(async (id: string, title: string) => {
     const t = title.trim().slice(0, 80); if (!t) return;
     if (isLocal) { saveLocal(localChats.map(c => c.id === id ? { ...c, title: t, updatedAtMs: Date.now() } : c)); return; }
@@ -181,5 +207,5 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     try { await call.deleteChat(id); if (activeId === id) setActiveId(null); } catch (e) { setError(e); }
   }, [activeId, aiMode, localChats, saveLocal]);
 
-  return { chats, activeId, setActiveId, messages, streaming, sending, status, error, setError, send, guestLeft, setGuestLeft, usage, setUsage, startNew, regenerate, edit, cont, fix, stop, rename, remove };
+  return { chats, activeId, setActiveId, messages, streaming, sending, status, error, setError, send, guestLeft, setGuestLeft, usage, setUsage, startNew, regenerate, edit, cont, fix, stop, stopBackground, working, rename, remove };
 }

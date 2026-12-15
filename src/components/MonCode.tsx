@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
-import { ArrowLeftRight, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
+import { Wrench, ArrowLeftRight, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
   Maximize2, Minimize2, Monitor, Rocket, PanelBottom, PanelLeft, PanelRight, Pencil, Play, Plus, RefreshCw, Search, Smartphone, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { db } from "../lib/firebase";
 import { call } from "../lib/api";
@@ -13,6 +13,7 @@ import { bundleHtml } from "./FileCards";
 import CodeEditor from "./code/CodeEditor";
 import CodeAgent from "./code/CodeAgent";
 import GithubPanel from "./code/GithubPanel";
+import CodeTools, { QuickOpen } from "./code/CodeTools";
 import ConnectorLogo from "./ConnectorLogo";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
@@ -43,7 +44,8 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const [tabs, setTabs] = useState<string[]>([]); const [active, setActive] = useState("");
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
   const setLayout = (p: Partial<Layout>) => setLayoutState(o => { const n = { ...o, ...p }; localStorage.setItem(LAYOUT_KEY, JSON.stringify(n)); return n; });
-  const [side, setSide] = useState<"files" | "ai">(() => window.matchMedia("(max-width: 900px)").matches ? "ai" : "files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
+  const [quick, setQuick] = useState(false);
+  const [side, setSide] = useState<"files" | "ai" | "tools">(() => window.matchMedia("(max-width: 900px)").matches ? "ai" : "files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
   const [runKey, setRunKey] = useState(0); const [logs, setLogs] = useState<Log[]>([]); const [showConsole, setShowConsole] = useState(false);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false); const [github, setGithub] = useState(false); const [pushNote, setPushNote] = useState<string | undefined>(undefined);
   // Modelo de la IA del proyecto (window.MonIA): solo modelos del plan; cada respuesta gasta 1 mensaje del plan.
@@ -219,8 +221,17 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
       <span className={saveState === "error" ? "bad" : ""}>{saveState === "saving" ? "Guardando…" : saveState === "error" ? "No se pudo guardar" : dirty.length ? "Cambios sin guardar…" : "Guardado ✓"}</span></div>
   </div>;
 
+  // Abrir rápido (Ctrl+P / ⌘P): solo mientras Mon Code está en pantalla.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "p" && bodyRef.current?.offsetParent) { e.preventDefault(); setQuick(true); }
+    };
+    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   if (!projects || !current) return <section className="content-view"><p className="muted">Cargando proyectos…</p><ErrorCard error={error} onClose={() => setError(null)}/></section>;
   return <section className="mc">
+    {quick && <QuickOpen paths={Object.keys(files)} onOpen={openFile} onClose={() => setQuick(false)}/>}
     <div className="mc-top">
       <Mascot kind="code" size={34} busy={false} still/>
       <select className="mc-project" value={current.id} onChange={e => { loadedId.current = ""; setCurrentId(e.target.value); }} aria-label="Proyecto">
@@ -247,10 +258,11 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans}/>
     <div ref={bodyRef} className={`mc-body${layout.side ? "" : " no-side"}${layout.sideRight ? " side-right" : ""}`} style={{ ["--side" as string]: `${layout.sideW}px` }}>
       {layout.side && <aside className="mc-side">
-        <div className="mc-side-head"><div className="seg mc-side-tabs"><button className={side === "files" ? "on" : ""} onClick={() => setSide("files")}><Files size={14}/> Archivos</button><button className={side === "ai" ? "on" : ""} onClick={() => setSide("ai")}><Sparkles size={14}/> Agente IA</button></div>
+        <div className="mc-side-head"><div className="seg mc-side-tabs"><button className={side === "files" ? "on" : ""} onClick={() => setSide("files")}><Files size={14}/> Archivos</button><button className={side === "ai" ? "on" : ""} onClick={() => setSide("ai")}><Sparkles size={14}/> Agente IA</button><button className={side === "tools" ? "on" : ""} onClick={() => setSide("tools")} title="Buscar, problemas, pendientes y cambios"><Wrench size={14}/> Herramientas</button></div>
           <button className="ghost small" onClick={wideSide} title={layout.sideW > 500 ? "Panel normal" : "Agrandar el panel (más sitio para escribir)"} aria-label="Cambiar el ancho del panel">{layout.sideW > 500 ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
           <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
-        {side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
+        {side === "tools" ? <CodeTools files={files} saved={saved} onOpen={p => openFile(p)} onReplace={(next, note) => { void snapshot(uid, current.id, files, note).catch(() => undefined); setFiles(next); setRunKey(k => k + 1); }}/>
+          : side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
           : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel}
               github={current.github ? { repo: current.github.repo, branch: current.github.branch } : undefined} onGithubPush={t => { setPushNote(t); setGithub(true); }} onApply={(next, note, snap) => {
               if (snap) void snapshot(uid, current.id, files, note).catch(() => undefined);

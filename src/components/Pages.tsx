@@ -1,3 +1,4 @@
+import { LitePanel, MemoryPanel, VoicePanel } from "./SettingsExtras";
 import { useEffect, useState } from "react";
 import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from "firebase/firestore";
 import { doc, updateDoc } from "firebase/firestore";
@@ -118,7 +119,8 @@ const ACCENTS: [string, string, string][] = [["mon", "Azul Mon", "#2a8cff"], ["c
 type Prefs = { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; design?: "clasico" | "moderno" | "suave" | "aurora" | "terminal"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" };
 const FURS = [["blanco", "Blanco"], ["beige", "Beige"], ["chocolate", "Chocolate"]] as const;
 
-export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, usage, reloadUsage, isAdmin, aiMode, setAiMode }: {
+export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, usage, reloadUsage, isAdmin, aiMode, setAiMode, lite, setLite, memoryOn, voiceOn, voiceCloud }: {
+  lite?: boolean; setLite?: (on: boolean) => void; memoryOn?: boolean; voiceOn?: boolean; voiceCloud?: boolean;
   prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void;
   user: User | null; profile: UserProfile | null; theme: "system" | "dark" | "light"; setTheme: (t: "system" | "dark" | "light") => void;
   usage: MyUsage | null; reloadUsage: () => void; isAdmin: boolean;
@@ -148,6 +150,9 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
     if (user && db) void updateDoc(doc(db, "users", user.uid), { "settings.theme": t }).catch(() => undefined);
   }
   return <section className="content-view"><h1>Configuración</h1>
+    {setLite && <LitePanel lite={!!lite} setLite={setLite}/>}
+    {memoryOn && user && <MemoryPanel/>}
+    {voiceOn && <VoicePanel cloudAllowed={!!voiceCloud}/>}
     <div className="panel"><h3>Modos de IA</h3>
       <p className="muted tiny">Elige dónde quieres ejecutar Mon IA. La selección se guarda en este dispositivo.</p>
       <div className="seg" role="group" aria-label="Modo de inteligencia artificial">

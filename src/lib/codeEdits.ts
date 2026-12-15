@@ -79,8 +79,18 @@ export function parsePlan(text: string): string[] {
 }
 
 /** ¿Conviene construir por pasos? Al crear algo nuevo y grande, o si el proyecto todavía es el de ejemplo. */
+/** Pedido corto de una app pequeña y conocida, que cabe en un solo archivo. */
+export function isSimpleApp(instruction: string): boolean {
+  const t = instruction.trim();
+  if (t.length > 140) return false;
+  if (/\b(niveles?|multijugador|base de datos|login|inicio de sesi[oó]n|tienda|varias pantallas|completo|completa|profesional|github|firebase|monbase)\b/i.test(t)) return false;
+  return /\b(calculadora|reloj|cron[oó]metro|temporizador|contador|conversor|convertidor|lista de (tareas|compras|pendientes)|to-?do|notas?|bloc|dado|ruleta|generador de (contrase[nñ]as|colores|nombres)|tres en raya|gato|tic.?tac.?toe|piedra,? papel|adivina el n[uú]mero|reloj|alarma|calendario|clima|cuenta regresiva|bmi|imc|propina|cotizador|paleta de colores|pomodoro)\b/i.test(t);
+}
+
 export function wantsSteps(mode: string, instruction: string, files: Record<string, string>, starter: Record<string, string>): boolean {
   if (mode === "explicar" || mode === "corregir" || mode === "optimizar") return false;
+  // Apps pequeñas (calculadora, reloj, contador…): se hacen de una sola vez. Planear 3 a 5 pasos las hacía lentas y con más fallos.
+  if (isSimpleApp(instruction)) return false;
   const isStarter = Object.keys(files).length === 0 || Object.keys(files).every(p => starter[p] === files[p]);
   const chars = Object.values(files).reduce((n, c) => n + c.length, 0);
   const big = instruction.length > 60 || /\b(juego|game|app|aplicaci[oó]n|p[aá]gina|web|sitio|tienda|plataformas?|niveles?|men[uú]|completo|completa)\b/i.test(instruction);
