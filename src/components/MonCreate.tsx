@@ -148,8 +148,36 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
     setRec({ html: videoRecorderHtml(code, W, H, SECONDS, relay, imgs, caps), vertical: vert });
   });
 
+  // Video real (modelo de video del panel, de pago): solo si el administrador lo encendió.
+  const [realOk, setRealOk] = useState(false); const [real, setReal] = useState(false);
+  useEffect(() => { if (kind === "video") call.mediaOptions().then(r => setRealOk(r.realVideo)).catch(() => setRealOk(false)); }, [kind]);
+  const createReal = async (p: string) => {
+    setError(null); setNote(null); setBusy("Enviando tu video al modelo de video…");
+    try {
+      const r = await call.mediaStart("video", p, vertical);
+      const started = Date.now();
+      for (;;) {
+        await new Promise(res => setTimeout(res, 7000));
+        const j = await call.mediaStatus(r.id);
+        if (j.status === "failed") throw new Error(j.error ?? "No se pudo crear el video.");
+        if (j.status === "done" && j.url) {
+          setBusy("Descargando tu video…");
+          const f = await fetch(j.url).catch(() => null);
+          const blob = f?.ok ? await f.blob() : new Blob();
+          const item: Item = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind, prompt: p, createdAt: Date.now(), blob, mime: blob.type || "video/mp4", source: "", vertical, job: r.id, remote: j.url };
+          setItems(xs => [item, ...xs]); void saveItem(item); setPrompt(""); setAtts([]);
+          return;
+        }
+        const secs = Math.round((Date.now() - started) / 1000);
+        setBusy(`El modelo de video está creando tu video… ${secs} s (suele tardar de 1 a 3 minutos)`);
+        if (secs > 600) throw new Error("El video está tardando demasiado. Revisa más tarde en esta pantalla.");
+      }
+    } catch (e) { setError(e instanceof Error && !(e as { code?: string }).code ? e.message : e); }
+    finally { setBusy(null); }
+  };
   const create = async () => {
     const p = prompt.trim() || (atts.length && !editing ? DEFAULT_ASK[kind] : ""); if (p.length < 4 || busy) return;
+    if (kind === "video" && real && realOk && !editing) return createReal(p);
     setError(null); setNote(null); setBusy(kind === "video" ? "Preparando la escena…" : "Componiendo tu canción…");
     // El sonido del video se prepara aquí, dentro del toque, para que el teléfono lo permita.
     let ac: AudioContext | null = null;
@@ -252,6 +280,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
         onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void create(); }}/>
       <div className="row between">
         <div className="row">
+          {kind === "video" && !editing && realOk && <label className="studio-toggle" title="Animación: gratis, la hace Mon IA con dibujos, música y voz. Video real: lo crea el modelo de video (como una filmación)."><select value={real ? "real" : "anim"} onChange={e => setReal(e.target.value === "real")} aria-label="Tipo de video"><option value="anim">Animación</option><option value="real">Video real</option></select></label>}
           {kind === "video" && !editing && <label className="studio-toggle"><input type="checkbox" checked={vertical} onChange={e => setVertical(e.target.checked)}/> Vertical (para TikTok o Reels)</label>}
           {kind === "video" && <label className="studio-toggle" title="La voz se agrega solo si la enciendes (o si tu descripción pide que alguien hable). Puedes escribir las palabras exactas entre comillas."><input type="checkbox" checked={voice} onChange={e => { voiceTouched.current = true; setVoice(e.target.checked); }}/> <Mic size={13}/> Con voz</label>}
           <VoiceButton value={prompt} onChange={setPrompt}/>

@@ -29,7 +29,7 @@ import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cl
 import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
-import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
+import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, parseGeminiModels, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
 import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamilyAssignmentConflict } from "./family.js";
 import { ALWAYS_ON, CONNECTORS, authorizeUrl, connectorsAwareness, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
 import { ConnectorError, describeWrite, exchangeCode, firebaseWebConfig, monbaseProjects, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
@@ -925,13 +925,16 @@ async function startOnChain(steps: MediaStep[], from: number, kind: MediaKind, m
   throw new HttpsError("failed-precondition", isAdmin ? (missing.length ? `Falta la clave ${[...new Set(missing)].join(" o ")} en el panel (Manual y instalación).` : "No hay modelos configurados para esto en «Modelos por función».") : "Esta sección todavía no está lista. El equipo de Mon IA la está configurando.");
 }
 const PUBLIC_ORIGIN = () => `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || "mon-ia-system.vercel.app"}`;
-/** Video con modelos de pago: apagado a pedido del dueño. Cambiar a true solo si decide pagar un proveedor. */
-const REAL_VIDEO = false as boolean;
+/** Qué puede usar Mon Videos: el video con modelo real (de pago) solo si el administrador lo encendió en el panel. */
+export const mediaOptions = onCall(async () => {
+  const s = await mediaSettings();
+  return { realVideo: s.video.enabled && s.video.real && s.videoChain.length > 0, perDay: s.perDay };
+});
 export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   const uid = requireAuth(request);
   const kind: MediaKind = request.data?.kind === "music" ? "music" : "video";
-  // Mon Videos ya no usa modelos de video de pago: los videos se hacen como animación con voz y música, gratis.
-  if (kind === "video" && !REAL_VIDEO) throw new HttpsError("unavailable", "Los videos se crean en Mon Videos como animación, sin costo.", { kind: "video_real_off" });
+  // Sin el interruptor del panel, Mon Videos hace los videos como animación con voz y música, gratis.
+  if (kind === "video" && !(await mediaSettings()).video.real) throw new HttpsError("unavailable", "Los videos se crean en Mon Videos como animación, sin costo.", { kind: "video_real_off" });
   // Referencias: en video, una foto (video desde la foto) o un video (se transforma); en música, una canción (remezcla o edición).
   const rawMode = request.data?.mode;
   const mode: MediaMode = kind === "video"
@@ -1068,7 +1071,25 @@ export const adminMedia = onCall(async request => {
   const routes = ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>;
   const chat = Object.fromEntries(Object.entries(routes).map(([mon, list]) => [mon, (Array.isArray(list) ? list : []).slice(0, 5).map(r => `${r.providerId} · ${r.modelId}`)]));
   const img = await imageSettings();
-  return { settings: s, keys, chat, images: img.chains };
+  const gemini = ((await db.doc("config/geminiModels").get()).data()?.models ?? []) as unknown[];
+  return { settings: s, keys, chat, images: img.chains, gemini };
+});
+/** Todos los modelos que ve la clave de Gemini (para elegir el de video y los demás). */
+export const adminGeminiModels = onCall({ timeoutSeconds: 60 }, async request => {
+  requireAdminClaim(request);
+  const key = (await secretValue("GEMINI_API_KEY")).value;
+  if (!key) throw new HttpsError("failed-precondition", "Falta la clave GEMINI_API_KEY (Manual y instalación).");
+  const pages: unknown[] = []; let token = "";
+  for (let i = 0; i < 10; i++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(20_000) });
+    const j = await r.json().catch(() => ({})) as { nextPageToken?: string; error?: { message?: string } };
+    if (!r.ok) throw new HttpsError("unavailable", `Gemini no devolvió la lista de modelos (${r.status})${j.error?.message ? `: ${String(j.error.message).slice(0, 160)}` : "."}`);
+    pages.push(j); token = typeof j.nextPageToken === "string" ? j.nextPageToken : "";
+    if (!token) break;
+  }
+  const models = parseGeminiModels(pages);
+  await db.doc("config/geminiModels").set({ models, updatedAt: FieldValue.serverTimestamp() });
+  return { models };
 });
 export const adminSetMedia = onCall(async request => {
   const uid = requireAdminClaim(request);

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
-import { call, explainError, type MediaSettings, type MediaStep, type VideoProvider } from "../../lib/api";
+import { call, explainError, type GeminiModel, type MediaSettings, type MediaStep, type VideoProvider } from "../../lib/api";
 import { ALL_MODELS } from "../../lib/plans";
 import type { AdminTab } from "../AdminPanel";
 
@@ -10,7 +10,7 @@ const MAX = 5;
 const SUGGEST: Record<string, [string, string][]> = {
   fal: [["fal-ai/veo3.1/fast", "Veo 3.1 rápido (con sonido)"], ["fal-ai/veo3.1", "Veo 3.1 (mejor calidad)"], ["fal-ai/veo3/fast", "Veo 3 rápido"], ["fal-ai/kling-video/v2.1/standard/text-to-video", "Kling 2.1"], ["fal-ai/minimax/hailuo-02/standard/text-to-video", "Hailuo 02"]],
   runway: [["gen4.5", "Gen-4.5"], ["gen4_turbo", "Gen-4 Turbo"]],
-  veo: [["veo-3.1-fast-generate-preview", "Veo 3.1 rápido"], ["veo-3.1-generate-preview", "Veo 3.1"], ["veo-3.0-fast-generate-001", "Veo 3 rápido"]],
+  veo: [["veo-3.0-fast-generate-001", "Veo 3 rápido"], ["veo-3.0-generate-001", "Veo 3"], ["veo-2.0-generate-001", "Veo 2"]],
   edit: [["google/gemini-omni-flash/edit", "Gemini Omni Flash (editar video)"]],
   image: [["fal-ai/veo3.1/fast/image-to-video", "Veo 3.1 rápido: foto a video"], ["fal-ai/veo3.1/image-to-video", "Veo 3.1: foto a video"], ["fal-ai/kling-video/v2.1/standard/image-to-video", "Kling 2.1: foto a video"]],
   music: [["fal-ai/lyria2", "Lyria 2"], ["fal-ai/stable-audio-25/text-to-audio", "Stable Audio 2.5"], ["fal-ai/ace-step", "ACE-Step (con letra)"]],
@@ -18,8 +18,8 @@ const SUGGEST: Record<string, [string, string][]> = {
   research: [["gemini-2.5-flash", "Gemini 2.5 Flash"], ["gemini-2.5-pro", "Gemini 2.5 Pro"], ["gemini-2.0-flash", "Gemini 2.0 Flash"]]
 };
 /** Campo con lista para elegir (o escribir otro modelo). */
-function Pick({ list, value, onChange }: { list: string; value: string; onChange: (v: string) => void }) {
-  const opts = SUGGEST[list] ?? [];
+function Pick({ list, value, onChange, extra }: { list: string; value: string; onChange: (v: string) => void; extra?: [string, string][] }) {
+  const opts = [...(extra ?? []), ...(SUGGEST[list] ?? []).filter(([v]) => !(extra ?? []).some(e => e[0] === v))];
   const id = `sug-${list}`;
   return <>
     <input list={id} value={value} onChange={e => onChange(e.target.value)} placeholder={opts[0]?.[0] ?? "id del modelo"} title="Elige de la lista o escribe otro"/>
@@ -54,7 +54,10 @@ export default function MediaAdmin({ onGo }: { onGo?: (t: AdminTab) => void }) {
   const [keys, setKeys] = useState<Record<string, { name: string; set: boolean }>>({});
   const [chat, setChat] = useState<Record<string, string[]>>({}); const [images, setImages] = useState<Record<string, string[]>>({});
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
-  useEffect(() => { call.adminMedia().then(r => { setS(r.settings); setKeys(r.keys); setChat(r.chat ?? {}); setImages(r.images ?? {}); }).catch(e => setMsg(explainError(e))); }, []);
+  const [gemini, setGemini] = useState<GeminiModel[]>([]); const [gMsg, setGMsg] = useState(""); const [gAll, setGAll] = useState(false);
+  useEffect(() => { call.adminMedia().then(r => { setS(r.settings); setKeys(r.keys); setChat(r.chat ?? {}); setImages(r.images ?? {}); setGemini(r.gemini ?? []); }).catch(e => setMsg(explainError(e))); }, []);
+  const loadGemini = async () => { setGMsg("Leyendo los modelos de tu clave de Gemini…"); try { const r = await call.adminGeminiModels(); setGemini(r.models); setGMsg(`Tu clave ve ${r.models.length} modelos; ${r.models.filter(m => m.video).length} hacen video.`); } catch (e) { setGMsg(explainError(e)); } };
+  const veoOptions: [string, string][] = gemini.filter(m => gAll || m.video).map(m => [m.id, `${m.name}${m.video ? " · video" : ""}`]);
   if (!s) return <p className="muted">{msg || "Cargando…"}</p>;
   const save = async () => {
     setBusy(true); setMsg("");
@@ -66,7 +69,7 @@ export default function MediaAdmin({ onGo }: { onGo?: (t: AdminTab) => void }) {
   const keyLine = (p: VideoProvider) => { const k = keys[p]; return k ? <span className={k.set ? "ok-text" : "warn"}>{k.set ? `Clave ${k.name} lista` : `Falta ${k.name}`}</span> : null; };
   const usedProviders = [...new Set(s.videoChain.map(x => x.provider))];
   const pick = (list: string) => (x: string, set: (v: string) => void) => <Pick list={list} value={x} onChange={set}/>;
-  const recommended = () => setS({ ...s, videoChain: [{ provider: "fal", model: "fal-ai/veo3.1/fast" }, { provider: "fal", model: "fal-ai/veo3/fast" }, ...(keys.veo?.set ? [{ provider: "veo" as const, model: "veo-3.1-fast-generate-preview" }] : [])],
+  const recommended = () => setS({ ...s, videoChain: keys.veo?.set ? (gemini.filter(m => m.video).slice(0, 3).map(m => ({ provider: "veo" as const, model: m.id })).concat(gemini.some(m => m.video) ? [] : [{ provider: "veo" as const, model: "veo-3.0-fast-generate-001" }])) : [{ provider: "fal", model: "fal-ai/veo3.1/fast" }, { provider: "fal", model: "fal-ai/veo3/fast" }],
     editChain: ["google/gemini-omni-flash/edit"], imageChain: ["fal-ai/veo3.1/fast/image-to-video", "fal-ai/kling-video/v2.1/standard/image-to-video"], musicChain: ["fal-ai/lyria2", "fal-ai/stable-audio-25/text-to-audio"],
     remixChain: ["fal-ai/ace-step/audio-to-audio"], tools: { ...s.tools, research: s.tools.research.length ? s.tools.research : ["gemini-2.5-flash", "gemini-2.0-flash"] } });
   const tools = (k: keyof MediaSettings["tools"], v: string[]) => setS({ ...s, tools: { ...s.tools, [k]: v } });
@@ -89,12 +92,21 @@ export default function MediaAdmin({ onGo }: { onGo?: (t: AdminTab) => void }) {
 
     <div className="panel">
       <h3>Mon Videos · crear</h3>
-      <p className="tiny muted">Los modelos de video de pago están apagados: Mon Videos crea los videos como animación con música y voz, gratis. Estos ajustes no se usan.</p>
+      <p className="tiny muted">Mon Videos siempre puede crear videos como animación con música y voz, gratis. Si enciendes «Video real», las personas también pueden elegir un video hecho por el modelo de video de esta lista (Veo y otros cobran por segundo en tu cuenta de Google o del proveedor).</p>
       <label className="studio-toggle"><input type="checkbox" checked={s.video.enabled} onChange={e => setS({ ...s, video: { ...s.video, enabled: e.target.checked } })}/> Activado</label>
+      <label className="studio-toggle"><input type="checkbox" checked={!!s.video.real} onChange={e => setS({ ...s, video: { ...s.video, real: e.target.checked } })}/> Video real con el modelo de video (de pago)</label>
       <ChainList<MediaStep> items={s.videoChain} onChange={v => setS({ ...s, videoChain: v })} label="Añadir modelo" blank={() => ({ provider: "fal", model: "" })}
         render={(x, set) => <><select value={x.provider} onChange={e => set({ provider: e.target.value as VideoProvider, model: "" })}>{PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          <Pick list={x.provider} value={x.model} onChange={m => set({ ...x, model: m })}/></>}/>
+          <Pick list={x.provider} value={x.model} onChange={m => set({ ...x, model: m })} extra={x.provider === "veo" ? veoOptions : undefined}/></>}/>
       <p className="tiny">{usedProviders.map(p => <span key={p}>{keyLine(p)} </span>)}</p>
+      <div className="gem-models">
+        <div className="row between"><b className="tiny">Modelos de tu clave de Gemini</b><button className="secondary small" onClick={() => void loadGemini()}>{gemini.length ? "Actualizar lista" : "Cargar la lista"}</button></div>
+        <p className="tiny muted">{gMsg || (gemini.length ? `Tu clave ve ${gemini.length} modelos; ${gemini.filter(m => m.video).length} hacen video. Elige «Google Veo (Gemini)» arriba y escoge cualquiera de la lista.` : "Pulsa «Cargar la lista» para ver todos los modelos que permite tu clave GEMINI_API_KEY y elegir el de video.")}</p>
+        {gemini.length > 0 && <><label className="studio-toggle tiny"><input type="checkbox" checked={gAll} onChange={e => setGAll(e.target.checked)}/> Mostrar todos los modelos en la lista, no solo los de video</label>
+          <div className="gem-list">{gemini.filter(m => gAll || m.video).map(m => <button key={m.id} type="button" className={`chip${s.videoChain.some(x => x.provider === "veo" && x.model === m.id) ? " active" : ""}`} title={m.methods.join(", ")}
+            onClick={() => { const has = s.videoChain.some(x => x.provider === "veo" && x.model === m.id); if (!has && s.videoChain.length < MAX) setS({ ...s, videoChain: [...s.videoChain.filter(x => x.model), { provider: "veo", model: m.id }] }); }}>{m.name}</button>)}</div>
+          <p className="tiny muted">Toca un modelo para añadirlo como respaldo; súbelo con la flecha para que sea el principal.</p></>}
+      </div>
     </div>
 
     <div className="panel">

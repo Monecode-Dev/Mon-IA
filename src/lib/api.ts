@@ -91,7 +91,8 @@ export interface OAuthSetupField { name: string; label: string; url: string; ste
 export interface MediaJob { id: string; kind: MediaKind; mode?: "create" | "edit" | "image" | "remix"; status: "running" | "done" | "failed"; url: string | null; error: string | null; prompt: string; createdAtMs?: number }
 export type VideoProvider = "veo" | "fal" | "runway";
 export interface MediaStep { provider: VideoProvider; model: string }
-export interface MediaSettings { video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string }; music: { enabled: boolean; falModel: string }; perDay: { guest: number; free: number; paid: number };
+export interface GeminiModel { id: string; name: string; methods: string[]; video: boolean; image: boolean; audio: boolean }
+export interface MediaSettings { video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string; real?: boolean }; music: { enabled: boolean; falModel: string }; perDay: { guest: number; free: number; paid: number };
   videoChain: MediaStep[]; editChain: string[]; editEnabled: boolean; musicChain: string[]; imageChain: string[]; remixChain: string[]; tools: { model3d: string[]; judge: string[]; research: string[] } }
 export const call = {
   updateProfile: (d: { displayName?: string; username?: string }) => fn<typeof d, { ok: true }>("updateProfile")(d),
@@ -110,7 +111,9 @@ export const call = {
   connectorStart: (id: string) => post<{ url: string }>("connectorStart", { id }),
   connectorDisconnect: (id: string) => post<{ ok: boolean }>("connectorDisconnect", { id }),
   connectorRun: (data: { id?: string; action?: string; params?: Record<string, string>; from?: { chatId: string; messageId: string; index: number } }) => post<{ result: string }>("connectorRun", { ...data, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-  adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]> }>("adminMedia", {}),
+  adminMedia: () => post<{ settings: MediaSettings; keys: Record<string, { name: string; set: boolean }>; chat: Record<string, string[]>; images: Record<string, string[]>; gemini?: GeminiModel[] }>("adminMedia", {}),
+  adminGeminiModels: () => post<{ models: GeminiModel[] }>("adminGeminiModels", {}),
+  mediaOptions: () => post<{ realVideo: boolean; perDay: { guest: number; free: number; paid: number } }>("mediaOptions", {}),
   adminSetMedia: (settings: MediaSettings) => post<{ settings: MediaSettings }>("adminSetMedia", { settings }),
   studioCompose: (kind: "video" | "music", prompt: string, opts: { previous?: string; vertical?: boolean; scene?: string; images?: string[]; imageCount?: number; fileText?: string; fileName?: string; repairError?: string; voice?: boolean } = {}) => post<{ code?: string; score?: Score; sound?: { music?: Score | null; sfx?: { t: number; d: number; type: string; vol: number }[] } | null; voice?: { t: number; text: string; voice: string; audio: string; type: string }[]; voiceError?: string; usage?: UsageSummary }>("studioCompose", { kind, prompt, ...opts }),
   model3d: (prompt: string, previous?: string, image?: string) => post<{ code: string; usage?: UsageSummary }>("model3d", { prompt, previous, ...(image ? { image } : {}) }),

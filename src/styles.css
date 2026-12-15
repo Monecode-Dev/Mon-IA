@@ -1245,3 +1245,4 @@ table.sheet{font-size:12px}table.sheet th,table.sheet td{padding:5px 8px}
   .dg-flow{flex-direction:column}.dg-flow li{flex-direction:column;align-items:stretch}.dg-step{max-width:none}.dg-arrow{transform:rotate(90deg);align-self:center}
   .dg-set{width:130px;height:130px;padding:16px}.dg-venn .dg-set+.dg-set{margin-left:-36px}
 }
+.gem-models{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}.gem-list{display:flex;flex-wrap:wrap;gap:5px;max-height:220px;overflow:auto;margin:6px 0}
