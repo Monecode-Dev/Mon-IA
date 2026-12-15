@@ -24,7 +24,7 @@ export function effortInstruction(e: Effort): string {
   switch (e) {
     case "bajo": return "## Esfuerzo: bajo\nResponde rápido, breve y directo. Sin rodeos ni secciones largas.";
     case "medio": return "";
-    case "alto": return "## Esfuerzo: alto\nAntes de responder, razona con cuidado paso a paso (en silencio) y revisa tu respuesta. Entrega una respuesta completa, precisa y bien organizada.";
-    case "maximo": return "## Esfuerzo: máximo\nAnaliza a fondo: descompón el problema, considera alternativas y casos límite, verifica cada paso y corrige errores antes de responder. Entrega la respuesta más completa y precisa posible, bien estructurada.";
+    case "alto": return "## Esfuerzo: alto\nAntes de responder, razona con cuidado paso a paso (en silencio) y revisa tu respuesta. Entrega una respuesta precisa y bien organizada, tan corta como permita la pregunta (usa hojitas o diagramas si hay mucho contenido).";
+    case "maximo": return "## Esfuerzo: máximo\nAnaliza a fondo: descompón el problema, considera alternativas y casos límite, verifica cada paso y corrige errores antes de responder. Entrega la respuesta más precisa posible y bien estructurada; el análisis es para ti, la respuesta sigue siendo concisa (usa hojitas o diagramas si hay mucho contenido).";
   }
 }

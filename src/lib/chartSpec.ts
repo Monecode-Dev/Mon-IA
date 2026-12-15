@@ -7,7 +7,7 @@ const txt = (v: unknown, max: number) => (typeof v === "string" || typeof v === 
 const num = (v: unknown) => { const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[^\d.eE+-]/g, "")); return Number.isFinite(n) ? n : 0; };
 
 /** Lee el JSON aunque venga con cercas de código, comas al final o texto alrededor. */
-function looseJson(raw: string): Record<string, unknown> | null {
+export function looseJson(raw: string): Record<string, unknown> | null {
   const tries = [raw];
   const body = raw.replace(/^\s*```[^\n]*\n?/, "").replace(/```\s*$/, "");
   const a = body.indexOf("{"), b = body.lastIndexOf("}");

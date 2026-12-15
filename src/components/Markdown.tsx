@@ -9,6 +9,7 @@ import type { SpecialInteraction } from "../lib/publicConfig";
 import { plainMath } from "../lib/plainMath";
 import { looksLikeChart } from "../lib/chartSpec";
 import { ChartBlock, SheetTable } from "./ChartBlock";
+import { DiagramBlock, SlidesBlock } from "./VisualBlocks";
 
 /** Bloque que es un archivo (```pdf:informe.pdf): el archivo ya sale en su tarjeta, así que aquí solo queda plegado. */
 function FileSource({ name, kind, code }: { name: string; kind: string; code: string }) {
@@ -54,6 +55,8 @@ export default function Markdown({ text, onAction, onGenerateImage }: { text: st
         // La gráfica se dibuja aunque la etiqueta venga como «json:mon-chart», «mon-chart json» o un ```json con forma de gráfica.
         const parts = (lang ?? "").toLowerCase().split(/[:\s,]+/);
         if (parts.some(p => p === "mon-chart" || p === "chart" || p === "monchart") || ((!lang || parts[0] === "json") && !parts[1] && looksLikeChart(code))) return <ChartBlock raw={code}/>;
+        if (parts.some(p => p === "mon-slides" || p === "slides" || p === "hojitas")) return <SlidesBlock raw={code}/>;
+        if (parts.some(p => p === "mon-diagram" || p === "diagram" || p === "mon-tree" || p === "mon-mindmap")) return <DiagramBlock raw={code}/>;
         if (lang === "mon-poll") return <PollWidget raw={code} onAction={onAction}/>;
         if (lang === "mon-image") return <MonImageRequest raw={code} onGenerate={onGenerateImage}/>;
         if (lang === "mon-card") {
