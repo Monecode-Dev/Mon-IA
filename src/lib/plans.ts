@@ -13,6 +13,30 @@ export const PLANS: Plan[] = [
 ];
 export const ORDER = ["free", "pro", "coding", "max"] as const;
 export const ALL_MODELS = PLANS.flatMap(p => p.models);
+const BASE_MODELS = PLANS.map(p => [...p.models]); const BASE_ALL = [...ALL_MODELS];
+export const isBuiltInModel = (m: string) => BASE_ALL.includes(m);
+
+/** Modelos Mon creados por el dueño en el panel (config/public.customModels). */
+export interface CustomModel { id: string; info: string; plan: (typeof ORDER)[number]; enabled: boolean }
+export const CUSTOM_ID_RE = /^Mon-[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
+export function cleanCustomModels(raw: unknown): CustomModel[] {
+  const seen = new Set(BASE_ALL.map(m => m.toLowerCase()));
+  return (Array.isArray(raw) ? raw : []).slice(0, 30).map(v => {
+    const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+    return { id: typeof o.id === "string" ? o.id.trim() : "", info: typeof o.info === "string" ? o.info.slice(0, 120) : "", plan: (ORDER as readonly string[]).includes(String(o.plan)) ? o.plan as CustomModel["plan"] : "free", enabled: o.enabled !== false };
+  }).filter(m => CUSTOM_ID_RE.test(m.id) && !seen.has(m.id.toLowerCase()) && !!seen.add(m.id.toLowerCase()));
+}
+let customKey = "";
+/** Suma los modelos del panel a las listas de cada plan (las listas se cambian en su lugar para que toda la app los vea). */
+export function applyCustomModels(list: CustomModel[]): boolean {
+  const on = list.filter(m => m.enabled); const key = JSON.stringify(on);
+  if (key === customKey) return false; customKey = key;
+  PLANS.forEach((p, i) => { p.models.splice(0, p.models.length, ...BASE_MODELS[i], ...on.filter(m => m.plan === p.id).map(m => m.id)); });
+  ALL_MODELS.splice(0, ALL_MODELS.length, ...PLANS.flatMap(p => p.models));
+  for (const k of Object.keys(MODEL_INFO)) if (!BASE_ALL.includes(k)) delete MODEL_INFO[k];
+  for (const m of on) MODEL_INFO[m.id] = m.info || "Modelo Mon";
+  return true;
+}
 export function modelsForPlan(plan: string): string[] {
   const i = Math.max(ORDER.indexOf(plan as (typeof ORDER)[number]), 0);
   return PLANS.slice(0, i + 1).flatMap(p => p.models);

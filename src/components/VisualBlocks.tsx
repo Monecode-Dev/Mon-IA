@@ -106,7 +106,7 @@ function Cycle({ d }: { d: DiagramSpec }) {
     <circle cx={cx} cy={cy} r={R} className="dg-ring"/>
     {d.items.map((_, k) => { const a0 = -Math.PI / 2 + ((k + 0.28) / n) * Math.PI * 2, a1 = -Math.PI / 2 + ((k + 0.72) / n) * Math.PI * 2;
       return <path key={`a${k}`} d={`M${cx + R * Math.cos(a0)},${cy + R * Math.sin(a0)}A${R},${R} 0 0 1 ${cx + R * Math.cos(a1)},${cy + R * Math.sin(a1)}`} className="dg-arc" markerEnd="url(#dg-arrow)"/>; })}
-    {d.items.map((it, k) => { const [x, y] = pos(k); return <g key={k}><circle cx={x} cy={y} r={17} style={{ fill: `var(--chart-${(k % 6) + 1})` }}/><text x={x} y={y + 5} textAnchor="middle" className="dg-num">{k + 1}</text></g>; })}
+    {d.items.map((_, k) => { const [x, y] = pos(k); return <g key={k}><circle cx={x} cy={y} r={17} style={{ fill: `var(--chart-${(k % 6) + 1})` }}/><text x={x} y={y + 5} textAnchor="middle" className="dg-num">{k + 1}</text></g>; })}
   </svg>
     <ol className="dg-legend">{d.items.map((it, k) => <li key={k}><i style={{ background: `var(--chart-${(k % 6) + 1})` }}>{k + 1}</i><span><b>{it.label}</b>{it.text && <small>{it.text}</small>}</span></li>)}</ol></div>;
 }

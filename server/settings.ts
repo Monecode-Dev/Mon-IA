@@ -1,5 +1,6 @@
 // Ajustes en vivo (config/public, visible para todos) y catálogo de claves que se pueden guardar en el panel.
 // Lógica pura: sin Firebase, para poder probarla.
+import { normalizeCustomModels, type CustomMonModel } from "./plans.js";
 
 export interface SpecialInteraction {
   id: string; enabled: boolean; trigger: string; match: "contains" | "question" | "starts";
@@ -18,6 +19,8 @@ export interface PublicConfig {
   apps: { publish: boolean; /** IA dentro de las apps y juegos de Mon Code (window.MonIA). */ ai: boolean };
   /** Modo demostración (presentation.guestFull con la presentación activa): los invitados usan todo con límites propios. */
   demo: { enabled: boolean; plan: "pro" | "coding" | "max"; messages: number; images: number; perDay: number };
+  /** Modelos Mon creados por el dueño en el panel (nombre comercial, descripción y plan desde el que se usan). */
+  customModels: CustomMonModel[];
 }
 export const DEFAULT_CONFIG: PublicConfig = {
   announcement: { active: false, text: "", level: "info" },
@@ -29,7 +32,8 @@ export const DEFAULT_CONFIG: PublicConfig = {
   guests: { enabled: true, messages: 15, ipPerDay: 30 },
   code: { agent: true, instructions: "" },
   apps: { publish: true, ai: true },
-  demo: { enabled: false, plan: "max", messages: 40, images: 5, perDay: 1500 }
+  demo: { enabled: false, plan: "max", messages: 40, images: 5, perDay: 1500 },
+  customModels: []
 };
 const num = (v: unknown, def: number, min: number, max: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def; };
 const bool = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
@@ -59,7 +63,8 @@ export function normalizeConfig(raw: unknown, env: Partial<Record<string, string
       enabled: bool(pr.active, false) && bool(pr.guestFull, false),
       plan: (["pro", "coding", "max"] as const).includes(pr.guestPlan as "max") ? (pr.guestPlan as "max") : D.demo.plan,
       messages: num(pr.guestMessages, D.demo.messages, 1, 500), images: num(pr.guestImages, D.demo.images, 0, 50), perDay: num(pr.guestPerDay, D.demo.perDay, 10, 20000)
-    }
+    },
+    customModels: normalizeCustomModels(r.customModels)
   };
 }
 

@@ -3,7 +3,7 @@ import { readTableFile } from "../lib/tabular";
 import { ArrowUp, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
-import { DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
+import { ALL_MODELS, DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
 import ConnectorLogo from "./ConnectorLogo";
 import ToTasks from "./ToTasks";
 import ErrorCard from "./ErrorCard";
@@ -119,7 +119,7 @@ export default function ChatView(p: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // La caja de texto crece con el contenido (hasta el máximo del CSS).
   useEffect(() => { const el = inputRef.current; if (!el) return; el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; }, [text]);
-  const allowed = useMemo(() => (p.guest ? [DEFAULT_MODEL] : modelsForPlan(p.plan)), [p.plan, p.guest]);
+  const allowed = useMemo(() => (p.guest ? [DEFAULT_MODEL] : modelsForPlan(p.plan)), [p.plan, p.guest, ALL_MODELS.length]);
   const allowedEfforts = useMemo(() => effortsForPlan(p.guest ? "free" : p.plan), [p.plan, p.guest]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [p.messages.length, p.streaming]);
 

@@ -6,7 +6,7 @@ import { db } from "../lib/firebase";
 import { call } from "../lib/api";
 import { MONIA_BRIDGE, appAiModels, usesMonIA } from "../lib/appAi";
 import { attachMonIA } from "../lib/appBridge";
-import { hasMonCode, modelsForPlan } from "../lib/plans";
+import { ALL_MODELS, hasMonCode, modelsForPlan } from "../lib/plans";
 import { downloadBlob, safePath, sizeLabel, unzipFiles, zipFiles } from "../lib/files";
 import { CONSOLE_BRIDGE, MAX_PROJECT_CHARS, createProject, deleteProject, listHistory, projectChars, saveProject, snapshot, type CodeProject } from "../lib/codeProjects";
 import { bundleHtml } from "./FileCards";
@@ -49,7 +49,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   // Modelo de la IA del proyecto (window.MonIA): solo modelos del plan; cada respuesta gasta 1 mensaje del plan.
   const [aiModel, setAiModelState] = useState(""); const aiRef = useRef(""); aiRef.current = aiModel;
   const nameRef = useRef(""); nameRef.current = name;
-  const aiChoices = useMemo(() => appAiModels(modelsForPlan(plan)), [plan]);
+  const aiChoices = useMemo(() => appAiModels(modelsForPlan(plan)), [plan, ALL_MODELS.length]);
   const frame = useRef<HTMLIFrameElement>(null); const zipIn = useRef<HTMLInputElement>(null); const mainRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "./firebase";
+import { applyCustomModels, cleanCustomModels, type CustomModel } from "./plans";
 
 export interface SpecialInteraction {
   id: string; enabled: boolean; trigger: string; match: "contains" | "question" | "starts";
@@ -35,9 +36,19 @@ export function mergePublic(d: Partial<PublicConfig> | undefined): PublicConfig 
     images: { ...D.images, ...x.images }, guests: { ...D.guests, ...x.guests }, code: { ...D.code, ...x.code }, apps: { ...D.apps, ...x.apps } };
 }
 export function usePublicConfig(): PublicConfig {
-  const [c, setC] = useState(DEFAULT_PUBLIC);
-  useEffect(() => { if (!db) return; return onSnapshot(doc(db, "config", "public"), s => setC(mergePublic(s.data() as Partial<PublicConfig>)), () => undefined); }, []);
+  const [c, setC] = useState(DEFAULT_PUBLIC); const [, setModelsVersion] = useState(0);
+  useEffect(() => { if (!db) return; return onSnapshot(doc(db, "config", "public"), s => {
+    // Los modelos Mon del panel se suman a las listas de planes; si cambian, la app se vuelve a dibujar.
+    if (applyCustomModels(cleanCustomModels(s.data()?.customModels))) setModelsVersion(v => v + 1);
+    setC(mergePublic(s.data() as Partial<PublicConfig>));
+  }, () => undefined); }, []);
   return c;
+}
+/** Modelos Mon creados en el panel (para editarlos). */
+export function useCustomModels(): CustomModel[] | null {
+  const [list, setList] = useState<CustomModel[] | null>(null);
+  useEffect(() => { if (!db) return; return onSnapshot(doc(db, "config", "public"), s => setList(cleanCustomModels(s.data()?.customModels)), () => undefined); }, []);
+  return list;
 }
 /** El panel recuerda en este dispositivo que ya escribiste la frase (el servidor sigue exigiendo ser administrador). */
 const KEY = (uid: string) => `mon-admin-ok-${uid}`;

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Bot, Camera, Check, CircleDashed, Loader2, Play, RotateCcw, Square, X } from "lucide-react";
 import { streamCall } from "../../lib/api";
-import { EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
+import { ALL_MODELS, EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
 import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
 import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } from "../../lib/codeEdits";
 import { runCheck } from "../../lib/codeCheck";
@@ -52,7 +52,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   /** Cambia los archivos del proyecto. snap: guardar antes una versión en el historial. */
   onApply: (next: Record<string, string>, note: string, snap: boolean) => void;
 }) {
-  const models = useMemo(() => modelsForPlan(plan), [plan]); const efforts = useMemo(() => effortsForPlan(plan), [plan]);
+  const models = useMemo(() => modelsForPlan(plan), [plan, ALL_MODELS.length]); const efforts = useMemo(() => effortsForPlan(plan), [plan]);
   const [model, setModel] = useState(() => (models.includes("Mon-6.8-Code") ? "Mon-6.8-Code" : models[0])); const [effort, setEffort] = useState<EffortId>("medio");
   const [mode, setMode] = useState<Mode>("automatico");
   const [auto, setAutoState] = useState(() => localStorage.getItem(AUTO_KEY) !== "0");

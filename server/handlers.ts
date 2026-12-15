@@ -5,7 +5,7 @@ import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError, defineSecret, onCall, type CallableRequest } from "./shim.js";
 import {
   ALL_MON_MODELS, DEFAULT_MODEL, DEFAULT_PLAN_LIMITS, PLAN_ORDER, PLAN_PRICE_Q, betterPlan, effectivePlan, hasMonCode, isPlanId,
-  modelsForPlan, type PlanId, type PlanLimits
+  allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
   cooldownKey, cooldownMsFor, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
@@ -114,11 +114,21 @@ async function cfConfig(): Promise<ImageConfig | null> {
 }
 /** Ajustes en vivo que el administrador cambia en el panel (config/public). */
 async function appConfig(): Promise<PublicConfig> {
-  return cached("appConfig", CACHE_MS, async () => normalizeConfig((await db.doc("config/public").get()).data(), process.env));
+  const cfg = await cached("appConfig", CACHE_MS, async () => normalizeConfig((await db.doc("config/public").get()).data(), process.env));
+  setCustomModels(cfg.customModels); // los modelos Mon creados en el panel quedan disponibles para todo el servidor
+  return cfg;
+}
+/** Instrucciones privadas de cada modelo Mon creado en el panel (config/monModels, solo administradores). */
+async function customModelNote(model: string): Promise<string> {
+  if (ALL_MON_MODELS.includes(model)) return "";
+  const notes = await cached("monModelNotes", CACHE_MS, async () => ((await db.doc("config/monModels").get()).data()?.notes ?? {}) as Record<string, unknown>);
+  const n = typeof notes[model] === "string" ? String(notes[model]).trim().slice(0, 4000) : "";
+  return n ? `## Instrucciones del modelo ${model}\n${n}` : "";
 }
 const featureOff = (what: string) => new HttpsError("failed-precondition", `${what} está desactivado por el administrador en este momento.`, { kind: "feature_off" });
 
 async function loadPlanLimits(): Promise<Record<PlanId, PlanLimits>> {
+  await appConfig().catch(() => undefined); // trae también los modelos Mon del panel antes de revisar planes
   return cached("planLimits", CACHE_MS, async () => {
     const snap = await db.doc("config/planLimits").get();
     const over = (snap.data() ?? {}) as Partial<Record<PlanId, Partial<PlanLimits>>>;
@@ -489,7 +499,7 @@ async function generateReply(opts: {
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
     firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
     canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
-  }), modelInstruction(model), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? ""].filter(Boolean).join("\n\n");
+  }), modelInstruction(model), await customModelNote(model).catch(() => ""), effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
@@ -531,7 +541,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const data = request.data ?? {};
   const action = ["send", "regenerate", "edit"].includes(data.action) ? (data.action as "send" | "regenerate" | "edit") : "send";
   const model = str(data.model, 60) || DEFAULT_MODEL;
-  if (!ALL_MON_MODELS.includes(model)) throw new HttpsError("invalid-argument", "Modelo desconocido.");
+  if (!isMonModel(model)) throw new HttpsError("invalid-argument", "Modelo desconocido.");
 
   const userSnap = await db.doc(`users/${uid}`).get();
   const u = userSnap.data() ?? {};
@@ -2922,7 +2932,8 @@ export const adminStatus = onCall(async request => {
   const secrets = await Promise.all(PANEL_SECRETS.map(async d => { const v = await secretValue(d.name); return { ...d, source: v.source, masked: v.source === "panel" ? mask(v.value) : v.source === "vercel" ? "en Vercel" : "" }; }));
   const provSnap = await db.collection("aiProviders").get();
   const routes = ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>;
-  const missing = ALL_MON_MODELS.filter(m => !(routes[m] ?? []).some(r => r.providerId && r.modelId));
+  await appConfig();
+  const missing = allMonModels().filter(m => !(routes[m] ?? []).some(r => r.providerId && r.modelId));
   const [users, apps] = await Promise.all([db.collection("users").count().get(), db.collection("publishedApps").count().get()]);
   const phraseEnv = !!adminPhrase.value(); const phrasePanel = !!(await panelSecrets()).MON_ADMIN_PHRASE_SHA256;
   return {
@@ -2930,7 +2941,7 @@ export const adminStatus = onCall(async request => {
     env: { FIREBASE_SERVICE_ACCOUNT: !!process.env.FIREBASE_SERVICE_ACCOUNT, MON_ADMIN_BOOTSTRAP_UID: ownerUids().length, MON_ADMIN_PHRASE: phraseEnv ? "vercel" : phrasePanel ? "panel" : "none" },
     secrets,
     providers: await Promise.all(provSnap.docs.map(async d => ({ id: d.id, name: String(d.data().name ?? d.id), enabled: d.data().enabled === true, status: String(d.data().status ?? "ok"), models: (d.data().models ?? []).length, hasKey: !!(await apiKeyFor(d.id)) }))),
-    models: { total: ALL_MON_MODELS.length, missing },
+    models: { total: allMonModels().length, missing },
     images: !!(await cfConfig()),
     counts: { users: users.data().count, apps: apps.data().count }
   };

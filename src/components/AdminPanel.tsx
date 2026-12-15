@@ -19,6 +19,7 @@ import { auth } from "../lib/firebase";
 import { AdsAdmin } from "./Ads";
 import MediaAdmin from "./admin/MediaAdmin";
 import AdminSearch from "./admin/AdminSearch";
+import CustomModelsAdmin from "./admin/CustomModelsAdmin";
 import Operator from "./admin/Operator";
 import UsageAdmin from "./admin/Usage";
 import { call, explainError } from "../lib/api";
@@ -135,6 +136,7 @@ function ModelMap() {
     try { await setDoc(doc(db, "config", "modelMap"), { routes, updatedAt: serverTimestamp() }); setMsg("Asignación guardada."); } catch { setMsg("No se pudo guardar."); }
   }
   return <div>
+    <CustomModelsAdmin/>
     <div className="notice">Cada nombre Mon-* es comercial: aquí lo conectas a modelos reales. Solo puedes elegir identificadores que el proveedor devolvió al «Verificar». Marca «Visión probada» únicamente después de comprobar que ese modelo realmente acepta imágenes; las solicitudes con imágenes solo se envían a rutas marcadas. El orden es el de prioridad: la primera fila es el modelo <b>principal</b> y las siguientes son sus <b>respaldos</b>. Si el principal está saturado, llega a su límite o tarda más de 20 s en empezar, Mon IA pasa solo al respaldo sin mostrar error, y ese modelo queda en pausa unos segundos para que las siguientes personas vayan directo al respaldo.</div>
     {ALL_MODELS.map(m => <div className="panel" key={m}><h3>{m}</h3>
       {(routes[m] ?? []).map((r, i) => <div className="row" key={i}>
