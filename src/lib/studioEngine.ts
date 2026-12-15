@@ -189,7 +189,9 @@ async function scheduleScore(mx: Mix, score: Score, limitSecs: number) {
   const { ac, master, rev, noise } = mx;
   const spb = 60 / score.bpm; const totalBeats = score.bars * 4;
   const keys = [...new Set(score.tracks.map(tr => instrumentOf(tr.instrument)).filter(k => k !== "drums"))];
-  const loaded = new Map(await Promise.all(keys.map(async k => [k, await loadInstrument(k)] as const)));
+  // Instrumentos grabados: si alguno no cargó (red lenta), se intenta otra vez antes de usar el sonido sintetizado.
+  const once = async (k: string) => (await loadInstrument(k)) ?? (await new Promise(r => setTimeout(r, 600)), await loadInstrument(k));
+  const loaded = new Map(await Promise.all(keys.map(async k => [k, await once(k)] as const)));
   let count = 0;
   for (const tr of score.tracks) {
     const key = instrumentOf(tr.instrument); const samples = loaded.get(key) ?? null;

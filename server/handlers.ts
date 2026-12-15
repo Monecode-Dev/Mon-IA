@@ -34,6 +34,7 @@ import { familyUsageUid as getFamilyUsageUid, resolveFamilyMemberUids, soloFamil
 import { ALWAYS_ON, CONNECTORS, authorizeUrl, connectorsAwareness, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, plannerPrompt, publicCatalog, readState, signState, type ConnectorDef, type PlannedCall } from "./connectors.js";
 import { ConnectorError, describeWrite, exchangeCode, firebaseWebConfig, monbaseProjects, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
 import { codeServicesNote, wantsGithubPush, type CodeServices } from "./codeServices.js";
+import { boostSystem, cleanBoost, isAdRequest, type BoostTask } from "./promptBoost.js";
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
@@ -465,6 +466,18 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
  * Genera y guarda la respuesta de la IA para una conversación que termina en un mensaje del usuario.
  * Se usa desde el chat y al devolver un chat a la IA.
  */
+/** Post procesado: un modelo Mon rápido mejora el prompt (en inglés, más claro) antes de crear la imagen o el video. Si tarda o falla, se usa el original. */
+async function boostPrompt(prompt: string, task: BoostTask): Promise<{ prompt: string; boosted: boolean }> {
+  try {
+    const r = await Promise.race([
+      runRoutes({ model: DEFAULT_MODEL, maxTokens: 260, temperature: 0.4, messages: [{ role: "system", content: boostSystem(task, isAdRequest(prompt)) }, { role: "user", content: prompt.slice(0, 1500) }] }),
+      new Promise<null>(res => setTimeout(() => res(null), 9000))
+    ]);
+    if (!r) return { prompt: cleanBoost("", prompt, task), boosted: false };
+    const out = cleanBoost(r.answer, prompt, task);
+    return { prompt: out, boosted: out !== prompt };
+  } catch { return { prompt: cleanBoost("", prompt, task), boosted: false }; }
+}
 /** Une lo que ya estaba escrito con la continuación (sin palabras pegadas ni repetidas). */
 function joinContinuation(prev: string, next: string): string {
   const n = next.replace(/^\s+/, "");
@@ -1107,7 +1120,9 @@ export const mediaStart = onCall({ timeoutSeconds: 60 }, async request => {
   });
   try {
     const vertical = request.data?.vertical === true;
-    const started = await startOnChain(steps, 0, kind, mode, prompt, vertical, videoUrl, isAdmin);
+    // Post procesado: el modelo de video recibe una descripción mejorada en inglés (más cinematográfica; de marca si es un anuncio).
+    const sent = kind === "video" && mode === "create" && request.data?.raw !== true ? (await boostPrompt(prompt, "video")).prompt : prompt;
+    const started = await startOnChain(steps, 0, kind, mode, sent, vertical, videoUrl, isAdmin);
     // El data URI no se guarda (es grande): si el principal falla después, el respaldo solo aplica a videos con enlace.
     const job: Record<string, unknown> = { uid, kind, mode, prompt, vertical, status: "running", createdAt: FieldValue.serverTimestamp(), ...started,
       ...(videoUrl && !videoUrl.startsWith("data:") ? { videoUrl } : {}), ...(sourceJob ? { sourceJob } : {}) };
@@ -1313,10 +1328,17 @@ Cómo dirigir:
 - El protagonista debe verse grande y claro, moviéndose (caminar, saltar, volar, girar). Si lo que pide no está en el kit (un dragón, un barco, una persona…), dibújalo tú con curvas, degradados y sombreado, en el mismo estilo, y anímalo.
 - Pinta el cuadro COMPLETO cada vez (empieza por K.sky o un fondo). No guardes estado entre cuadros: todo depende de t. Escala todo con W y H para que sirva en horizontal y vertical.
 - No uses fetch, import, document, window, eval, setTimeout ni imágenes externas (solo las de img). Comprueba que cada función del kit que uses exista con ese nombre exacto.`;
+/** Para anuncios y videos de marca: dirección de arte de comercial profesional. */
+const AD_DIRECTION = `
+
+Este video es un ANUNCIO o video de MARCA: dirígelo como un comercial profesional de una marca grande, no como una caricatura.
+- Estructura: gancho visual en el primer segundo, 1 o 2 tomas que muestren el producto, servicio o beneficio como protagonista, y un cierre limpio (end card) con el nombre de la marca o el mensaje en el centro con K.title, sobre un fondo sobrio.
+- Estética: paleta corta y elegante de 2 o 3 colores de marca, mucho espacio vacío, degradados suaves, luz de estudio con K.glow, movimientos de cámara lentos y precisos (K.camera con zoom 1 a 1.08), transiciones con K.shots y fundidos. Nada de colores chillones, emojis ni efectos exagerados.
+- Texto: frases cortas (2 a 5 palabras), grandes, bien alineadas y con tiempo para leerse; solo el texto que la persona pidió o el nombre de su marca.`;
 const MUSIC_INSTRUMENTS = ["piano", "epiano", "guitar", "eguitar", "bass", "strings", "violin", "cello", "pizzicato", "marimba", "vibraphone", "harp", "flute", "trumpet", "sax", "brass", "choir", "pad", "organ", "accordion", "bell", "synth", "timpani", "drums"];
 const MUSIC_GUIDE = `Instrumentos disponibles (todos suenan a instrumentos reales grabados): piano, epiano (piano eléctrico), guitar (guitarra acústica), eguitar (guitarra eléctrica limpia), bass (bajo eléctrico), strings (orquesta de cuerdas), violin, cello, pizzicato (cuerdas pellizcadas), marimba, vibraphone, harp (arpa), flute (flauta), trumpet (trompeta), sax (saxofón), brass (sección de metales), choir (coro), pad (fondo suave), organ (órgano), accordion (acordeón), bell (campanitas), synth (sintetizador moderno), timpani (timbales de orquesta), drums (batería).
 En "drums" usa 36 bombo, 38 caja, 37 aro, 39 palmada, 42 platillo cerrado, 46 platillo abierto, 49 crash, 51 ride, 41 43 45 47 48 50 toms, 54 pandereta, 70 maracas.
-Elige instrumentos que encajen con el género: marimba guatemalteca con marimba, bass y algo de percusión; cumbia con accordion, guitar, bass, drums (maracas 70 y güiro); pop con piano o eguitar, bass, drums, synth; épico o de película con strings, brass, choir, timpani y cello; balada con piano, strings y guitar; jazz con piano, bass, sax, trumpet y drums con ride; relajante con pad, harp, epiano y flute; navidad con bell, strings, choir y piano. No hagas música de 8 bits ni de videojuego antiguo salvo que lo pidan.
+Elige instrumentos que encajen con el género: marimba guatemalteca con marimba, bass y algo de percusión; cumbia con accordion, guitar, bass, drums (maracas 70 y güiro); pop con piano o eguitar, bass, drums, synth; épico o de película con strings, brass, choir, timpani y cello; balada con piano, strings y guitar; jazz con piano, bass, sax, trumpet y drums con ride; relajante con pad, harp, epiano y flute; navidad con bell, strings, choir y piano. No hagas música de 8 bits ni de videojuego antiguo salvo que lo pidan, y no uses synth salvo que pidan música electrónica: prefiere instrumentos acústicos y orquestales.
 Toca como músico: acordes con voces en registro medio (MIDI 48 a 72), bajo en registro grave (MIDI 28 a 48), melodía en registro medio-alto (MIDI 60 a 86), intensidades variadas (0.5 a 0.95) para que suene humano, notas largas en cuerdas, coro, pad y metales.`;
 const MUSIC_SYSTEM = `Eres el compositor de Mon Música. Respondes SOLO con un objeto JSON válido, sin explicación ni bloques de código, con esta forma:
 {"title":"nombre corto","bpm":número entre 60 y 170,"bars":número de compases de 4/4 entre 12 y 32,"tracks":[{"instrument":"uno de los instrumentos disponibles","volume":0.1 a 1,"loop":beats que dura el patrón (4, 8 o 16) o 0 si no se repite,"notes":[[inicio_en_beats,duración_en_beats,nota_midi,intensidad_0_a_1],...]}]}
@@ -1433,9 +1455,13 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
       new Promise<string>(res => setTimeout(() => res(""), 35000))
     ]) : "";
     const refs = refsPrompt(kind, { images: keptImages, photos, fileName, fileText });
+    // Post procesado: un modelo Mon mejora la descripción (más clara y cinematográfica) antes de dirigir la escena.
+    const isAd = kind === "video" && isAdRequest(`${prompt} ${fileText}`);
+    const boosted = kind === "video" && !repairError && !previous && request.data?.raw !== true ? await boostPrompt(prompt, "video") : { prompt: "", boosted: false };
     const ask = repairError ? `Esta animación FALLA al ejecutarse: «${repairError}».\n${previous}\n\nCorrígela para que funcione sin errores y se vea completa, manteniendo la misma escena (${prompt}). Revisa que cada función del kit K que uses exista con ese nombre exacto y que no uses variables sin definir.${refs}` : (kind === "video"
       ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
-      : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`)) + refs;
+      : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`)) + refs
+      + (boosted.boosted ? `\n\nDescripción mejorada para dirigir la escena (respeta lo que pidió la persona): ${boosted.prompt}` : "") + (isAd ? AD_DIRECTION : "");
     const voiceNote = kind === "video" && request.data?.voice === true && !repairError ? "\n\nEn este video alguien habla (la voz se agrega aparte): si es un personaje, muéstralo de frente y bien visible, con un gesto o movimiento mientras habla. No escribas texto ni subtítulos en la escena: la app los pone." : "";
     const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask + voiceNote }];
     const run = () => runRoutes(routeOpts(messages, Math.min(8000, Math.max(3000, access.limits.maxOutputTokens))));
@@ -1448,7 +1474,7 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
       new Promise<{ error: string }>(res => setTimeout(() => res({ error: "La voz tardó demasiado; el video salió sin voz." }), 60000))
     ]) : Promise.resolve(null);
     const soundP = kind === "video" && !repairError ? Promise.race([
-      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}${withVoice ? "\nHabrá voces hablando encima: la música debe ser suave y dejar espacio a la voz (sin melodías fuertes ni coro)." : ""}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
+      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}${isAd ? "\nEs un anuncio de marca: música de comercial moderno y elegante (por ejemplo piano, cuerdas, bajo y batería suave, o guitarra y percusión ligera), que crezca hacia el cierre. Nada de synth ni sonidos de videojuego." : ""}${withVoice ? "\nHabrá voces hablando encima: la música debe ser suave y dejar espacio a la voz (sin melodías fuertes ni coro)." : ""}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
       new Promise<null>(res => setTimeout(() => res(null), 40000))
     ]) : Promise.resolve(null);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -2128,7 +2154,8 @@ export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => 
   if (requestedImageModel === PICTURE_EDIT_MODEL && !source) throw new HttpsError("failed-precondition", "Mon-2.4-Picture-Edit necesita una foto adjunta para transformarla.", { kind: "image_required" });
   if (source && requestedImageModel !== PICTURE_EDIT_MODEL) throw new HttpsError("failed-precondition", "Para transformar una foto, selecciona Mon-2.4-Picture-Edit.", { kind: "image_model_mismatch" });
   if (sticker && requestedImageModel === PICTURE_EDIT_MODEL) throw new HttpsError("invalid-argument", "Mon Stickys usa el modelo de generación de imágenes.");
-  const strength = Math.min(0.9, Math.max(0.2, Number(request.data?.strength ?? 0.6) || 0.6));
+  // Ediciones más fieles a la foto original por defecto (antes 0.6).
+  const strength = Math.min(0.9, Math.max(0.2, Number(request.data?.strength ?? 0.45) || 0.45));
   // Selección (máscara PNG en blanco y negro): solo se cambia la zona pintada.
   const mask = source && request.data?.mask ? readImage(request.data.mask) : "";
   const guidance = cleanPrompt(icfg.images.promptGuidance);
@@ -2159,9 +2186,11 @@ export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => 
   let image: string; let engine: string; let fallback = false;
   const task: ImageTask = source ? (mask ? "inpaint" : "edit") : "create";
   const settings = await imageSettings();
+  // Post procesado del prompt (la persona puede apagarlo con raw:true). Las stickers conservan su estilo fijo.
+  const boost = request.data?.raw === true ? { prompt: finalPrompt, boosted: false } : sticker ? { prompt: `${(await boostPrompt(guidedPrompt, "create")).prompt}, die-cut sticker design, bold clean outline, flat colors, centered single subject, isolated on a plain pure white background, no text, no shadow`, boosted: true } : await boostPrompt(finalPrompt, task);
   try {
     const b64 = (d: string) => Buffer.from(d.slice(d.indexOf(",") + 1), "base64");
-    const r = await runImageChain(settings.chains[task], task, { prompt: finalPrompt, image: source ? b64(source) : undefined, mask: mask ? b64(mask) : undefined, strength }, cf,
+    const r = await runImageChain(settings.chains[task], task, { prompt: boost.prompt, image: source ? b64(source) : undefined, mask: mask ? b64(mask) : undefined, strength }, cf,
       { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 120_000, perAttemptMs: 35_000, gemini: gem });
     image = r.image; engine = r.model; fallback = r.attempts.length > 1;
     await recordImageAttempts(r.attempts);
@@ -2182,7 +2211,7 @@ export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => 
     if (attempts.length && attempts.every(a => a.status === 413)) throw new HttpsError("internal", "La imagen salió demasiado grande para guardarla.", { kind: "image_too_big" });
     throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: attempts.length ? attempts.map(a => `cloudflare ${a.model.split("/").pop()}: ${a.status ? `HTTP ${a.status}${a.code ? ` código ${a.code}` : ""}` : a.error ?? "red"}`) : ["cloudflare: sin respuesta"] });
   }
-  const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, image, model: requestedImageModel, engine, ...(fallback ? { fallback: true } : {}), ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), createdAt: Timestamp.now() });
+  const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, ...(boost.boosted ? { boostedPrompt: boost.prompt.slice(0, 1500) } : {}), image, model: requestedImageModel, engine, ...(fallback ? { fallback: true } : {}), ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), createdAt: Timestamp.now() });
   let chatId: string | undefined;
   if (!sticker && request.data?.attachToChat === true) {
     const requestedChatId = str(request.data?.chatId, 100);

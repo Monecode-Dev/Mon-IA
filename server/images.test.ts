@@ -70,7 +70,7 @@ describe("requestBody", () => {
     const create = Object.fromEntries(flux2Form("create", { prompt: "p" }).entries());
     expect(create).toEqual({ prompt: "p", width: "512", height: "512" });
     const edit = flux2Form("edit", { prompt: "ponle sombrero", image: JPEG_384x512 });
-    expect(edit.get("prompt")).toBe("Edit this photo: ponle sombrero");
+    expect(edit.get("prompt")).toBe("Edit this photo: ponle sombrero Keep the same subject, identity, pose, composition, colors, lighting and background; change only what is asked.");
     expect((edit.get("input_image_0") as Blob).type).toBe("image/jpeg");
     expect([edit.get("width"), edit.get("height")]).toEqual(["384", "512"]);
     const inpaint = flux2Form("inpaint", { prompt: "gafas", image: JPEG_384x512, mask: new Uint8Array([9]) });
@@ -122,7 +122,7 @@ describe("runImageChain", () => {
     expect(r.attempts[1].error).toMatch(/\(código 5028\): error 5028 del modelo/);
     const flux = calls.find(c => c.model === EDIT_MODEL)!;
     expect(flux.multipart).toBe(true); expect(flux.headers["Content-Type"]).toBeUndefined();
-    expect(flux.body).toMatchObject({ prompt: "Edit this photo: x", input_image_0: "archivo:image/jpeg", width: "384", height: "512" });
+    expect(flux.body).toMatchObject({ prompt: "Edit this photo: x Keep the same subject, identity, pose, composition, colors, lighting and background; change only what is asked.", input_image_0: "archivo:image/jpeg", width: "384", height: "512" });
   });
   it("si todos responden 400 se informa como texto rechazado", async () => {
     fakeCloudflare({ [IMAGE_MODEL]: 400, [SDXL]: 400 });

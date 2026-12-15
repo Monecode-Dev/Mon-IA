@@ -124,9 +124,10 @@ export function flux2Form(task: ImageTask, input: ImageInput): FormData {
   }
   if (!input.image) throw new ProviderError(0, "fatal", "Falta la foto para transformarla.");
   const size = imageSize(input.image) ?? { width: 512, height: 512 };
+  const keep = /Keep the same/i.test(input.prompt) ? "" : " Keep the same subject, identity, pose, composition, colors, lighting and background; change only what is asked.";
   const prompt = task === "inpaint"
     ? `Edit this photo: ${input.prompt}. Keep everything else in the photo exactly the same.`
-    : `Edit this photo: ${input.prompt}`;
+    : `Edit this photo: ${input.prompt}${keep}`;
   form.append("prompt", prompt);
   form.append("input_image_0", new Blob([new Uint8Array(input.image)], { type: sniffMime(input.image, "image/jpeg") }), "foto");
   form.append("width", String(fit16(size.width))); form.append("height", String(fit16(size.height)));
