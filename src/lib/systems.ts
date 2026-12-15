@@ -47,7 +47,7 @@ export function mergeFeatures(raw: unknown): Features {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<Features> & { rules?: Record<string, Partial<FeatureRule>> };
   const rules = {} as Record<FeatureId, FeatureRule>;
   for (const id of FEATURE_IDS) {
-    const x = r.rules?.[id] ?? {}; const d = DEFAULT_FEATURES.rules[id];
+    const x: Partial<FeatureRule> = r.rules?.[id] ?? {}; const d = DEFAULT_FEATURES.rules[id];
     rules[id] = { on: typeof x.on === "boolean" ? x.on : d.on, plan: PLAN_ORDER.includes(x.plan as PlanName) ? x.plan as PlanName : d.plan, adminOnly: x.adminOnly === true };
   }
   return { rules, searchModel: typeof r.searchModel === "string" && r.searchModel ? r.searchModel : DEFAULT_FEATURES.searchModel,
