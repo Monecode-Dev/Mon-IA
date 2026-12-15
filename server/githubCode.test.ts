@@ -1,6 +1,6 @@
 // Mon Code ↔ GitHub con la API de GitHub simulada.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BRANCH_RE, GithubError, commitFiles, createRepo, diffFiles, isTextPath, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
+import { BRANCH_RE, GithubError, commitFiles, createRepo, diffFiles, emptyRepoNamed, isTextPath, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
 
 afterEach(() => vi.unstubAllGlobals());
 type Call = { method: string; path: string; body?: Record<string, unknown>; auth: string };
@@ -116,5 +116,43 @@ describe("crear repositorio", () => {
     await expect(createRepo("tok", "mi app", true, "")).rejects.toThrow("Nombre inválido");
     fakeGithub({ "POST /user/repos": new Response(JSON.stringify({ message: "Repository creation failed.", errors: [{ message: "name already exists on this account" }] }), { status: 422 }) });
     await expect(createRepo("tok", "mi-app", true, "")).rejects.toThrow("Ya tienes un repositorio con ese nombre");
+  });
+});
+
+describe("repositorio recién creado (vacío)", () => {
+  const empty = new Response(JSON.stringify({ message: "Git Repository is empty." }), { status: 409 });
+  it("sube el proyecto aunque GitHub diga que el repositorio está vacío (409)", async () => {
+    let created = false;
+    const calls = fakeGithub({
+      "GET /repos/ana/nuevo/git/ref/heads/main": () => created ? { object: { sha: "c1" } } : empty.clone(),
+      "GET /repos/ana/nuevo": { default_branch: "main", size: 0 },
+      "PUT /repos/ana/nuevo/contents/index.html": () => { created = true; return { commit: { sha: "c1" } }; },
+      "GET /repos/ana/nuevo/git/commits/c1": { tree: { sha: "t1" } },
+      "POST /repos/ana/nuevo/git/trees": { sha: "t2" },
+      "POST /repos/ana/nuevo/git/commits": { sha: "c2" },
+      "PATCH /repos/ana/nuevo/git/refs/heads/main": { object: { sha: "c2" } }
+    });
+    const r = await commitFiles("tok", "ana/nuevo", "main", "Primer commit", { "index.html": "<h1>Hola</h1>", "app.js": "1" }, []);
+    expect(r.sha).toBe("c2");
+    expect(calls.find(c => c.method === "PUT")!.body).toMatchObject({ branch: "main", content: b64("<h1>Hola</h1>") });
+  });
+  it("con un solo archivo devuelve el commit inicial", async () => {
+    let created = false;
+    fakeGithub({
+      "GET /repos/ana/uno/git/ref/heads/main": () => created ? { object: { sha: "c9" } } : empty.clone(),
+      "GET /repos/ana/uno": { default_branch: "main", size: 0 },
+      "PUT /repos/ana/uno/contents/index.html": () => { created = true; return {}; }
+    });
+    expect(await commitFiles("tok", "ana/uno", "main", "x", { "index.html": "a" }, [])).toMatchObject({ sha: "c9", branch: "main" });
+  });
+  it("reconoce un repositorio vacío con ese nombre para reutilizarlo", async () => {
+    fakeGithub({ "GET /user": { login: "ana" }, "GET /repos/ana/nuevo": { full_name: "ana/nuevo", default_branch: "main", private: true }, "GET /repos/ana/nuevo/git/ref/heads/main": empty.clone() });
+    expect(await emptyRepoNamed("tok", "nuevo")).toMatchObject({ full: "ana/nuevo", branch: "main" });
+    fakeGithub({ "GET /user": { login: "ana" }, "GET /repos/ana/app": { full_name: "ana/app", default_branch: "main" }, "GET /repos/ana/app/git/ref/heads/main": { object: { sha: "c1" } } });
+    expect(await emptyRepoNamed("tok", "app")).toBeNull();
+  });
+  it("explica el permiso que falta y cita a GitHub", async () => {
+    fakeGithub({ "GET /user/repos": new Response(JSON.stringify({ message: "Resource not accessible by personal access token" }), { status: 403 }) });
+    await expect(listRepos("tok")).rejects.toThrow("Resource not accessible");
   });
 });

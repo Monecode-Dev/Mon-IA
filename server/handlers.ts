@@ -19,7 +19,7 @@ import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstNam
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { geminiImageModels } from "./geminiImages.js";
-import { BRANCH_RE, REPO_RE, GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
+import { BRANCH_RE, REPO_RE, GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, emptyRepoNamed, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
@@ -3884,12 +3884,25 @@ export const codeGithub = onCall({ timeoutSeconds: 120 }, async request => {
       return r;
     }
     if (op === "create") {
-      const repo = await createRepo(token, str(request.data?.name, 100), request.data?.private !== false, str(request.data?.description, 300));
-      await audit("code_github_create", uid, { repo: repo.full });
+      const name = str(request.data?.name, 100);
       const files = cleanFiles(request.data?.files);
+      let repo: Awaited<ReturnType<typeof createRepo>>;
+      try { repo = await createRepo(token, name, request.data?.private !== false, str(request.data?.description, 300)); }
+      catch (e) {
+        // Si ya existe y está vacío (un intento anterior que no llegó a subir), se usa ese mismo.
+        const reuse = e instanceof GithubError && e.status === 422 && Object.keys(files).length ? await emptyRepoNamed(token, name).catch(() => null) : null;
+        if (!reuse) throw e instanceof GithubError && e.status === 422 && /Ya tienes/.test(e.message) ? new GithubError("Ya tienes un repositorio con ese nombre. Ábrelo en «Abrir repositorio» o elige otro nombre.", 422) : e;
+        repo = reuse;
+      }
+      await audit("code_github_create", uid, { repo: repo.full });
       if (!Object.keys(files).length) return { repo, sha: "" };
-      const c = await commitFiles(token, repo.full, repo.branch, "Primer commit desde Mon Code", files, []);
-      return { repo, sha: c.sha };
+      try {
+        const c = await commitFiles(token, repo.full, repo.branch, "Primer commit desde Mon Code", files, []);
+        return { repo, sha: c.sha };
+      } catch (e) {
+        if (e instanceof GithubError) throw new GithubError(`Creé ${repo.full}, pero no pude subir los archivos: ${e.message}`, e.status, e.auth);
+        throw e;
+      }
     }
   } catch (e) { return fail(e); }
   throw new HttpsError("invalid-argument", "Operación inválida.");

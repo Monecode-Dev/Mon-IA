@@ -29,26 +29,36 @@ export function safeRepoPath(p: unknown): string | null {
 const BINARY = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|mp[34]|mov|avi|webm|wav|ogg|flac|zip|gz|tgz|rar|7z|tar|pdf|docx?|xlsx?|pptx?|exe|dll|so|dylib|bin|class|jar|wasm|woff2?|ttf|otf|eot|lock)$/i;
 export const isTextPath = (p: string) => !BINARY.test(p) && !/(^|\/)(node_modules|dist|build|\.next|vendor|\.venv|__pycache__)\//.test(p);
 
+const sleep = (ms: number) => new Promise(res => setTimeout(res, ms));
+/** GitHub tarda un instante en tener listo un repositorio recién creado: reintenta los 404 un par de veces. */
+async function ghRetry(token: string, path: string, init: { method?: string; body?: unknown } = {}, tries = 3): Promise<unknown> {
+  for (let i = 0; ; i++) {
+    try { return await gh(token, path, init); }
+    catch (e) { if (!(e instanceof GithubError) || (e.status !== 404 && e.status !== 403) || i >= tries - 1) throw e; await sleep(1200 * (i + 1)); }
+  }
+}
+
 async function gh(token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
   let r: Response;
   try {
     r = await fetch(`${API}${path}`, {
       method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": UA, ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined, signal: AbortSignal.timeout(20_000), redirect: "error"
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined, signal: AbortSignal.timeout(20_000), redirect: "follow"
     });
   } catch { throw new GithubError("GitHub no respondió. Inténtalo de nuevo en un momento."); }
   const text = await r.text();
   let j: unknown = {}; try { j = text ? JSON.parse(text) : {}; } catch { j = {}; }
   if (r.ok) return j;
-  const msg = String((j as { message?: unknown }).message ?? "");
-  if (r.status === 401) throw new GithubError("GitHub rechazó tu token. Vuelve a conectarlo en Conectores.", 401, true);
-  if (r.status === 403 && /rate limit/i.test(msg)) throw new GithubError("GitHub pide esperar un momento (demasiadas solicitudes).", 429);
-  if (r.status === 403 || (r.status === 404 && init.method && init.method !== "GET")) throw new GithubError("Tu token de GitHub no tiene permiso para esto. En GitHub dale «Contents: Read and write» (y «Administration: Read and write» para crear repositorios), o crea uno nuevo y reconéctalo en Conectores.", 403);
-  if (r.status === 404) throw new GithubError("No encontré ese repositorio o rama (o tu token no tiene acceso a él).", 404);
-  if (r.status === 409) throw new GithubError("El repositorio está vacío o cambió mientras guardabas. Inténtalo de nuevo.", 409);
-  if (r.status === 422) throw new GithubError(/already exists|name already/i.test(text) ? "Ya tienes un repositorio con ese nombre." : `GitHub no aceptó el cambio${msg ? `: ${msg.slice(0, 120)}` : "."}`, 422);
-  throw new GithubError(`GitHub respondió con un error (${r.status}).`, r.status);
+  const msg = String((j as { message?: unknown }).message ?? "").replace(/\s+/g, " ").trim();
+  const said = msg ? ` (GitHub dice: «${msg.slice(0, 140)}»)` : "";
+  if (r.status === 401) throw new GithubError("GitHub rechazó tu token: venció o lo borraron. Crea uno nuevo y vuelve a conectarlo en Conectores.", 401, true);
+  if ((r.status === 403 || r.status === 429) && (/rate limit|secondary/i.test(msg) || r.headers.get("x-ratelimit-remaining") === "0")) throw new GithubError("GitHub pide esperar un momento (demasiadas solicitudes). Inténtalo en un minuto.", 429);
+  if (r.status === 403 || (r.status === 404 && init.method && init.method !== "GET")) throw new GithubError(`Tu token de GitHub no tiene permiso para esto${said}. En GitHub, edita el token: en «Repository access» elige «All repositories» y en permisos da «Contents: Read and write» (y «Administration: Read and write» para crear repositorios). Luego vuelve a conectarlo en Conectores.`, 403);
+  if (r.status === 404) throw new GithubError("No encontré ese repositorio o rama, o tu token no tiene acceso a él (en el token, «Repository access» debe incluir ese repositorio).", 404);
+  if (r.status === 409) throw new GithubError(/empty/i.test(msg) ? "El repositorio está vacío." : `El repositorio cambió mientras guardabas. Inténtalo de nuevo.${said}`, 409);
+  if (r.status === 422) throw new GithubError(/already exists|name already/i.test(text) ? "Ya tienes un repositorio con ese nombre." : `GitHub no aceptó el cambio${said || "."}`, 422);
+  throw new GithubError(`GitHub respondió con un error (${r.status})${said}.`, r.status);
 }
 const o = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
@@ -118,9 +128,13 @@ export async function commitFiles(token: string, repo: string, branch: string, m
   let parent = ""; let isNew = false;
   try { parent = String(o(o(await gh(token, `/repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`)).object).sha ?? ""); }
   catch (e) {
-    if (!(e instanceof GithubError) || e.status !== 404) throw e;
-    const info = o(await gh(token, `/repos/${repo}`));
-    try { parent = String(o(o(await gh(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(String(info.default_branch ?? "main"))}`)).object).sha ?? ""); }
+    if (!(e instanceof GithubError) || (e.status !== 404 && e.status !== 409)) throw e;
+  }
+  // Un repositorio recién creado (vacío) responde 409 «Git Repository is empty»: se guarda con un primer commit.
+  if (!parent) {
+    const info = o(await ghRetry(token, `/repos/${repo}`));
+    const def = String(info.default_branch ?? "main");
+    if (def !== branch) try { parent = String(o(o(await gh(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(def)}`)).object).sha ?? ""); }
     catch (e2) { if (!(e2 instanceof GithubError) || (e2.status !== 404 && e2.status !== 409)) throw e2; }
     isNew = true;
   }
@@ -128,10 +142,10 @@ export async function commitFiles(token: string, repo: string, branch: string, m
   if (!parent) {
     // Repositorio vacío: GitHub no deja crear árboles sin un primer commit; se crea uno con la API de contenidos.
     const first = Object.keys(upserts)[0] ?? "README.md";
-    await gh(token, `/repos/${repo}/contents/${first.split("/").map(encodeURIComponent).join("/")}`, { method: "PUT", body: { message: msg, content: Buffer.from(upserts[first] ?? "").toString("base64"), branch } });
+    await ghRetry(token, `/repos/${repo}/contents/${first.split("/").map(encodeURIComponent).join("/")}`, { method: "PUT", body: { message: msg, content: Buffer.from(upserts[first] ?? "").toString("base64"), branch } });
     const rest = { ...upserts }; delete rest[first];
     if (!Object.keys(rest).length && !deletes.length) {
-      const ref = o(o(await gh(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`)).object);
+      const ref = o(o(await ghRetry(token, `/repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`)).object);
       return { sha: String(ref.sha ?? ""), url: `https://github.com/${repo}/tree/${branch}`, branch };
     }
     return commitFiles(token, repo, branch, msg, rest, deletes);
@@ -153,4 +167,17 @@ export async function createRepo(token: string, name: string, priv: boolean, des
   if (!NAME_RE.test(name) || /^\.+$/.test(name)) throw new GithubError("Nombre inválido: usa letras, números, guiones o puntos (sin espacios).");
   const r = o(await gh(token, "/user/repos", { body: { name, private: priv, description: description.replace(/[\u0000-\u001f]/g, " ").slice(0, 300), auto_init: false } }));
   return { full: String(r.full_name ?? ""), private: r.private === true, branch: String(r.default_branch ?? "main"), description: String(r.description ?? ""), updatedAt: String(r.pushed_at ?? ""), canPush: true };
+}
+
+/** Repositorio de la persona con ese nombre, si existe y está vacío (por ejemplo, uno que se creó y no se llegó a subir). */
+export async function emptyRepoNamed(token: string, name: string): Promise<RepoInfo | null> {
+  if (!NAME_RE.test(name)) return null;
+  const login = String(o(await gh(token, "/user")).login ?? "");
+  if (!login) return null;
+  let r: Record<string, unknown>;
+  try { r = o(await gh(token, `/repos/${login}/${name}`)); } catch (e) { if (e instanceof GithubError && e.status === 404) return null; throw e; }
+  const branch = String(r.default_branch ?? "main");
+  try { await gh(token, `/repos/${login}/${name}/git/ref/heads/${encodeURIComponent(branch)}`); return null; }
+  catch (e) { if (!(e instanceof GithubError) || (e.status !== 409 && e.status !== 404)) throw e; }
+  return { full: String(r.full_name ?? `${login}/${name}`), private: r.private === true, branch, description: String(r.description ?? ""), updatedAt: String(r.pushed_at ?? ""), canPush: o(r.permissions).push !== false };
 }
