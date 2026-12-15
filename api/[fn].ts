@@ -82,6 +82,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return res.end(img.body);
     } catch (e) { console.error(name, e); return send(res, 500, { error: "internal" }); }
   }
+  // Cron diario de Vercel: corre las rutinas de Mon Duet de todas las personas. Solo con el secreto CRON_SECRET.
+  if (req.method === "GET" && name === "cronRoutines") {
+    const secret = process.env.CRON_SECRET ?? "";
+    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return send(res, 401, { error: "unauthorized" });
+    try { return send(res, 200, { ran: await handlers.runAllRoutines(Date.now()) }); }
+    catch (e) { console.error("cronRoutines", e); return send(res, 500, { error: "internal" }); }
+  }
   // Vuelta de «Conectar» (OAuth): guarda la conexión y regresa a Conectores.
   if (req.method === "GET" && name === "connectorCallback") {
     let to = "/?tab=connectors&conector=error";
@@ -139,7 +146,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
   if (req.method !== "POST") return send(res, 405, errorBody(new HttpsError("invalid-argument", "Usa POST.")));
   const fn = Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "connectorCallback" || name === "pubFileMeta" || name === "pubChunk") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
+  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "connectorCallback" || name === "pubFileMeta" || name === "pubChunk" || name === "runAllRoutines") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
 
   let request: CallableRequest;
   try {

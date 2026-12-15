@@ -93,6 +93,9 @@
       ]
     }
   ],
+  "crons": [
+    { "path": "/api/cronRoutines", "schedule": "0 13 * * *" }
+  ],
   "functions": {
     "api/**/*.ts": {
       "maxDuration": 300

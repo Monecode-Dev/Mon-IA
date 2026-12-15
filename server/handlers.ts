@@ -38,6 +38,12 @@ import { boostSystem, cleanBoost, isAdRequest, type BoostTask } from "./promptBo
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
+import { FEATURE_IDS, FEATURE_LABEL, canUse, featureMessage, normalizeFeatures, type FeatureId, type FeaturesConfig } from "./features.js";
+import { MEMORY_MAX_ITEMS, applyMemoryTags, cleanMemText, memoryAllowed, memoryContext, newMemId, normalizeMemory, stripMemoryTags, type MemoryChanges, type MemoryState } from "./memory.js";
+import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, normalizeGraph, pickGraphNodes, stepInput, stepSystem, type Flow, type Graph } from "./graphflow.js";
+import { ROUTINES_MAX, ROUTINES_PROMPT, ROUTINE_TAG, afterRun, cleanTime, dueRoutines, firstRun, normalizeRoutines, parseRoutineTag, routineId, stripRoutineTags, type Routine } from "./routines.js";
+import { parseGrounded, searchRequest, sourcesContext, type SearchResult } from "./search.js";
+import { SPACES_PER_USER, SPACE_MAX_MEMBERS, SPACE_MSG_MAX, callsMon, fillTemplate, inviteCode, normalizeExtensions, spaceSystem, validCode, type Extension, type SpaceMember } from "./ecosystem.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
 
 // Credenciales: en Vercel, la variable FIREBASE_SERVICE_ACCOUNT guarda el JSON de la cuenta de servicio.
@@ -522,6 +528,12 @@ async function generateReply(opts: {
   learns?: { ids: string[]; context: string; coop: boolean; routedFrom?: string };
   /** La respuesta anterior se cortó: la IA sigue desde donde quedó y se completa ese mismo mensaje. */
   continuePartial?: { id: string; text: string };
+  /** Contexto extra (Mon Memoria, mapa de conocimiento, fuentes, rutinas, Mon Ligero). */
+  extraContext?: string;
+  /** Antes de guardar: aplica marcas (memoria, rutinas) y devuelve el texto limpio y campos para el mensaje. */
+  postProcess?: (answer: string) => Promise<{ answer: string; fields?: Record<string, unknown> }>;
+  /** Campos que se guardan con la respuesta (historial de pasos, fuentes). */
+  fields?: () => Record<string, unknown>;
 }): Promise<ReplyResult> {
   const { chatRef, model, limits, nowMs } = opts;
   const effort = opts.effort ?? DEFAULT_EFFORT;
@@ -557,11 +569,13 @@ async function generateReply(opts: {
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
     firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
     canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
-  }), modelInstruction(model), await customModelNote(model).catch(() => ""), opts.learns?.context ?? "", opts.learns?.coop ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? ""].filter(Boolean).join("\n\n");
+  }), modelInstruction(model), await customModelNote(model).catch(() => ""), opts.learns?.context ?? "", opts.learns?.coop ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? "", opts.extraContext ?? ""].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
+    let ppFields: Record<string, unknown> = {};
+    if (opts.postProcess) { const pp = await opts.postProcess(r.answer).catch(e => { console.error("Marcas no aplicadas", e); return { answer: stripMemoryTags(stripRoutineTags(r.answer)), fields: {} }; }); r.answer = pp.answer; ppFields = pp.fields ?? {}; }
     // Las fotos que la IA no colocó en el texto se muestran al final con su nombre, solo si preguntaban por el aspecto.
     const unplaced = APPEARANCE.test(latestUser) ? (know.kbImages ?? []).filter(i => !r.answer.includes(i.url)).map(({ url, name, caption }) => ({ url, name, caption })) : [];
     // Mon Duet: aplica sus marcas (pendientes, memoria) y guarda el texto sin ellas.
@@ -581,7 +595,7 @@ async function generateReply(opts: {
       return { messageId: ref.id, provider: r.provider, model: r.modelId };
     }
     const learnFields = opts.learns?.ids.length ? { learns: opts.learns.ids, ...(opts.learns.routedFrom && opts.learns.routedFrom !== r.monModel ? { routedFrom: opts.learns.routedFrom } : {}) } : {};
-    const saved = await messages.add({ ...learnFields, role: "assistant", content: r.answer, ...duetExtra, ...connectorActions, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
+    const saved = await messages.add({ ...learnFields, ...ppFields, ...(opts.fields?.() ?? {}), role: "assistant", content: r.answer, ...duetExtra, ...connectorActions, ...(unplaced.length ? { kbImages: unplaced } : {}), provider: r.provider, model: r.modelId, monModel: r.monModel, ...(r.monModel !== model ? { fallbackFrom: model } : {}), effort, createdAt: Timestamp.now() });
     return { messageId: saved.id, provider: r.provider, model: r.modelId };
   } catch (e) {
     if (e instanceof PartialAnswer && opts.continuePartial) {
@@ -589,7 +603,7 @@ async function generateReply(opts: {
       throw new HttpsError("unavailable", "La respuesta se volvió a cortar. Quedó guardado lo que alcanzó a escribir; puedes pulsar «Continuar» otra vez.", { kind: "partial", messageId: opts.continuePartial.id });
     }
     if (e instanceof PartialAnswer) {
-      const m = await messages.add({ role: "assistant", content: opts.duet ? stripDuetTags(e.answer) : e.answer, partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
+      const m = await messages.add({ ...(opts.fields?.() ?? {}), role: "assistant", content: stripMemoryTags(stripRoutineTags(opts.duet ? stripDuetTags(e.answer) : e.answer)), partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
       throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Puedes regenerarla.", { kind: "partial", messageId: m.id });
     }
     throw e;
@@ -625,6 +639,13 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const limits = limitedGuest ? { ...access.limits, maxInputChars: Math.min(access.limits.maxInputChars, 4000) } : access.limits;
   const effort: Effort = isEffort(data.effort) ? data.effort : DEFAULT_EFFORT;
   if (!effortsForPlan(limitedGuest ? "free" : access.plan).includes(effort)) throw new HttpsError("permission-denied", `El esfuerzo «${effort}» necesita el plan ${minPlanForEffort(effort) === "max" ? "Max" : "Pro"} o superior.`, { kind: "plan_required" });
+
+  // Mon Sources: se revisa antes de guardar nada (la búsqueda web puede costar y viene apagada).
+  if (data.sources === true) {
+    const fc = canUse(await featuresCfg(), "sources", access.plan, request.auth?.token.admin === true);
+    if (limitedGuest) throw new HttpsError("unauthenticated", "Inicia sesión para buscar con fuentes.", { kind: "login_required" });
+    if (!fc.ok) throw new HttpsError("permission-denied", featureMessage("sources", fc), { kind: fc.reason === "plan" ? "plan_required" : "feature_off" });
+  }
 
   // Preparar la conversación
   let chatRef: FirebaseFirestore.DocumentReference;
@@ -795,10 +816,79 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       }
     }
     const connectors = !guest && !isDuet && (action === "send" || action === "edit") ? await connectorsForChat(uid, text, model, fallbackModels, tz, nowMs, st => response?.sendChunk({ status: st })) : undefined;
-    const reply = await generateReply({
-      chatRef, model: replyModel, limits, displayName: u.displayName, nowMs, effort, agent, duet, connectors, learns, continuePartial, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
-      onDelta: delta => response?.sendChunk({ delta }), onStatus: st => response?.sendChunk({ status: st })
-    });
+    // ───── Grandes sistemas: memoria, mapa de conocimiento, fuentes, rutinas, segundo plano e historial de pasos ─────
+    const isAdminReq = request.auth?.token.admin === true;
+    const feats = await featuresCfg();
+    const allowed = (id: FeatureId) => !limitedGuest && canUse(feats, id, access.plan, isAdminReq).ok;
+    const steps: { t: string; ms: number }[] = [];
+    const stepsOn = feats.rules.steps.on || isAdminReq;
+    const step = (t: string) => { if (stepsOn && t && steps[steps.length - 1]?.t !== t && steps.length < 30) steps.push({ t: t.slice(0, 120), ms: Date.now() - nowMs }); };
+    step(action === "send" ? "Leyó tu mensaje" : action === "edit" ? "Leyó tu mensaje editado" : action === "continue" ? "Retomó la respuesta que se cortó" : "Preparó otra respuesta");
+    if (learns?.ids.length) step(`Activó Monlearns (${learns.ids.length})`);
+    if (replyModel !== model) step(`El Smart Router eligió ${replyModel}`);
+    if (connectors?.context) step("Revisó tus conectores");
+    const extra: string[] = [];
+    let memState: MemoryState | null = null;
+    if (!guest && !isDuet && allowed("memory")) {
+      memState = await loadMemory(uid).catch(() => null);
+      if (memState?.enabled) { extra.push(memoryContext(memState)); if (memState.items.length) step(`Revisó tu memoria (${memState.items.length} recuerdos)`); }
+    }
+    if (!guest && text && allowed("graph")) {
+      const g = await loadGraph(uid).catch(() => null);
+      const picked = g?.useInChat ? pickGraphNodes(g, text) : [];
+      if (picked.length) { extra.push(graphContext(picked)); step(`Consultó tu mapa de conocimiento (${picked.length} notas)`); void bump("graph"); }
+    }
+    let found: SearchResult | null = null;
+    if (data.sources === true && text && (action === "send" || action === "edit")) {
+      response?.sendChunk({ status: "Buscando en la web" }); step("Buscó en la web");
+      found = await webSearch(text, "sources", feats).catch(e => { console.error("Mon Sources", e instanceof Error ? e.message : e); return null; });
+      if (found?.text) { extra.push(sourcesContext(found)); step(`Encontró ${found.sources.length} fuentes`); void bump("sources"); }
+      else step("La búsqueda web no respondió: contestó sin fuentes");
+    }
+    if (isDuet && allowed("routines")) extra.push(ROUTINES_PROMPT);
+    if (data.lite === true) extra.push("## Modo Mon Ligero\nLa persona usa internet lento o un teléfono sencillo: responde corto y directo, sin tablas grandes, sin diagramas ni hojitas y sin artefactos, salvo que los pida.");
+    const postProcess = async (answer: string) => {
+      const fields: Record<string, unknown> = {};
+      let out = answer;
+      if (memState?.enabled && /\[\[\s*(memoria|olvidar-memoria)\s*:/i.test(out)) {
+        const ch = await updateMemoryFromAnswer(uid, out, Date.now());
+        if (ch.added.length || ch.removed.length) { fields.memoryChanges = ch; step(ch.added.length ? `Guardó ${ch.added.length} recuerdo(s) en tu memoria` : "Olvidó lo que pediste"); void bump("memory"); }
+      }
+      out = stripMemoryTags(out);
+      if (isDuet && allowed("routines") && /\[\[\s*rutina\s*:/i.test(out)) {
+        const added = await addRoutinesFromAnswer(uid, out, tz, Date.now()).catch(e => { console.error("Rutinas", e); return [] as Routine[]; });
+        if (added.length) { fields.routinesAdded = added.map(r => ({ id: r.id, text: r.text, time: r.time, repeat: r.repeat, nextMs: r.nextMs })); step(`Creó ${added.length} rutina(s)`); void bump("routines"); }
+      }
+      out = stripRoutineTags(out);
+      step("Escribió la respuesta");
+      return { answer: out, fields };
+    };
+    // Mon Background: el progreso queda guardado en la conversación. Si la persona cierra la pestaña o cambia de apartado,
+    // el servidor sigue y al volver ve en qué va; «Detener» funciona aunque no esté conectada.
+    const bgOn = feats.rules.background.on || isAdminReq;
+    let acc = ""; let lastWrite = 0; let curStatus = "Pensando"; let stopAsked = false;
+    const writeWorking = async (force = false) => {
+      if (!bgOn) return;
+      const now = Date.now();
+      if (!force && now - lastWrite < 3000) return;
+      lastWrite = now;
+      await chatRef.set({ working: { since: nowMs, atMs: now, status: curStatus.slice(0, 80), text: stripMemoryTags(stripRoutineTags(acc)).slice(-4000) } }, { merge: true }).catch(() => undefined);
+      const s = await chatRef.get().catch(() => null);
+      if (Number(s?.get("stopReq") ?? 0) >= nowMs) stopAsked = true;
+    };
+    await writeWorking(true);
+    let reply: ReplyResult;
+    try {
+      reply = await generateReply({
+        chatRef, model: replyModel, limits: data.lite === true ? { ...limits, maxOutputTokens: Math.min(limits.maxOutputTokens, 900) } : limits, displayName: u.displayName, nowMs, effort, agent, duet, connectors, learns, continuePartial, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
+        extraContext: extra.join("\n\n"), postProcess,
+        fields: () => ({ ...(steps.length ? { steps } : {}), ...(found?.sources.length ? { sources: found.sources } : {}) }),
+        onDelta: delta => { if (stopAsked) throw new Error("detenido por la persona"); acc += delta; void writeWorking(); return response?.sendChunk({ delta }); },
+        onStatus: st => { curStatus = st; step(st); void writeWorking(true); return response?.sendChunk({ status: st }); }
+      });
+    } finally {
+      if (bgOn) await chatRef.update({ working: FieldValue.delete(), stopReq: FieldValue.delete() }).catch(() => undefined);
+    }
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model };
     if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${duetChannelName ? `#${duetChannelName} · ` : ""}${text.slice(0, 48) || (image ? "Imagen" : "Nueva conversación")}`;
     if (guest) patch.guest = true;
@@ -4109,3 +4199,577 @@ async function connectorsForChat(uid: string, text: string, model: string, fallb
   }));
   return { context: [aware, connectorContext(results, actions)].filter(Boolean).join("\n\n"), actions: actions.slice(0, 3) };
 }
+
+// ═════════════════════════ Grandes sistemas de Mon IA (v1.7) ═════════════════════════
+// Plataforma (permisos y estadísticas), Mon Memoria, Mon Background, artefactos con versiones, Mon Flow + Knowledge Graph,
+// rutinas de Mon Duet, espacios compartidos, extensiones, Mon Sources/Pulse y Mon Open Lab.
+// Todo se guarda por el servidor (sin tocar las reglas de Firestore): users/{uid}/mon/*, spaces/*, stats/*.
+
+async function featuresCfg(): Promise<FeaturesConfig> {
+  return cached("features", CACHE_MS, async () => normalizeFeatures((await db.doc("config/public").get()).data()?.features));
+}
+async function extensionsCfg(): Promise<Extension[]> {
+  return cached("extensions", CACHE_MS, async () => normalizeExtensions((await db.doc("config/public").get()).data()?.extensions));
+}
+/** Contador por día de cada función (para las estadísticas del panel). */
+async function bump(f: string, n = 1) {
+  const day = dayKey(Date.now());
+  await db.doc(`stats/features_d${day}`).set({ [f]: FieldValue.increment(n), day }, { merge: true }).catch(() => undefined);
+}
+const monDoc = (uid: string, name: string) => db.doc(`users/${uid}/mon/${name}`);
+interface Who { uid: string; u: FirebaseFirestore.DocumentData; nowMs: number; isAdmin: boolean; guest: boolean; access: ReturnType<typeof resolveAccess>; usageUid: string }
+async function who(request: CallableRequest, allowGuest = false): Promise<Who> {
+  const uid = requireAuth(request);
+  const guest = isGuest(request);
+  if (guest && !allowGuest) throw new HttpsError("unauthenticated", "Inicia sesión con Google para usar esta función.", { kind: "login_required" });
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const isAdmin = request.auth?.token.admin === true;
+  const plan = userPlanOf(u, nowMs);
+  const access = resolveAccess({ isAdmin, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  return { uid, u, nowMs, isAdmin, guest, access, usageUid: familyUsageUid(uid, u, nowMs) };
+}
+async function needFeature(id: FeatureId, w: Who): Promise<FeaturesConfig> {
+  const f = await featuresCfg();
+  const c = canUse(f, id, w.access.plan, w.isAdmin);
+  if (!c.ok) throw new HttpsError("permission-denied", featureMessage(id, c), { kind: c.reason === "plan" ? "plan_required" : "feature_off" });
+  return f;
+}
+/** Gasta n mensajes del plan (todo o nada). */
+async function charge(w: Who, n: number): Promise<() => Promise<void>> {
+  let done = 0;
+  const refund = async () => { for (let i = 0; i < done; i++) await refundUserMessage(w.uid, w.nowMs, w.usageUid).catch(() => undefined); };
+  for (let i = 0; i < n; i++) {
+    const r = await reserveUserMessage(w.uid, w.access.limits, w.nowMs, w.access.unlimited, w.usageUid);
+    if (!r.ok) { await refund(); throw new HttpsError("resource-exhausted", n > 1 ? `Esto gasta ${n} mensajes y no te quedan suficientes en tu plan hoy.` : "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null }); }
+    done++;
+  }
+  return refund;
+}
+
+// ───────── Mon Memoria ─────────
+async function loadMemory(uid: string): Promise<MemoryState> { return normalizeMemory((await monDoc(uid, "memory").get()).data()); }
+async function updateMemoryFromAnswer(uid: string, answer: string, nowMs: number): Promise<MemoryChanges> {
+  let changes: MemoryChanges = { added: [], removed: [] };
+  await db.runTransaction(async tx => {
+    const ref = monDoc(uid, "memory");
+    const r = applyMemoryTags(normalizeMemory((await tx.get(ref)).data()), answer, nowMs);
+    changes = r.changes;
+    if (changes.added.length || changes.removed.length) tx.set(ref, { enabled: r.state.enabled, items: r.state.items, updatedAt: FieldValue.serverTimestamp() });
+  });
+  return changes;
+}
+/** Ver, agregar, editar, borrar, encender o apagar la memoria. No gasta mensajes. */
+export const monMemory = onCall(async request => {
+  const w = await who(request);
+  await needFeature("memory", w);
+  const op = str(request.data?.op, 20);
+  const ref = monDoc(w.uid, "memory");
+  if (op === "get") return await loadMemory(w.uid);
+  let out: MemoryState = { enabled: true, items: [] };
+  await db.runTransaction(async tx => {
+    const st = normalizeMemory((await tx.get(ref)).data());
+    const id = str(request.data?.id, 20);
+    if (op === "add" || op === "edit") {
+      const text = cleanMemText(request.data?.text);
+      if (!memoryAllowed(text)) throw new HttpsError("invalid-argument", "Ese recuerdo no se puede guardar (muy corto o con datos privados como claves, tarjetas o salud).");
+      if (op === "add") { if (st.items.length >= MEMORY_MAX_ITEMS) throw new HttpsError("resource-exhausted", `La memoria tiene un máximo de ${MEMORY_MAX_ITEMS} recuerdos. Borra alguno primero.`); st.items.push({ id: newMemId(), text, createdMs: w.nowMs, by: "persona" }); }
+      else { const it = st.items.find(i => i.id === id); if (it) { it.text = text; it.by = "persona"; } }
+    } else if (op === "delete") st.items = st.items.filter(i => i.id !== id);
+    else if (op === "clear") st.items = [];
+    else if (op === "enable") st.enabled = request.data?.enabled !== false;
+    else throw new HttpsError("invalid-argument", "Operación inválida.");
+    tx.set(ref, { enabled: st.enabled, items: st.items, updatedAt: FieldValue.serverTimestamp() });
+    out = st;
+  });
+  return out;
+});
+
+// ───────── Mon Background ─────────
+/** «Detener»: la respuesta se corta aunque la persona ya no esté conectada (lo escrito queda guardado). */
+export const chatStop = onCall(async request => {
+  const uid = requireAuth(request);
+  const chatId = str(request.data?.chatId, 40);
+  if (!/^[A-Za-z0-9]{10,30}$/.test(chatId)) throw new HttpsError("invalid-argument", "Conversación inválida.");
+  const ref = db.doc(`users/${uid}/chats/${chatId}`);
+  const s = await ref.get();
+  if (!s.exists) throw new HttpsError("not-found", "La conversación no existe.");
+  if (s.get("working")) await ref.update({ stopReq: Date.now() });
+  return { ok: true };
+});
+
+// ───────── Artefactos: editar, guardar versiones y volver a una anterior ─────────
+const ARTIFACT_KEEP_CHARS = 600_000;
+export const chatArtifact = onCall(async request => {
+  const w = await who(request);
+  await needFeature("artifacts", w);
+  const chatId = str(request.data?.chatId, 40); const messageId = str(request.data?.messageId, 40);
+  if (!/^[A-Za-z0-9]{10,30}$/.test(chatId) || !messageId) throw new HttpsError("invalid-argument", "Mensaje inválido.");
+  const ref = db.doc(`users/${w.uid}/chats/${chatId}/messages/${messageId}`);
+  let out: { content: string; versions: number } = { content: "", versions: 0 };
+  await db.runTransaction(async tx => {
+    const m = await tx.get(ref);
+    if (!m.exists || m.get("role") !== "assistant") throw new HttpsError("not-found", "No encontré ese artefacto.");
+    const current = String(m.get("content") ?? "");
+    const versions = (Array.isArray(m.get("artifactVersions")) ? m.get("artifactVersions") : []) as { content: string; atMs: number; note?: string }[];
+    let next = current; let list = versions;
+    if (request.data?.op === "save") {
+      next = typeof request.data?.content === "string" ? request.data.content.slice(0, 400_000) : "";
+      if (next.length < 20) throw new HttpsError("invalid-argument", "El artefacto quedó vacío.");
+      if (next === current) { out = { content: current, versions: versions.length }; return; }
+      list = [...versions, { content: current, atMs: w.nowMs, note: str(request.data?.note, 80) || "Edición a mano" }];
+    } else if (request.data?.op === "restore") {
+      const i = Number(request.data?.index);
+      if (!Number.isInteger(i) || i < 0 || i >= versions.length) throw new HttpsError("invalid-argument", "Esa versión no existe.");
+      next = versions[i].content;
+      list = [...versions.slice(0, i), ...versions.slice(i + 1), { content: current, atMs: w.nowMs, note: "Antes de volver a una versión anterior" }];
+    } else throw new HttpsError("invalid-argument", "Operación inválida.");
+    // Solo se guardan las versiones que caben (Firestore permite ~1 MB por mensaje).
+    while (list.length > 10 || list.reduce((s, v) => s + v.content.length, 0) + next.length > ARTIFACT_KEEP_CHARS) { if (!list.length) break; list = list.slice(1); }
+    tx.update(ref, { content: next, artifactVersions: list, edited: true, editedAt: FieldValue.serverTimestamp() });
+    out = { content: next, versions: list.length };
+  });
+  void bump("artifacts");
+  return out;
+});
+
+// ───────── Mon Knowledge Graph ─────────
+async function loadGraph(uid: string): Promise<Graph> { return normalizeGraph((await monDoc(uid, "graph").get()).data()); }
+export const monGraph = onCall(async request => {
+  const w = await who(request);
+  await needFeature("graph", w);
+  if (request.data?.op === "save") {
+    const g = normalizeGraph(request.data?.graph);
+    await monDoc(w.uid, "graph").set({ ...g, updatedAt: FieldValue.serverTimestamp() });
+    void bump("graph");
+    return g;
+  }
+  return await loadGraph(w.uid);
+});
+
+// ───────── Mon Flow ─────────
+export const monFlows = onCall(async request => {
+  const w = await who(request);
+  await needFeature("flow", w);
+  const ref = monDoc(w.uid, "flows");
+  if (request.data?.op === "save") {
+    const flows = normalizeFlows(request.data?.flows, modelsForPlan(w.access.plan));
+    for (const f of flows) flowOrder(f); // avisa si hay un círculo antes de guardar
+    await ref.set({ flows, updatedAt: FieldValue.serverTimestamp() });
+    return { flows };
+  }
+  const d = (await ref.get()).data();
+  return { flows: normalizeFlows(d?.flows, modelsForPlan(w.access.plan)), runs: Array.isArray(d?.runs) ? d!.runs : [] };
+});
+/** Ejecuta un flujo paso a paso. Cada paso con un modelo o herramienta gasta 1 mensaje (se cobra al empezar y se devuelve lo que no se usó). */
+export const flowRun = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async (request, response) => {
+  const w = await who(request);
+  await needFeature("flow", w);
+  const ref = monDoc(w.uid, "flows");
+  const d = (await ref.get()).data();
+  const flows = normalizeFlows(d?.flows, modelsForPlan(w.access.plan));
+  const flow = flows.find(f => f.id === str(request.data?.flowId, 30));
+  if (!flow) throw new HttpsError("not-found", "Ese flujo no existe. Guárdalo primero.");
+  let order: Flow["nodes"];
+  try { order = flowOrder(flow); } catch (e) { throw new HttpsError("invalid-argument", (e as Error).message); }
+  const n = aiSteps(flow);
+  if (!n) throw new HttpsError("invalid-argument", "El flujo no tiene pasos con IA. Agrega un paso de modelo o de herramienta.");
+  if (n > FLOW_MAX_AI_STEPS) throw new HttpsError("invalid-argument", `Un flujo puede tener hasta ${FLOW_MAX_AI_STEPS} pasos con IA.`);
+  const input = str(request.data?.input, w.access.limits.maxInputChars) || order.find(x => x.type === "entrada")?.text || "";
+  if (!input) throw new HttpsError("invalid-argument", "Escribe el texto de entrada del flujo.");
+  const refund = await charge(w, n);
+  const graph = flow.nodes.some(x => x.type === "conocimiento") ? await loadGraph(w.uid).catch(() => null) : null;
+  const outputs: Record<string, string> = {}; const steps: { t: string; ms: number }[] = []; let used = 0;
+  const t0 = Date.now();
+  try {
+    for (const node of order) {
+      const name = node.label || { entrada: "Entrada", modelo: "Modelo", herramienta: node.tool, conocimiento: "Conocimiento", salida: "Salida" }[node.type];
+      if (node.type === "entrada") { outputs[node.id] = node.text || input; steps.push({ t: `Entrada: «${name}»`, ms: Date.now() - t0 }); continue; }
+      const got = stepInput(flow, node, outputs, input);
+      if (node.type === "conocimiento") {
+        const gn = graph?.nodes.find(x => x.id === node.nodeRef);
+        outputs[node.id] = gn ? `${got}\n\n### Nota «${gn.title}»\n${gn.text}` : got;
+        steps.push({ t: gn ? `Agregó la nota «${gn.title}»` : "No encontró la nota del mapa", ms: Date.now() - t0 });
+        continue;
+      }
+      if (node.type === "salida") { outputs[node.id] = got; steps.push({ t: `Salida: «${name}»`, ms: Date.now() - t0 }); continue; }
+      await response?.sendChunk({ status: `Paso ${used + 1} de ${n}: ${name}` });
+      const r = await runRoutes({ model: node.model || DEFAULT_MODEL, maxTokens: Math.min(1600, w.access.limits.maxOutputTokens), fallbackModels: modelsForPlan(w.access.plan),
+        messages: [{ role: "system", content: stepSystem(node) }, { role: "user", content: got.slice(0, 24000) }] });
+      used++;
+      outputs[node.id] = r.answer;
+      steps.push({ t: `${name} con ${r.monModel}`, ms: Date.now() - t0 });
+      await response?.sendChunk({ step: { id: node.id, text: r.answer.slice(0, 600) } });
+    }
+  } catch (e) {
+    // Se devuelven los mensajes de los pasos que no alcanzaron a correr.
+    for (let i = used; i < n; i++) await refundUserMessage(w.uid, w.nowMs, w.usageUid).catch(() => undefined);
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError("unavailable", `El flujo se detuvo en el paso ${used + 1}: los modelos Mon no respondieron. No se cobraron los pasos que faltaban.`, { kind: "flow_failed", outputs });
+  }
+  void refund; // todo se usó
+  const sinks = order.filter(x => x.type === "salida");
+  const last = sinks.length ? sinks.map(x => outputs[x.id]).join("\n\n") : outputs[order[order.length - 1].id] ?? "";
+  const run = { flowId: flow.id, name: flow.name, atMs: w.nowMs, input: input.slice(0, 300), result: last.slice(0, 3000), steps };
+  const runs = [run, ...(Array.isArray(d?.runs) ? d!.runs : [])].slice(0, 10);
+  await ref.set({ runs }, { merge: true });
+  void bump("flow");
+  return { outputs, result: last, steps };
+});
+
+// ───────── Mon Rutinas (dentro de Mon Duet) ─────────
+const routinesRef = (uid: string) => db.doc(`users/${uid}/duet/routines`);
+async function saveRoutines(uid: string, items: Routine[], tx?: FirebaseFirestore.Transaction) {
+  const next = items.filter(r => r.enabled).reduce((m, r) => Math.min(m, r.nextMs || Infinity), Infinity);
+  const data = { items, updatedAt: FieldValue.serverTimestamp() };
+  const idx = Number.isFinite(next) ? { nextMs: next, updatedAt: FieldValue.serverTimestamp() } : null;
+  if (tx) { tx.set(routinesRef(uid), data); if (idx) tx.set(db.doc(`routineIndex/${uid}`), idx); else tx.delete(db.doc(`routineIndex/${uid}`)); }
+  else { await routinesRef(uid).set(data); if (idx) await db.doc(`routineIndex/${uid}`).set(idx); else await db.doc(`routineIndex/${uid}`).delete().catch(() => undefined); }
+}
+async function addRoutinesFromAnswer(uid: string, answer: string, tz: string, nowMs: number): Promise<Routine[]> {
+  const added: Routine[] = [];
+  await db.runTransaction(async tx => {
+    const items = normalizeRoutines((await tx.get(routinesRef(uid))).data()?.items);
+    for (const m of answer.matchAll(ROUTINE_TAG)) {
+      const r = parseRoutineTag(m[1], tz, nowMs);
+      if (!r || items.length >= ROUTINES_MAX || items.some(x => x.text.toLowerCase() === r.text.toLowerCase())) continue;
+      items.push(r); added.push(r);
+    }
+    if (added.length) await saveRoutines(uid, items, tx);
+  });
+  return added;
+}
+/** Corre una rutina: deja la respuesta de Mon Duet en la conversación de esa rutina. */
+async function runRoutine(uid: string, r: Routine, nowMs: number): Promise<{ chatId: string } | null> {
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) return null;
+  const isAdmin = await getAuth().getUser(uid).then(x => x.customClaims?.admin === true).catch(() => false);
+  const plan = userPlanOf(u, nowMs);
+  const access = resolveAccess({ isAdmin, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  const feats = await featuresCfg();
+  if (!canUse(feats, "routines", access.plan, isAdmin).ok || PLAN_ORDER.indexOf(access.plan) < PLAN_ORDER.indexOf("pro")) return null;
+  const usageUid = familyUsageUid(uid, u, nowMs);
+  const reserved = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+  if (!reserved.ok) return null;
+  const chatId = r.lastChatId ?? randomUUID().replace(/-/g, "").slice(0, 20);
+  const chatRef = db.doc(`users/${uid}/chats/${chatId}`);
+  try {
+    const agent = builtInAgent(MON_DUET_ID)!;
+    if (!(await chatRef.get()).exists) await chatRef.set({ title: `${agent.emoji} Rutina · ${r.text.slice(0, 40)}`, model: DEFAULT_MODEL, agentId: MON_DUET_ID, agentName: agent.name, agentEmoji: agent.emoji, routineId: r.id, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    await chatRef.collection("messages").add({ role: "user", content: `Rutina programada (${r.time}): ${r.text}`, routine: true, createdAt: Timestamp.now() });
+    const st = await loadDuet(uid).catch(() => ({ tasks: [], facts: [], channels: [] }));
+    const fallbackModels = modelsForPlan(access.plan);
+    await generateReply({ chatRef, model: fallbackModels.includes("Mon-7.5") ? "Mon-7.5" : DEFAULT_MODEL, limits: access.limits, displayName: u.displayName, nowMs, agent, fallbackModels,
+      duet: { uid, tz: r.tz, context: `${duetContext(st, nowMs, r.tz)}\n\nEsta conversación la abrió una RUTINA programada por la persona; ella no está escribiendo ahora. Haz la tarea de la rutina y entrégala lista para leer. No crees otra rutina.` },
+      fields: () => ({ steps: [{ t: `Rutina de las ${r.time}`, ms: 0 }, { t: "Mon Duet hizo la tarea sola", ms: Date.now() - nowMs }] }) });
+    await chatRef.update({ updatedAt: FieldValue.serverTimestamp(), routineUnread: true });
+    void bump("routines");
+    return { chatId };
+  } catch (e) {
+    console.error("Rutina falló", uid, r.id, e instanceof Error ? e.message : e);
+    await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
+    return null;
+  }
+}
+/** Toma las rutinas que tocan (las marca antes, para que el cron y la app no las corran dos veces) y las corre. */
+async function runDueRoutines(uid: string, nowMs: number, max = 3): Promise<{ id: string; text: string; chatId: string }[]> {
+  let due: Routine[] = [];
+  await db.runTransaction(async tx => {
+    const items = normalizeRoutines((await tx.get(routinesRef(uid))).data()?.items);
+    due = dueRoutines(items, nowMs).slice(0, max).map(r => ({ ...r }));
+    if (!due.length) return;
+    for (const r of items) if (due.some(d => d.id === r.id)) { r.lastRunMs = nowMs; r.nextMs = afterRun(r, nowMs); }
+    await saveRoutines(uid, items, tx);
+  });
+  const ran: { id: string; text: string; chatId: string }[] = [];
+  for (const r of due) {
+    const res = await runRoutine(uid, r, nowMs);
+    if (res) {
+      ran.push({ id: r.id, text: r.text, chatId: res.chatId });
+      await db.runTransaction(async tx => { const items = normalizeRoutines((await tx.get(routinesRef(uid))).data()?.items); const x = items.find(i => i.id === r.id); if (x) { x.lastChatId = res.chatId; await saveRoutines(uid, items, tx); } }).catch(() => undefined);
+    }
+  }
+  return ran;
+}
+export const duetRoutines = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async request => {
+  const w = await who(request);
+  await needFeature("routines", w);
+  const op = str(request.data?.op, 20); const id = str(request.data?.id, 20);
+  if (op === "tick") return { ran: await runDueRoutines(w.uid, Date.now(), 2) };
+  if (op === "run") {
+    const items = normalizeRoutines((await routinesRef(w.uid).get()).data()?.items);
+    const r = items.find(x => x.id === id); if (!r) throw new HttpsError("not-found", "Esa rutina ya no existe.");
+    const res = await runRoutine(w.uid, r, Date.now());
+    if (!res) throw new HttpsError("resource-exhausted", "No se pudo correr la rutina ahora (revisa tus mensajes del día o tu plan).");
+    if (!r.lastChatId) { r.lastChatId = res.chatId; await saveRoutines(w.uid, items); }
+    return { chatId: res.chatId, items };
+  }
+  let out: Routine[] = [];
+  await db.runTransaction(async tx => {
+    const items = normalizeRoutines((await tx.get(routinesRef(w.uid))).data()?.items);
+    if (op === "toggle") { const r = items.find(x => x.id === id); if (r) { r.enabled = !r.enabled; if (r.enabled) r.nextMs = firstRun(r.time, r.repeat, r.tz, w.nowMs); } }
+    else if (op === "delete") items.splice(items.findIndex(x => x.id === id) >>> 0, items.some(x => x.id === id) ? 1 : 0);
+    else if (op === "add" || op === "edit") {
+      const text = str(request.data?.text, 300); const time = cleanTime(request.data?.time);
+      const repeat = ["daily", "weekdays", "weekly", "monthly"].includes(String(request.data?.repeat)) ? String(request.data.repeat) as Routine["repeat"] : "daily";
+      const tz = validTz(request.data?.tz);
+      if (!text || !time) throw new HttpsError("invalid-argument", "Escribe qué hará la rutina y a qué hora (por ejemplo 07:30).");
+      if (op === "add") { if (items.length >= ROUTINES_MAX) throw new HttpsError("resource-exhausted", `Puedes tener hasta ${ROUTINES_MAX} rutinas.`); items.push({ id: routineId(), text, time, repeat, tz, enabled: true, nextMs: firstRun(time, repeat, tz, w.nowMs), createdMs: w.nowMs }); }
+      else { const r = items.find(x => x.id === id); if (r) Object.assign(r, { text, time, repeat, tz, nextMs: firstRun(time, repeat, tz, w.nowMs) }); }
+    } else if (op !== "list") throw new HttpsError("invalid-argument", "Operación inválida.");
+    if (op !== "list") await saveRoutines(w.uid, items, tx);
+    out = items;
+  });
+  return { items: out };
+});
+/** Cron diario de Vercel: corre las rutinas pendientes de todas las personas (aunque nadie tenga la app abierta). */
+export async function runAllRoutines(nowMs: number): Promise<number> {
+  const snap = await db.collection("routineIndex").where("nextMs", "<=", nowMs).limit(40).get();
+  let count = 0;
+  for (const d of snap.docs) {
+    if (Date.now() - nowMs > 240_000) break; // deja margen antes de los 300 s
+    count += (await runDueRoutines(d.id, Date.now(), 3).catch(() => [])).length;
+  }
+  return count;
+}
+
+// ───────── Espacios compartidos ─────────
+const spaceRef = (id: string) => db.doc(`spaces/${id}`);
+function spaceOf(id: string, d: FirebaseFirestore.DocumentData) {
+  const members = (Array.isArray(d.members) ? d.members : []) as SpaceMember[];
+  return { id, name: String(d.name ?? "Espacio"), owner: String(d.owner ?? ""), code: String(d.code ?? ""), members, monOn: d.monOn !== false, updatedMs: tsMs(d.updatedAt) ?? 0 };
+}
+async function mySpace(uid: string, id: string) {
+  if (!/^[A-Za-z0-9]{10,30}$/.test(id)) throw new HttpsError("invalid-argument", "Espacio inválido.");
+  const s = await spaceRef(id).get();
+  if (!s.exists) throw new HttpsError("not-found", "Ese espacio ya no existe.");
+  const sp = spaceOf(id, s.data()!);
+  if (!sp.members.some(m => m.uid === uid)) throw new HttpsError("permission-denied", "No eres parte de este espacio. Pide el código de invitación.");
+  return sp;
+}
+export const spaces = onCall(async request => {
+  const w = await who(request);
+  await needFeature("spaces", w);
+  const op = str(request.data?.op, 20); const id = str(request.data?.id, 40);
+  const myName = str(w.u.displayName, 60) || "Persona";
+  if (op === "list") {
+    const snap = await db.collection("spaces").where("memberUids", "array-contains", w.uid).limit(SPACES_PER_USER).get();
+    return { spaces: snap.docs.map(d => { const s = spaceOf(d.id, d.data()); return { ...s, code: s.owner === w.uid ? s.code : "" }; }).sort((a, b) => b.updatedMs - a.updatedMs) };
+  }
+  if (op === "create") {
+    const name = str(request.data?.name, 50) || "Espacio de trabajo";
+    const mine = await db.collection("spaces").where("memberUids", "array-contains", w.uid).count().get();
+    if (mine.data().count >= SPACES_PER_USER) throw new HttpsError("resource-exhausted", `Puedes estar en hasta ${SPACES_PER_USER} espacios.`);
+    const ref = db.collection("spaces").doc();
+    await ref.set({ name, owner: w.uid, code: inviteCode(), members: [{ uid: w.uid, name: myName, role: "dueño" }], memberUids: [w.uid], monOn: true, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    void bump("spaces");
+    return { id: ref.id };
+  }
+  if (op === "join") {
+    const code = str(request.data?.code, 12).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!validCode(code)) throw new HttpsError("invalid-argument", "El código tiene 8 letras y números. Revísalo.");
+    const found = await db.collection("spaces").where("code", "==", code).limit(1).get();
+    if (found.empty) throw new HttpsError("not-found", "No hay ningún espacio con ese código.");
+    const ref = found.docs[0].ref;
+    await db.runTransaction(async tx => {
+      const s = spaceOf(ref.id, (await tx.get(ref)).data()!);
+      if (s.members.some(m => m.uid === w.uid)) return;
+      if (s.members.length >= SPACE_MAX_MEMBERS) throw new HttpsError("resource-exhausted", `El espacio ya tiene ${SPACE_MAX_MEMBERS} personas.`);
+      tx.update(ref, { members: [...s.members, { uid: w.uid, name: myName, role: "miembro" }], memberUids: FieldValue.arrayUnion(w.uid), updatedAt: FieldValue.serverTimestamp() });
+      tx.set(ref.collection("messages").doc(), { role: "system", content: `${myName} entró al espacio.`, createdAt: Timestamp.now() });
+    });
+    return { id: ref.id };
+  }
+  const sp = await mySpace(w.uid, id);
+  if (op === "get") {
+    const since = Number(request.data?.sinceMs) || 0;
+    const q = since ? spaceRef(id).collection("messages").where("createdAt", ">", Timestamp.fromMillis(since)).orderBy("createdAt", "asc").limit(100)
+      : spaceRef(id).collection("messages").orderBy("createdAt", "desc").limit(80);
+    const docs = (await q.get()).docs;
+    const msgs = (since ? docs : docs.reverse()).map(d => ({ id: d.id, role: String(d.get("role")), uid: String(d.get("uid") ?? ""), name: String(d.get("name") ?? ""), content: String(d.get("content") ?? ""), monModel: d.get("monModel") ?? "", atMs: tsMs(d.get("createdAt")) ?? 0 }));
+    return { space: { ...sp, code: sp.owner === w.uid ? sp.code : "" }, messages: msgs, me: w.uid, working: !!(await spaceRef(id).get()).get("working") };
+  }
+  if (op === "leave") {
+    const rest = sp.members.filter(m => m.uid !== w.uid);
+    if (!rest.length) { await db.recursiveDelete(spaceRef(id)); return { ok: true }; }
+    const owner = sp.owner === w.uid ? rest[0].uid : sp.owner;
+    await spaceRef(id).update({ members: rest.map(m => (m.uid === owner ? { ...m, role: "dueño" } : m)), memberUids: rest.map(m => m.uid), owner, updatedAt: FieldValue.serverTimestamp() });
+    await spaceRef(id).collection("messages").add({ role: "system", content: `${myName} salió del espacio.`, createdAt: Timestamp.now() });
+    return { ok: true };
+  }
+  if (sp.owner !== w.uid && !w.isAdmin) throw new HttpsError("permission-denied", "Solo quien creó el espacio puede cambiar eso.");
+  if (op === "rename") { await spaceRef(id).update({ name: str(request.data?.name, 50) || sp.name }); return { ok: true }; }
+  if (op === "newCode") { const code = inviteCode(); await spaceRef(id).update({ code }); return { code }; }
+  if (op === "mon") { await spaceRef(id).update({ monOn: request.data?.on !== false }); return { ok: true }; }
+  if (op === "kick") {
+    const target = str(request.data?.uid, 128); if (target === w.uid) throw new HttpsError("invalid-argument", "No puedes sacarte a ti mismo; usa «Salir».");
+    await spaceRef(id).update({ members: sp.members.filter(m => m.uid !== target), memberUids: FieldValue.arrayRemove(target) });
+    return { ok: true };
+  }
+  if (op === "delete") { await db.recursiveDelete(spaceRef(id)); return { ok: true }; }
+  throw new HttpsError("invalid-argument", "Operación inválida.");
+});
+/** Mensaje en un espacio. Si lo piden con @mon (o el botón «Preguntar a Mon»), Mon responde y se cobra 1 mensaje a quien lo pidió. */
+export const spaceSend = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async (request, response) => {
+  const w = await who(request);
+  await needFeature("spaces", w);
+  const id = str(request.data?.id, 40);
+  const sp = await mySpace(w.uid, id);
+  const text = str(request.data?.text, SPACE_MSG_MAX);
+  if (!text) throw new HttpsError("invalid-argument", "El mensaje está vacío.");
+  const name = sp.members.find(m => m.uid === w.uid)?.name ?? (str(w.u.displayName, 60) || "Persona");
+  const msgs = spaceRef(id).collection("messages");
+  await msgs.add({ role: "user", uid: w.uid, name, content: text, createdAt: Timestamp.now() });
+  await spaceRef(id).update({ updatedAt: FieldValue.serverTimestamp() });
+  const ask = sp.monOn && (request.data?.askMon === true || callsMon(text));
+  if (!ask) return { ok: true, mon: false };
+  const refund = await charge(w, 1);
+  await spaceRef(id).update({ working: { by: name, since: Date.now() } });
+  try {
+    const hist = (await msgs.orderBy("createdAt", "desc").limit(30).get()).docs.reverse();
+    const history: ChatMsg[] = hist.filter(d => d.get("role") !== "system").map(d => d.get("role") === "assistant"
+      ? { role: "assistant", content: String(d.get("content") ?? "") }
+      : { role: "user", content: `${d.get("name") ?? "Persona"}: ${String(d.get("content") ?? "")}` });
+    const system = [buildSystemPrompt({ model: DEFAULT_MODEL, todayIso: new Date().toISOString().slice(0, 10), firstName: "", gamesContext: "", knowledgeContext: "", imageLibraryContext: "", kbImageContext: "", canonIndex: "" }), spaceSystem(sp.name, sp.members)].join("\n\n");
+    const r = await runRoutes({ model: str(request.data?.model, 60) && modelsForPlan(w.access.plan).includes(str(request.data?.model, 60)) ? str(request.data?.model, 60) : DEFAULT_MODEL,
+      maxTokens: Math.min(1400, w.access.limits.maxOutputTokens), fallbackModels: modelsForPlan(w.access.plan), messages: [{ role: "system", content: system }, ...history],
+      onDelta: delta => response?.sendChunk({ delta }) });
+    await msgs.add({ role: "assistant", uid: "mon", name: "Mon IA", content: r.answer, monModel: r.monModel, askedBy: w.uid, createdAt: Timestamp.now() });
+    void bump("spaces");
+    return { ok: true, mon: true };
+  } catch (e) { await refund(); throw e; }
+  finally { await spaceRef(id).update({ working: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() }).catch(() => undefined); }
+});
+
+// ───────── Extensiones (tienda) ─────────
+export const extensionsList = onCall(async request => {
+  const all = await extensionsCfg();
+  const admin = request.auth?.token.admin === true && request.data?.all === true;
+  return { extensions: all.filter(e => admin || e.enabled) };
+});
+/** «/comando texto» de una extensión instalada → texto que se manda al chat (la plantilla puede ser privada). */
+export const extensionFill = onCall(async request => {
+  const w = await who(request, true);
+  const ext = (await extensionsCfg()).find(e => e.enabled && e.kind === "comando" && e.command === str(request.data?.command, 20));
+  if (!ext) throw new HttpsError("not-found", "Esa extensión no existe o está apagada.");
+  if (PLAN_ORDER.indexOf(w.guest ? "free" : w.access.plan) < PLAN_ORDER.indexOf(ext.plan)) throw new HttpsError("permission-denied", `La extensión ${ext.name} es del plan ${ext.plan}.`, { kind: "plan_required" });
+  void bump("extensions");
+  return { text: fillTemplate(ext.template, str(request.data?.text, 20000)) };
+});
+
+// ───────── Mon Sources y Mon Pulse (búsqueda web con fuentes) ─────────
+async function webSearch(question: string, mode: "sources" | "pulse", feats: FeaturesConfig): Promise<SearchResult> {
+  const key = await apiKeyFor("gemini");
+  if (!key) throw new Error("sin clave de Gemini");
+  const day = dayKey(Date.now()); const ref = db.doc(`stats/search_d${day}`);
+  const ok = await db.runTransaction(async tx => {
+    const n = Number((await tx.get(ref)).get("count") ?? 0);
+    if (n >= feats.searchPerDay) return false;
+    tx.set(ref, { count: FieldValue.increment(1), day }, { merge: true }); return true;
+  });
+  if (!ok) throw new Error("tope diario de búsquedas");
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(feats.searchModel)}:generateContent`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(45_000),
+    body: JSON.stringify(searchRequest(question.slice(0, 2000), mode, new Date().toISOString().slice(0, 10)))
+  });
+  if (!r.ok) throw new Error(`búsqueda HTTP ${r.status}`);
+  return parseGrounded(await r.json());
+}
+export const monPulse = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
+  const w = await who(request);
+  const feats = await needFeature("pulse", w);
+  const ref = monDoc(w.uid, "pulse");
+  const d = (await ref.get()).data() ?? {};
+  let topics = (Array.isArray(d.topics) ? d.topics : []).map((t: { id?: unknown; q?: unknown }) => ({ id: String(t?.id ?? ""), q: str(t?.q, 120) })).filter((t: { id: string; q: string }) => t.id && t.q).slice(0, 8) as { id: string; q: string }[];
+  const cache = (d.cache && typeof d.cache === "object" ? d.cache : {}) as Record<string, { atMs: number; text: string; sources: unknown[] }>;
+  const op = str(request.data?.op, 20);
+  if (op === "add") {
+    const q = str(request.data?.q, 120); if (!q) throw new HttpsError("invalid-argument", "Escribe el tema que quieres seguir.");
+    if (topics.length >= 8) throw new HttpsError("resource-exhausted", "Puedes seguir hasta 8 temas.");
+    topics.push({ id: newMemId(), q });
+  } else if (op === "remove") { const id = str(request.data?.id, 20); topics = topics.filter(t => t.id !== id); delete cache[id]; }
+  else if (op === "refresh") {
+    const t = topics.find(x => x.id === str(request.data?.id, 20)); if (!t) throw new HttpsError("not-found", "Ese tema ya no está.");
+    const c = cache[t.id];
+    if (c && w.nowMs - c.atMs < 60 * 60_000 && request.data?.force !== true) return { topics, cache, cached: true };
+    const refund = await charge(w, 1);
+    try {
+      const r = await webSearch(t.q, "pulse", feats);
+      if (!r.text) throw new Error("vacío");
+      cache[t.id] = { atMs: w.nowMs, text: r.text, sources: r.sources };
+      void bump("pulse");
+    } catch (e) { await refund(); throw new HttpsError("unavailable", "La búsqueda de actualidad no respondió ahora. No se gastó tu mensaje. Inténtalo en un rato.", { kind: "search_failed", detail: e instanceof Error ? e.message : "" }); }
+  } else if (op !== "get") throw new HttpsError("invalid-argument", "Operación inválida.");
+  if (op !== "get") await ref.set({ topics, cache, updatedAt: FieldValue.serverTimestamp() });
+  return { topics, cache };
+});
+
+// ───────── Mon Open Lab (comparar modelos) ─────────
+export const openLabRun = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 180 }, async request => {
+  const w = await who(request);
+  await needFeature("openLab", w);
+  const mine = modelsForPlan(w.access.plan).filter(m => !/picture/i.test(m));
+  const models = [...new Set((Array.isArray(request.data?.models) ? request.data.models : []).map((m: unknown) => str(m, 60)))].filter((m): m is string => mine.includes(m as string)).slice(0, 3) as string[];
+  if (models.length < 2) throw new HttpsError("invalid-argument", "Elige al menos 2 modelos de tu plan para comparar.");
+  const prompt = str(request.data?.prompt, Math.min(8000, w.access.limits.maxInputChars));
+  if (!prompt) throw new HttpsError("invalid-argument", "Escribe la pregunta para los modelos.");
+  const refund = await charge(w, models.length);
+  const system = "Responde en español con claridad y precisión. Si no sabes algo, dilo.";
+  const results = await Promise.all(models.map(async m => {
+    const t0 = Date.now();
+    try {
+      const r = await runRoutes({ model: m, maxTokens: Math.min(1200, w.access.limits.maxOutputTokens), messages: [{ role: "system", content: system }, { role: "user", content: prompt }] });
+      return { model: m, text: r.answer, ms: Date.now() - t0, ok: true };
+    } catch { return { model: m, text: "Este modelo no pudo responder ahora.", ms: Date.now() - t0, ok: false }; }
+  }));
+  const failed = results.filter(r => !r.ok).length;
+  for (let i = 0; i < failed; i++) await refundUserMessage(w.uid, w.nowMs, w.usageUid).catch(() => undefined);
+  if (failed === results.length) { void refund; throw new HttpsError("unavailable", "Ningún modelo respondió ahora. No se gastaron tus mensajes."); }
+  void bump("openLab");
+  return { results, cost: results.length - failed };
+});
+export const openLabVote = onCall(async request => {
+  const w = await who(request);
+  await needFeature("openLab", w);
+  const winner = str(request.data?.winner, 60);
+  const models = (Array.isArray(request.data?.models) ? request.data.models : []).map((m: unknown) => str(m, 60)).filter((m: string) => isMonModel(m)).slice(0, 3) as string[];
+  if (!models.includes(winner)) throw new HttpsError("invalid-argument", "Voto inválido.");
+  const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp() };
+  for (const m of models) patch[`games.${m.replace(/\./g, "_")}`] = FieldValue.increment(1);
+  patch[`wins.${winner.replace(/\./g, "_")}`] = FieldValue.increment(1);
+  await db.doc("stats/openLab").set({}, { merge: true });
+  await db.doc("stats/openLab").update(patch);
+  const s = (await db.doc("stats/openLab").get()).data() ?? {};
+  return { wins: s.wins ?? {}, games: s.games ?? {} };
+});
+export const openLabBoard = onCall(async request => {
+  const w = await who(request);
+  await needFeature("openLab", w);
+  const s = (await db.doc("stats/openLab").get()).data() ?? {};
+  return { wins: s.wins ?? {}, games: s.games ?? {} };
+});
+
+// ───────── Mon Platform Intelligence (panel) ─────────
+export const adminPlatformStats = onCall(async request => {
+  requireAdminClaim(request);
+  const nowMs = Date.now();
+  const days = Array.from({ length: 7 }, (_, i) => dayKey(nowMs - i * 86400_000));
+  const [users, spacesN, apps, featureDocs, today, searches] = await Promise.all([
+    db.collection("users").count().get().then(s => s.data().count).catch(() => -1),
+    db.collection("spaces").count().get().then(s => s.data().count).catch(() => -1),
+    db.collection("publishedApps").count().get().then(s => s.data().count).catch(() => -1),
+    db.getAll(...days.map(d => db.doc(`stats/features_d${d}`))),
+    db.collection("userUsage").where("day", "==", days[0]).limit(3000).get().catch(() => null),
+    db.doc(`stats/search_d${days[0]}`).get()
+  ]);
+  const todayDocs = today?.docs ?? [];
+  return {
+    users, spaces: spacesN, apps,
+    activeToday: todayDocs.filter(d => Number(d.get("messages") ?? 0) > 0).length,
+    messagesToday: todayDocs.reduce((s, d) => s + Math.max(0, Number(d.get("messages") ?? 0)), 0),
+    searchesToday: Number(searches.get("count") ?? 0),
+    features: featureDocs.map((d, i) => ({ day: days[i], counts: Object.fromEntries(Object.entries(d.data() ?? {}).filter(([k]) => k !== "day").map(([k, v]) => [k, Number(v) || 0])) })),
+    labels: FEATURE_LABEL, ids: FEATURE_IDS
+  };
+});
