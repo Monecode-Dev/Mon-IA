@@ -12,6 +12,6 @@ export function parseGameMove(raw: string): { comment: string; actions: { type: 
     if (t === "toque" || t === "click") { const cx = Number(x.x), cy = Number(x.y); return Number.isFinite(cx) && Number.isFinite(cy) ? { type: "click" as const, x: Math.max(0, Math.min(1, cx)), y: Math.max(0, Math.min(1, cy)) } : null; }
     if (t === "esperar" || t === "wait") return { type: "wait" as const, ms };
     return null;
-  }).filter((a: unknown): a is { type: "key" | "click" | "wait"; key?: string; ms?: number; x?: number; y?: number } => !!a);
+  }).filter((a): a is NonNullable<typeof a> => a !== null) as { type: "key" | "click" | "wait"; key?: string; ms?: number; x?: number; y?: number }[];
   return { comment: String(o.comentario ?? o.comment ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 220), actions };
 }
