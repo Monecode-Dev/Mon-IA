@@ -97,6 +97,8 @@ export interface CheckReport {
   logs: CheckLog[]; open?: Probe; after?: Probe; shots: { src: string; caption: string }[]; timedOut: boolean;
   /** Problemas que la revisión del código encontró sin ejecutarlo (archivos que faltan, ids, código a medias…). */
   lint?: string[];
+  /** true: no se ejecutó porque la revisión de antes de ejecutar ya encontró errores que el navegador no puede leer. */
+  precheck?: boolean;
 }
 
 /** Resume la prueba automática en texto para la IA (corto: cuida la cuota del plan gratis). */
@@ -107,6 +109,10 @@ export function describeCheck(r: CheckReport): string {
     : `${p.elements} elementos visibles${p.text ? `, texto: «${p.text.slice(0, 160)}»` : ", sin texto visible"}`
       + (p.canvases.length ? `, ${p.canvases.map(c => `lienzo ${c.w}×${c.h}${c.blank ? " (sin nada dibujado)" : ""}`).join(", ")}` : "")
       + (p.overflowX ? ", se sale a lo ancho (barra horizontal)" : "") + (p.blank ? ". LA PANTALLA SE VE VACÍA" : "");
+  if (r.precheck) return [
+    "Informe de la revisión antes de ejecutar: Mon Code NO ejecutó el proyecto porque el código tiene errores que el navegador no puede leer. Corrígelos primero:",
+    ...(r.lint ?? []).slice(0, 8).map(e => `  · ${e}`)
+  ].join("\n").slice(0, 3500);
   return [
     "Informe de la prueba automática (Mon Code ejecutó el proyecto en un navegador aislado, sin localStorage):",
     `- Al abrir: ${probe(r.open)}.`,

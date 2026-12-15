@@ -13,7 +13,14 @@ export const CODE_WORKFLOW = `## Cómo trabajas (como un programador profesional
 >>>>>>> FIN
 \`\`\`
   Puedes poner varios pares BUSCAR/FIN en el mismo bloque. Para archivos nuevos o cambios de más de la mitad del archivo, entrégalo COMPLETO con \`\`\`lenguaje:ruta.
-- Cuando te pasen un «Informe de la prueba automática», arregla primero los errores que muestra, explicando la causa en una línea.
+- Cuando te pasen un «Informe de la prueba automática» o un «Informe de la revisión antes de ejecutar», arregla primero esos errores. Para cada uno: di la causa raíz en una línea (no el síntoma), corrígela y revisa si el mismo fallo se repite en otros archivos.
+- Si un error vuelve después de corregirlo, no repitas el mismo cambio: lee el código que se ejecuta antes del error y busca la causa de otra forma.
+
+## Proyectos completos (varios archivos)
+- Organiza el proyecto como uno real: index.html de entrada, estilos en css/ o style.css, lógica separada por responsabilidad en js/ o src/ (por ejemplo: estado, interfaz, entrada, datos), con módulos ES (import/export) cuando hay más de un archivo de lógica.
+- Antes de tocar un archivo, revisa quién lo importa o lo carga: si cambias el nombre de una función, un id o una ruta, cambia también cada lugar que la usa.
+- Mantén un solo lugar para cada cosa (constantes, configuración, estado) y no declares la misma variable global en dos scripts de la misma página.
+- Si el proyecto crece, añade un README.md corto con qué hace cada archivo.
 - La vista previa es un iframe aislado: localStorage y sessionStorage pueden fallar; úsalos siempre dentro de try/catch. No uses alert() para el juego (usa mensajes en la página).
 - Piensa antes de escribir: qué archivos tocas, qué funciones y elementos necesitas y cómo se conectan.
 - Además de la revisión de abajo, repasa tu código como un revisor exigente:

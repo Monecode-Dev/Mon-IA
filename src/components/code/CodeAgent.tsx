@@ -7,7 +7,7 @@ import { ALL_MODELS, EFFORTS, effortsForPlan, modelsForPlan, type EffortId } fro
 import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
 import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } from "../../lib/codeEdits";
 import { runCheck } from "../../lib/codeCheck";
-import { lintProject, parseRequirements, reviewClean } from "../../lib/codeLint";
+import { duplicateGlobals, lintProject, parseRequirements, reviewClean, syntaxProblems } from "../../lib/codeLint";
 import { wantsAppAi } from "../../lib/appAi";
 import { FileCards, bundleHtml } from "../FileCards";
 import { notify } from "../../lib/notify";
@@ -86,6 +86,13 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   async function check(current: Record<string, string>): Promise<CheckReport | null> {
     const entry = "index.html" in current ? "index.html" : Object.keys(current).find(p => /\.html?$/.test(p));
     if (!entry) return null;
+    // Antes de ejecutar: si el código ni siquiera se puede leer (sintaxis, variables repetidas), no hace falta abrirlo.
+    setStatus("Revisando el código antes de ejecutarlo");
+    const blocking = [...syntaxProblems(current), ...duplicateGlobals(current)];
+    if (blocking.length) {
+      setStatus(`Revisé el código antes de ejecutarlo: encontré ${blocking.length} error(es) que lo romperían`);
+      return { logs: [], shots: [], timedOut: false, lint: lintProject(current), precheck: true };
+    }
     setStatus("Probando: abro la vista previa, la toco y la miro");
     const html = bundleHtml({ path: entry, content: current[entry] }, Object.entries(current).map(([path, content]) => ({ path, content })));
     const r = await runCheck(html, { mobile, signal: abort.current?.signal });
@@ -158,11 +165,18 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
         }
       }
     } else await round("Resultado", { report: report || undefined, screenshot: shot || undefined, errors }, 0);
-    // Corrección automática: hasta 2 vueltas si la prueba encontró errores o la pantalla en blanco.
-    for (let fixes = 0; lastCheck && checkFailed(lastCheck) && fixes < 2; fixes++) {
-      setStatus(`Corrigiendo lo que encontró la prueba (vuelta ${fixes + 1} de 2)`);
-      const { changes } = await round(`Corrección ${fixes + 1}`, { report, screenshot: shot }, steps.length);
+    // Depuración automática: corrige, vuelve a revisar y a probar, hasta que no queden errores.
+    // Vueltas según el esfuerzo; si una corrección deja exactamente los mismos errores, pide buscar la causa de otra forma.
+    const maxFixes = effort === "maximo" ? 4 : effort === "alto" ? 3 : 2;
+    const sig = (r: CheckReport | null) => (r ? JSON.stringify([errorsOf(r), r.lint?.filter(i => !i.startsWith("Aviso:")) ?? [], !!r.timedOut, !!r.open?.blank && !!r.after?.blank]) : "");
+    let stuck = 0;
+    for (let fixes = 0; lastCheck && checkFailed(lastCheck) && fixes < maxFixes; fixes++) {
+      setStatus(`Depurando: corrijo lo que encontró la prueba (vuelta ${fixes + 1} de ${maxFixes})`);
+      const before = sig(lastCheck);
+      const hint = stuck ? "\n\nLa corrección anterior NO resolvió estos errores. No repitas el mismo cambio: busca la causa raíz (lee el código que se ejecuta antes del error) o reescribe completa la parte afectada." : "";
+      const { changes } = await round(`Corrección ${fixes + 1}`, { report: report + hint, screenshot: shot }, steps.length);
       if (!changes.length) break;
+      if (sig(lastCheck) === before) { stuck++; if (stuck >= 2) break; } else stuck = 0;
     }
     // Revisión final, como la haría un programador con experiencia: compara el código con lo pedido y corrige
     // fallos que la prueba no ve. Con esfuerzo Medio solo en trabajos por pasos; con Alto una vuelta, con Máximo dos.
@@ -226,7 +240,10 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     const proposed = changes.filter(c => c.kind !== "eliminado").map(c => ({ path: c.path, content: c.content, lang: c.path.split(".").pop() ?? "" }));
     const merged = { ...cur }; changes.forEach(c => { if (c.kind === "eliminado") delete merged[c.path]; else merged[c.path] = c.content; });
     const warn = failed.length ? `\n\n⚠️ No pude aplicar ${failed.length} cambio(s): ${failed.slice(0, 3).join("; ")}` : "";
-    add({ role: "assistant", text: (notes || (changes.length ? "Listo. Revisa los cambios." : reply)) + warn, ...(proposed.length ? { files: proposed, project: Object.entries(merged).map(([path, content]) => ({ path, content, lang: path.split(".").pop() ?? "" })) } : {}) });
+    // Revisión antes de aplicar y ejecutar: avisa ya de los errores que romperían el proyecto.
+    const pre = changes.length ? [...syntaxProblems(merged), ...duplicateGlobals(merged)] : [];
+    const preWarn = pre.length ? `\n\n⚠️ Revisé estos cambios antes de ejecutarlos y encontré ${pre.length} error(es):\n${pre.slice(0, 3).map(p => `· ${p}`).join("\n")}` : "";
+    add({ role: "assistant", text: (notes || (changes.length ? "Listo. Revisa los cambios." : reply)) + warn + preWarn, ...(proposed.length ? { files: proposed, project: Object.entries(merged).map(([path, content]) => ({ path, content, lang: path.split(".").pop() ?? "" })) } : {}) });
     if (changes.length) setReview({ notes, changes, accepted: changes.map(c => c.path), instruction, fix }); else setStatus("Trabajo terminado");
     notify({ kind: "code", title: changes.length ? "Mon Code tiene tu código listo para revisar" : "Mon Code respondió", body: instruction.slice(0, 100), tab: "code" });
   }
