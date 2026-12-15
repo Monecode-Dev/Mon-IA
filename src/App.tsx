@@ -24,6 +24,7 @@ import { useDuetReminders } from "./lib/duetBoard";
 import type { AdminTab } from "./components/AdminPanel";
 import { MON_DUET_AGENT, MON_DUET_ID } from "./lib/monDuet";
 import { NoticeBanners, NotificationBell, Toasts, useNoticeAlerts } from "./components/Notices";
+import ModsLayer from "./components/ModsLayer";
 import { PresentationBand, PresentationScreen } from "./components/Presentation";
 import UsageOrb from "./components/UsageOrb";
 import UsagePanel from "./components/UsagePanel";
@@ -37,13 +38,14 @@ const Mon3D = lazy(() => import("./components/Mon3D"));
 const SiteAI = lazy(() => import("./components/SiteAI"));
 const Connectors = lazy(() => import("./components/Connectors"));
 const MonlearnsView = lazy(() => import("./components/Monlearns"));
+const ModsView = lazy(() => import("./components/Mods"));
 const Sandbox = lazy(() => import("./components/Sandbox"));
 const ArduinoLab = lazy(() => import("./components/ArduinoLab"));
 import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
@@ -250,7 +252,7 @@ export default function App() {
         {tab === "chat" && <ChatView uid={actor?.uid ?? null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); void loadUsage(); notify({ kind: "pics", title: "Tu imagen está lista", body: prompt.slice(0, 90), tab: "chat", onlyWhenHidden: true }); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { localStorage.setItem("mon-code-current", id); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }}         onOpenUsage={openUsage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
           sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={chats.send} onRegenerate={() => void chats.regenerate()}
           onEdit={(id, t) => void chats.edit(id, t)} onContinue={() => void chats.cont()} onFix={(aiMode === "computer" || aiMode === "phone") ? undefined : (id, t) => void chats.fix(id, t)} chatLearns={chats.chats.find(c => c.id === chats.activeId)?.learns} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
-          initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`}/>}
+          initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`} modsUid={actor && !guest ? actor.uid : null}/>}
         {tab === "code" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonCode uid={actor?.uid ?? null} plan={plan} dark={resolvedTheme === "dark"} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "pics" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonPics uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "sandbox" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Sandbox uid={actor?.uid ?? null} plan={plan} onLogin={loginOrDemo}
@@ -264,6 +266,7 @@ export default function App() {
         {tab === "model3d" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Mon3D uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/></Suspense>}
         {tab === "connectors" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Connectors signedIn={!!actor && !guest} onLogin={loginOrDemo}/></Suspense>}
         {tab === "monlearns" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonlearnsView uid={actor?.uid ?? null} signedIn={!!actor && !guest} onLogin={loginOrDemo}/></Suspense>}
+        {tab === "mods" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><ModsView uid={actor?.uid ?? null} signedIn={!!actor && !guest}/></Suspense>}
         {tab === "siteai" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><SiteAI signedIn={!!user} onLogin={loginOrDemo}/></Suspense>}
         {tab === "ads" && <AdsView user={user} guest={guest} onLogin={() => void doLogin()}/>}
         {tab === "plans" && <PlansView user={user} activePlan={plan} expires={profile?.planExpiresAt?.toMillis?.()} onLogin={() => void doLogin()} usage={usage} reloadUsage={loadUsage}/>}
@@ -273,6 +276,7 @@ export default function App() {
     {usageOpen && <UsagePanel usage={usage} summary={chats.usage} messages={chats.messages} streaming={chats.streaming} model={activeChat?.model || activeModel}
       loading={usageLoading} error={usageError} onRefresh={() => void loadUsage()} onClose={() => setUsageOpen(false)} onPlans={() => setTab("plans")}/>}
     <Toasts onOpenTab={openTab}/>
+    <ModsLayer uid={actor && !guest ? actor.uid : null}/>
     {pres.active && pres.showQrButton && !pres.showBand && !presOpen && <button className="pres-fab" onClick={() => setPresOpen(true)} aria-label="Mostrar el código QR para probar Mon IA"><QrCode size={18}/> Pruébalo</button>}
     {pres.active && presOpen && <PresentationScreen p={pres} onClose={() => setPresOpen(false)}/>}
     <Suspense fallback={null}>

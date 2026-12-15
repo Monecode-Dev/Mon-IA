@@ -21,6 +21,7 @@ import MediaAdmin from "./admin/MediaAdmin";
 import AdminSearch from "./admin/AdminSearch";
 import CustomModelsAdmin from "./admin/CustomModelsAdmin";
 import MonlearnsAdmin from "./admin/MonlearnsAdmin";
+import ModsAdmin from "./admin/ModsAdmin";
 import Operator from "./admin/Operator";
 import UsageAdmin from "./admin/Usage";
 import { call, explainError } from "../lib/api";
@@ -28,8 +29,8 @@ import { ALL_MODELS, PLANS } from "../lib/plans";
 import { STATUS_LABEL, safeUrl, splitList, toGame, useGames } from "../lib/games";
 import type { Game, GameStatus, ManualPaymentRequest, ProviderDoc, Route, UserProfile } from "../lib/types";
 
-export type AdminTab = "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "siteai" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlearns" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
-const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlearns", "Monlearns"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"], ["siteai", "IA en páginas web"]];
+export type AdminTab = "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "siteai" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlearns" | "mods" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
+const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlearns", "Monlearns"], ["mods", "Mods"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"], ["siteai", "IA en páginas web"]];
 
 export default function AdminPanel({ onClose, initialTab }: { onClose: () => void; initialTab?: AdminTab }) {
   const [tab, setTab] = useState<AdminTab>(initialTab ?? "manual");
@@ -47,7 +48,7 @@ export default function AdminPanel({ onClose, initialTab }: { onClose: () => voi
         {tab === "knowledge" && <Encyclopedia/>}
         {tab === "chats" && <Operator target={target} setTarget={setTarget} chatsOf={chatsOf} setChatsOf={setChatsOf}/>}
         {tab === "usage" && <UsageAdmin onOpenUserChats={openUserChats}/>}
-        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin onGo={setTab}/>}{tab === "monlearns" && <MonlearnsAdmin/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
+        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin onGo={setTab}/>}{tab === "monlearns" && <MonlearnsAdmin/>}{tab === "mods" && <ModsAdmin/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
       </div></div></div>;
 }
 

@@ -10,6 +10,7 @@ import ToTasks from "./ToTasks";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
 import { COMMANDS, parseCommand, suggest } from "../lib/commands";
+import { countText, expandModCommand, useMods } from "../lib/mods";
 import LearnCard from "./LearnCard";
 import { ExportMenu, FileCards } from "./FileCards";
 import type { ChatMessage, ConnectorAction, UsageSummary } from "../lib/types";
@@ -79,6 +80,8 @@ interface Props {
   /** Conversación abierta (para que el soporte la vea si la persona pide ayuda). */
   chatId?: string | null;
   onLogin: () => void; onUpgrade: () => void; initial: string;
+  /** Cuenta donde se guardan los mods (null = en este dispositivo). */
+  modsUid?: string | null;
 }
 
 export function GeneratedPic({ uid, picId }: { uid: string | null; picId: string }) {
@@ -136,9 +139,15 @@ export default function ChatView(p: Props) {
   // Monlearns: al escribir @ se sugieren los que tienes encendidos.
   const learnsHook = useMonlearns(p.signedIn && !p.localMode ? p.uid : null);
   const at = mentionAt(text);
-  const sugg = useMemo(() => at && p.signedIn && !p.localMode
-    ? learnsHook.usable.filter(l => l.handle.startsWith(at.q) || l.name.toLowerCase().includes(at.q)).map(l => ({ insert: `${text.slice(0, at.start)}@${l.handle} `, label: `@${l.handle}`, desc: `${l.name} · ${l.description}` }))
-    : suggest(text, { modelo: allowed }), [text, allowed, at?.q, at?.start, learnsHook.usable, p.signedIn, p.localMode]);
+  // Mods: comandos con / que añaden (mandan un pedido preparado a la IA) y la barra de estado.
+  const mods = useMods(p.modsUid ?? null);
+  const barOn = mods.active.some(m => m.kind === "barra");
+  const sugg = useMemo(() => {
+    if (at && p.signedIn && !p.localMode) return learnsHook.usable.filter(l => l.handle.startsWith(at.q) || l.name.toLowerCase().includes(at.q)).map(l => ({ insert: `${text.slice(0, at.start)}@${l.handle} `, label: `@${l.handle}`, desc: `${l.name} · ${l.description}` }));
+    const head = /^\/([a-zñ]*)$/i.exec(text)?.[1]?.toLowerCase();
+    const fromMods = head !== undefined ? mods.commands.filter(c => c.name.startsWith(head)).map(c => ({ label: `/${c.name} <texto>`, insert: `/${c.name} `, desc: `${c.desc} (mod: se manda a la IA)` })) : [];
+    return [...suggest(text, { modelo: allowed }), ...fromMods];
+  }, [text, allowed, at?.q, at?.start, learnsHook.usable, p.signedIn, p.localMode, mods.commands]);
   useEffect(() => setSel(0), [sugg.length]);
   function download(name: string, content: string, type: string) {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -161,6 +170,13 @@ export default function ChatView(p: Props) {
         if (p.localMode) throw new Error("/investigar necesita el modo Nube.");
         if (!p.signedIn) { p.onLogin(); return true; }
         setResearchQ(c.arg.trim()); return true;
+      }
+      const modCmd = !c.def ? mods.commands.find(x => x.name === c.name) : undefined;
+      if (modCmd) {
+        const lastReply = [...p.messages].reverse().find(m => m.role === "assistant")?.content ?? "";
+        const prompt = expandModCommand(modCmd, c.arg, lastReply);
+        void p.onSend(prompt).then(ok => { if (!ok) setText(value); });
+        return true;
       }
       if (!c.def) throw new Error(`«/${c.name}» no es un comando. Escribe /ayuda para ver la lista.`);
       if (c.name === "ayuda") { setHelp(true); return true; }
@@ -223,6 +239,7 @@ export default function ChatView(p: Props) {
         <button key={s.insert} role="option" aria-selected={i === sel} className={i === sel ? "on" : ""} onMouseDown={e => { e.preventDefault(); setText(s.insert); inputRef.current?.focus(); }}>
           <code>{s.label}</code><span>{s.desc}</span></button>)}
         <small className="cmd-hint">{at ? "↑↓ elegir · Tab o Enter para usar este Monlearn en la conversación" : "↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA"}</small></div>}
+      {barOn && (() => { const n = countText(text); return <div className="mod-bar" aria-live="off"><span>{n.words} palabra{n.words === 1 ? "" : "s"}</span><span>{n.chars} caracteres</span><span>{p.localMode ? (p.localLabel ?? "Modelo local") : p.model}</span><span>{new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span></div>; })()}
       <div className="composer-bar">
         {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
         {!p.localMode && <button className="tool" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
@@ -257,6 +274,9 @@ export default function ChatView(p: Props) {
       {(["Chat", "Ajustes", "Ir a", "Ayuda"] as const).map(g => <div key={g}><div className="model-group-title">{g}</div>
         {COMMANDS.filter(c => c.group === g).map(c => <button key={c.name} className="cmd-row" onClick={() => { setHelp(false); setText(`/${c.name}${c.args || c.argHint ? " " : ""}`); inputRef.current?.focus(); }}>
           <code>/{c.name}{c.args ? ` ${c.args.join("|")}` : c.argHint ? ` <${c.argHint}>` : ""}</code><span>{c.desc}</span></button>)}</div>)}
+      {mods.commands.length > 0 && <div><div className="model-group-title">De tus mods (estos sí se mandan a Mon IA)</div>
+        {mods.commands.map(c => <button key={c.name} className="cmd-row" onClick={() => { setHelp(false); setText(`/${c.name} `); inputRef.current?.focus(); }}>
+          <code>/{c.name} &lt;texto&gt;</code><span>{c.desc}</span></button>)}</div>}
     </div>}
     {p.usage && p.usage.level !== "ok" && !p.usage.unlimited && !p.error && <UsageNotice usage={p.usage} onPlans={p.onUpgrade}/>}
     {p.canChat && p.guest && !p.humanActive && <div className={`guest-line${p.guestLeft === 0 ? " out" : ""}`}><span>{p.guestLeft === 0 ? "Usaste tus 15 mensajes sin cuenta." : `Te quedan ${p.guestLeft ?? 15} mensajes gratis sin cuenta.`}</span>
