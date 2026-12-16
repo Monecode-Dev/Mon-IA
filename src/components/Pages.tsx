@@ -17,13 +17,41 @@ import MonLocalManager from "./MonLocalManager";
 
 const STATUS = { pending: "Pendiente de revisión", confirmed: "Confirmado", rejected: "Rechazado" } as const;
 
+/** Lo que da cada código de campaña, para explicarlo en la página (el servidor decide de verdad). */
+const LINK_PROMOS: Record<string, string> = { MONPRO7: "7 días del plan Pro", CODING: "3 días del plan Coding" };
+const LINK_KEY = "mon-pending-promo";
+/** Lee ?codigo=… de la dirección (y lo guarda para después de iniciar sesión) o el que quedó guardado. */
+function readLinkCode(): string {
+  try {
+    const u = new URL(window.location.href);
+    const fromUrl = (u.searchParams.get("codigo") ?? "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 40);
+    if (fromUrl) {
+      localStorage.setItem(LINK_KEY, JSON.stringify({ c: fromUrl, t: Date.now() }));
+      u.searchParams.delete("codigo");
+      window.history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
+      return fromUrl;
+    }
+    return pendingLinkCode();
+  } catch { return ""; }
+}
+/** El código guardado vale 1 hora: lo justo para iniciar sesión y volver. */
+export function pendingLinkCode(): string {
+  try {
+    const v = JSON.parse(localStorage.getItem(LINK_KEY) ?? "null") as { c?: string; t?: number } | null;
+    if (v?.c && typeof v.t === "number" && Date.now() - v.t < 3600000) return v.c;
+  } catch { /* nada guardado */ }
+  return "";
+}
+function clearLinkCode() { try { localStorage.removeItem(LINK_KEY); } catch { /* sin almacenamiento */ } }
+
 export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsage }: { user: User | null; activePlan: string; expires?: number; onLogin: () => void; usage?: MyUsage | null; reloadUsage?: () => void }) {
   const [reqs, setReqs] = useState<ManualPaymentRequest[]>([]);
   const [familyPlan, setFamilyPlan] = useState<"pro" | "coding" | "max">("pro");
   const [familyAccounts, setFamilyAccounts] = useState<string[]>([]);
   const [familyRef, setFamilyRef] = useState("");
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(() => readLinkCode());
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  const [autoTried, setAutoTried] = useState(false);
 
   useEffect(() => {
     if (!user || !db) return;
@@ -50,10 +78,22 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
       setMsg(`¡Solicitud del plan ${plan.name} enviada! El creador la verá en su panel. Te llegará una notificación cuando la acepte.`);
     } catch { setMsg("No se pudo enviar la solicitud. Revisa tu conexión."); } finally { setBusy(false); }
   }
-  async function redeem() {
+  async function redeem(value = code) {
     setBusy(true); setMsg("");
-    try { await call.redeemPromoCode(code); setMsg("¡Código canjeado! Tu plan ya está activo."); setCode(""); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
+    try {
+      await call.redeemPromoCode(value); clearLinkCode(); setCode(""); reloadUsage?.();
+      const promo = LINK_PROMOS[value.trim().toUpperCase()];
+      setMsg(promo ? `¡Código canjeado! Ya tienes ${promo}.` : "¡Código canjeado! Tu plan ya está activo.");
+    } catch (e) { clearLinkCode(); setMsg(explainError(e)); } finally { setBusy(false); }
   }
+  // Código que llegó por un enlace o un QR (?codigo=…): se canjea solo al iniciar sesión con Google.
+  useEffect(() => {
+    if (autoTried || !user || user.isAnonymous) return;
+    const pending = readLinkCode();
+    if (!pending) return;
+    setAutoTried(true); setCode(pending); void redeem(pending);
+  }, [user, autoTried]);
+  const linkCode = readLinkCode();
   async function requestFamily() {
     if (!user) return;
     setBusy(true); setMsg("");
@@ -68,6 +108,10 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
 
   return <section className="content-view"><h1>Planes Mon</h1>
     <p className="muted">Precios mensuales en quetzales. Plan actual: <b>{PLANS.find(p => p.id === activePlan)?.name}</b>{expires && activePlan !== "free" ? ` · vence el ${new Date(expires).toLocaleDateString("es-GT")}` : ""}.</p>
+    {linkCode && (!user || user.isAnonymous) && <div className="panel promo-link"><h3>Tienes un código: {linkCode}</h3>
+      <p className="muted">{LINK_PROMOS[linkCode] ? `Te da ${LINK_PROMOS[linkCode]}. ` : ""}Inicia sesión con Google y se canjea solo.</p>
+      <button className="primary" onClick={onLogin}>Continuar con Google</button></div>}
+    {msg && linkCode === "" && autoTried && <div className="notice">{msg}</div>}
     <div className="panel family-plan">
       <div className="family-plan-head"><span className="family-icon"><Users size={20}/></span><div><h2>Plan Familiar</h2><p className="muted tiny">Hasta 4 cuentas comparten los límites del plan que elijas.</p></div>
         <span className="badge">Un solo límite compartido</span></div>
