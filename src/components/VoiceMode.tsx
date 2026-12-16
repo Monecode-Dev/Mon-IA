@@ -75,6 +75,12 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
     return p;
   }, []);
   useEffect(() => { const f = () => setSettings(readVoice()); window.addEventListener("mon-voice", f); return () => window.removeEventListener("mon-voice", f); }, []);
+  // En la computadora, Esc cierra los ajustes o sale del modo voz.
+  const showSettingsRef = useRef(false); showSettingsRef.current = showSettings;
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => { if (e.key !== "Escape" || e.defaultPrevented) return; if (showSettingsRef.current) setShowSettings(false); else onClose(); };
+    window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f);
+  }, [onClose]);
   const session = useRef<DictationSession | null>(null);
   const alive = useRef(true);
   const spoken = useRef(""); const queue = useRef<string[]>([]); const speakingNow = useRef(false); const awaiting = useRef(false);
@@ -400,9 +406,9 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
     <div className="vm-top">
       <button className="vm-round" onClick={() => setShowSettings(s => !s)} aria-label="Ajustes de voz"><Settings2 size={20}/></button>
       <span className="vm-title">{chromeControl ? "Mon Chrome · navegador" : control ? "Mon Dive · con control" : screen ? "Mon Dive · viendo tu pantalla" : "Mon IA · modo voz"}</span>
-      <button className={`vm-round${chromeControl || chromeOpen ? " on" : ""}`} onClick={() => void toggleChrome()} disabled={chromeBusy && !chromeControl} aria-label={chromeControl ? "Detener Mon Chrome" : "Abrir Mon Chrome"} title={chromeControl ? "Detener el control de la pestaña" : "Mon Chrome: controlar una pestaña web"}><Globe size={20}/></button>
-      <button className={`vm-round${screen ? " on" : ""}`} onClick={() => void toggleDive()} aria-label={screen ? "Dejar de compartir pantalla" : "Mon Dive: compartir pantalla"} title={screen ? "Dejar de compartir pantalla" : "Mon Dive: que Mon IA vea tu pantalla"}><MonitorUp size={20}/></button>
-      <button className={`vm-round${control ? " on" : ""}`} onClick={() => void toggleControl()} disabled={ctlBusy && !control} aria-label={control ? "Parar el control del equipo" : "Dar control del ratón y teclado a Mon IA"} title={control ? "Parar el control" : "Mon Dive con control (MonLocal en Windows)"}><MousePointer2 size={20}/></button>
+      <button className={`vm-round${chromeControl || chromeOpen ? " on" : " hide-touch"}`} onClick={() => void toggleChrome()} disabled={chromeBusy && !chromeControl} aria-label={chromeControl ? "Detener Mon Chrome" : "Abrir Mon Chrome"} title={chromeControl ? "Detener el control de la pestaña" : "Mon Chrome: controlar una pestaña web"}><Globe size={20}/></button>
+      {(screen || canShareScreen()) && <button className={`vm-round${screen ? " on" : ""}`} onClick={() => void toggleDive()} aria-label={screen ? "Dejar de compartir pantalla" : "Mon Dive: compartir pantalla"} title={screen ? "Dejar de compartir pantalla" : "Mon Dive: que Mon IA vea tu pantalla"}><MonitorUp size={20}/></button>}
+      <button className={`vm-round${control ? " on" : " hide-touch"}`} onClick={() => void toggleControl()} disabled={ctlBusy && !control} aria-label={control ? "Parar el control del equipo" : "Dar control del ratón y teclado a Mon IA"} title={control ? "Parar el control" : "Mon Dive con control (MonLocal en Windows)"}><MousePointer2 size={20}/></button>
       <button className={`vm-round${settings.subtitles ? " on" : ""}`} aria-label="Subtítulos" onClick={() => { const n = { ...settings, subtitles: !settings.subtitles }; setSettings(n); localStorage.setItem("mon-voice", JSON.stringify(n)); }}><Captions size={20}/></button>
     </div>
     <div className="vm-center">
@@ -456,7 +462,7 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
     </div>
     {showSettings && <div className="vm-sheet"><div className="row between"><b>Ajustes de voz</b><button className="ghost small" onClick={() => setShowSettings(false)} aria-label="Cerrar"><X size={16}/></button></div><VoiceSettings cloudAllowed={cloudAllowed}/></div>}
     <div className="vm-bottom">
-      <div className="vm-input"><input value={typed} onChange={e => setTyped(e.target.value)} onKeyDown={e => { if (e.key === "Enter") sendTyped(); }} placeholder="Pregúntale a Mon IA…" aria-label="Escribir en lugar de hablar"/>
+      <div className="vm-input"><input value={typed} onChange={e => setTyped(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) sendTyped(); }} placeholder="Pregúntale a Mon IA…" aria-label="Escribir en lugar de hablar"/>
         {typed.trim() && <button className="ghost small" onClick={sendTyped} aria-label="Enviar"><SendHorizontal size={18}/></button>}</div>
       <button className={`vm-round${muted ? " on" : ""}`} onClick={() => { const m = !muted; setMuted(m); if (m) { session.current?.cancel(); setPhase("paused"); } }} aria-label={muted ? "Activar micrófono" : "Silenciar micrófono"}>{muted ? <MicOff size={22}/> : <Mic size={22}/>}</button>
       <button className="vm-round vm-close" onClick={onClose} aria-label="Salir del modo voz"><X size={24}/></button>

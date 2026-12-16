@@ -1648,3 +1648,9 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .to-end:hover{background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
 .to-end span{white-space:nowrap}
 .chat-view .messages{scroll-behavior:auto}
+/* Mon Code: las tres pestañas del panel (Archivos, Agente IA, Herramientas) en una sola fila. */
+.mc-side-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.mc-side-tabs button{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:6px;padding-right:6px}
+.mc-side-tabs button svg{flex-shrink:0}
+/* En los apartados de trabajo (Mon Code, Pics, terminal, Flow…) la franja de presentación no les quita espacio. */
+.main:is(.on-code,.on-pics,.on-terminal,.on-flow,.on-stickys,.on-videos,.on-music,.on-model3d,.on-spaces,.on-lab,.on-monGames,.on-sandbox,.on-arduino) :is(.pres-band,.demo-banner){display:none}

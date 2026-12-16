@@ -2,6 +2,7 @@
 // corrige) y te va mandando capturas de cómo va. También conserva el modo «revisar antes de aplicar».
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Bot, Camera, Check, CircleDashed, Loader2, Play, RotateCcw, Square, X } from "lucide-react";
+import { enterSends } from "../../lib/device";
 import { streamCall } from "../../lib/api";
 import { ALL_MODELS, EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
 import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
@@ -335,7 +336,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     <ErrorCard error={error} onClose={() => setError(null)} onRetry={resume ? () => void continueBuild() : () => void send()} compact support={{ area: "code" }}/>
     <div className="composer">
       <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="¿Qué creamos o cambiamos?" aria-label="Instrucción para el agente"
-        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>
+        onKeyDown={e => { if (enterSends(e)) { e.preventDefault(); void send(); } }}/>
       <div className="composer-bar">
         <select className="mini-select" value={model} onChange={e => setModel(e.target.value)} aria-label="Modelo">{models.map(m => <option key={m}>{m}</option>)}</select>
         <select className="mini-select" value={mode} onChange={e => setMode(e.target.value as Mode)} aria-label="Modo de trabajo"><option value="automatico">Automático</option><option value="crear">Crear</option><option value="corregir">Corregir</option><option value="explicar">Explicar</option><option value="optimizar">Optimizar</option></select>

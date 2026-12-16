@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
 import { ArrowDown, ArrowUp, AudioLines, AtSign, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { enterSends } from "../lib/device";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
@@ -320,7 +321,7 @@ export default function ChatView(p: Props) {
           if (sugg.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setSel(i => (i + (e.key === "ArrowDown" ? 1 : sugg.length - 1)) % sugg.length); return; }
           if (sugg.length && (e.key === "Tab" || (e.key === "Enter" && !parseCommand(text)?.def))) { e.preventDefault(); setText(sugg[sel].insert); return; }
           if (e.key === "Escape" && help) setHelp(false);
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+          if (enterSends(e)) { e.preventDefault(); void submit(); }
         }}/>
       {sugg.length > 0 && <div className="cmd-pop" role="listbox" aria-label="Comandos">{sugg.slice(0, 8).map((s, i) =>
         <button key={s.insert} role="option" aria-selected={i === sel} className={i === sel ? "on" : ""} onMouseDown={e => { e.preventDefault(); setText(s.insert); inputRef.current?.focus(); }}>
