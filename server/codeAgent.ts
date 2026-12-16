@@ -152,7 +152,7 @@ const GUIDES: Record<CodeLang, string> = {
   php: `PHP 8 en la línea de comandos (sin servidor web). Archivo principal: index.php; otros con require_once __DIR__ . '/archivo.php'.\n${RUNS_HERE}`,
   lua: `Lua 5.4. Archivo principal: main.lua; módulos con require("modulo").\n${RUNS_HERE}`,
   bash: `Bash. Archivo principal: script.sh con #!/usr/bin/env bash y set -euo pipefail. Nada que borre o cambie archivos fuera de la carpeta del proyecto.\n${RUNS_HERE}`,
-  swift: `Swift 5+. Archivo principal: main.swift.\n${RUNS_HERE}`,
+  swift: `Swift 5+. Archivo principal: main.swift. Este lenguaje NO se puede ejecutar en Mon Code ahora: revisa el código con mucho cuidado y explica en el README cómo ejecutarlo (swift main.swift).`,
   haskell: `Haskell (GHC). Archivo principal: Main.hs con module Main where y main :: IO ().\n${RUNS_HERE}`,
   kotlin: `Kotlin. Archivo principal: Main.kt con fun main(). Este lenguaje NO se puede ejecutar en Mon Code: revisa el código con mucho cuidado (tipos, nulos, imports) y explica en el README cómo compilarlo y ejecutarlo en su computadora.`,
   dart: `Dart / Flutter. Archivo principal: lib/main.dart (y pubspec.yaml). Este lenguaje NO se puede ejecutar en Mon Code: revisa el código con mucho cuidado y explica en el README cómo ejecutarlo (dart run o flutter run).`,

@@ -32,14 +32,13 @@ export const RUN_LANGS: Record<string, LangRun> = {
   php: { names: ["PHP"], exts: ["php"] },
   lua: { names: ["Lua"], exts: ["lua"] },
   bash: { names: ["Bash script", "Bash"], exts: ["sh"] },
-  swift: { names: ["Swift"], exts: ["swift"] },
   haskell: { names: ["Haskell"], exts: ["hs"] }
 };
 /** Compiladores de reserva si no se pudo leer la lista (se usan solo si la lista falla). */
 const FALLBACK: Record<string, string> = {
   python: "cpython-3.12.7", rust: "rust-1.82.0", c: "gcc-13.2.0-c", cpp: "gcc-13.2.0", java: "openjdk-jdk-22+36", go: "go-1.23.2",
   node: "nodejs-20.17.0", typescript: "typescript-5.6.2", csharp: "mono-6.12.0.199", ruby: "ruby-3.4.1", php: "php-8.3.12",
-  lua: "lua-5.4.7", bash: "bash", swift: "swift-6.0.1", haskell: "ghc-9.10.1"
+  lua: "lua-5.4.7", bash: "bash", haskell: "ghc-9.10.1"
 };
 FALLBACK.raspberrypi = FALLBACK.micropython = FALLBACK.python; FALLBACK.arduino = FALLBACK.esp32 = FALLBACK.cpp;
 

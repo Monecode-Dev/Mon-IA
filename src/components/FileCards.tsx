@@ -148,7 +148,7 @@ export function bundleHtml(entry: Pick<ProjectFile, "path" | "content">, files: 
     for (const p of parts) { if (p === "..") out.pop(); else if (p && p !== ".") out.push(p); }
     return bins.find(f => f.path === out.join("/"))?.content ?? null;
   };
-  const inCss = (css: string, from: string) => bins.length ? css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (m, q, u) => { const d = asset(u, from); return d ? `url("${d}")` : m; }) : css;
+  const inCss = (css: string, from: string) => bins.length ? css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (m, _q, u) => { const d = asset(u, from); return d ? `url("${d}")` : m; }) : css;
   const inJs = (js: string) => bins.length ? js.replace(/(["'`])((?:\.{0,2}\/)?[\w\-./ ]+\.[A-Za-z0-9]{2,5})\1/g, (m, q, u) => { const d = asset(u); return d ? `${q}${d}${q}` : m; }) : js;
   const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/") + 1) : "");
   const html = entry.content
