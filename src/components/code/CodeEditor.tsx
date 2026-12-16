@@ -12,6 +12,7 @@ import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { syntaxProblems } from "../../lib/codeProjects";
+import { keepShape, toLF } from "../../lib/projectFiles";
 
 const cpp = StreamLanguage.define({
   startState: () => ({ blockComment: false }),
@@ -96,6 +97,8 @@ export default function CodeEditor({ path, value, onChange, dark, readOnly = fal
   const host = useRef<HTMLDivElement>(null); const view = useRef<EditorView | null>(null);
   const theme = useRef(new Compartment()); const ro = useRef(new Compartment());
   const cb = useRef(onChange); cb.current = onChange; const pb = useRef(onProblems); pb.current = onProblems;
+  // El editor trabaja con saltos LF; al guardar se devuelve con la forma del archivo original (CRLF, BOM, salto final).
+  const latest = useRef(value); latest.current = value;
   useEffect(() => {
     if (!host.current) return;
     const lint = linter(v => {
@@ -107,12 +110,12 @@ export default function CodeEditor({ path, value, onChange, dark, readOnly = fal
     const v = new EditorView({
       parent: host.current,
       state: EditorState.create({
-        doc: value,
+        doc: toLF(value),
         extensions: [basicSetup, keymap.of([indentWithTab]), lang(path), lintGutter(), lint, EditorState.tabSize.of(2),
           // En teléfono las líneas largas se doblan para no tener que mover el código de lado a lado.
           ...(typeof window !== "undefined" && window.matchMedia?.("(max-width: 700px)").matches ? [EditorView.lineWrapping] : []),
           theme.current.of(dark ? oneDark : []), ro.current.of(EditorState.readOnly.of(readOnly)),
-          EditorView.updateListener.of(u => { if (u.docChanged) cb.current(u.state.doc.toString()); }),
+          EditorView.updateListener.of(u => { if (u.docChanged) { const next = keepShape(latest.current, u.state.doc.toString()); if (next !== latest.current) cb.current(next); } }),
           EditorView.theme({ "&": { height: "100%", fontSize: "13.5px" }, ".cm-scroller": { fontFamily: "ui-monospace, 'Cascadia Code', Consolas, monospace" } })]
       })
     });
@@ -120,7 +123,7 @@ export default function CodeEditor({ path, value, onChange, dark, readOnly = fal
     return () => { v.destroy(); view.current = null; };
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
   // Cambios externos (la IA aplicó cambios, historial…): reemplaza el texto sin recrear el editor.
-  useEffect(() => { const v = view.current; if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } }); }, [value]);
+  useEffect(() => { const v = view.current; const lf = toLF(value); if (v && v.state.doc.toString() !== lf) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: lf } }); }, [value]);
   useEffect(() => { view.current?.dispatch({ effects: theme.current.reconfigure(dark ? oneDark : []) }); }, [dark]);
   useEffect(() => { view.current?.dispatch({ effects: ro.current.reconfigure(EditorState.readOnly.of(readOnly)) }); }, [readOnly]);
   return <div className="cm-host" ref={host}/>;

@@ -33,7 +33,7 @@ export const extOf = (path: string) => (path.includes(".") ? path.split(".").pop
  * Busca archivos en una respuesta: ```lenguaje:ruta, ```lenguaje ruta, ```ruta.ext, o un nombre de archivo
  * justo en la línea anterior al bloque (**index.html**, `style.css`, «Archivo: main.js»).
  */
-export function extractFiles(markdown: string): ProjectFile[] {
+export function extractFiles(markdown: string, clean: (p: string) => string | null = safePath): ProjectFile[] {
   const out = new Map<string, ProjectFile>();
   const re = /(?:^|\n)([^\n]*)\n?```([^\n`]*)\n([\s\S]*?)```/g;
   let m: RegExpExecArray | null;
@@ -49,7 +49,7 @@ export function extractFiles(markdown: string): ProjectFile[] {
       const hint = /(?:^|[\s*`"'«(])((?:[\w.-]+\/)*[\w.-]+\.[a-z0-9]{1,8})[*`"'»):]*\s*:?\s*$/i.exec(prev);
       if (hint && /(archivo|file|\*\*|`|^[\w./-]+$)/i.test(prev)) name = hint[1];
     }
-    const path = name ? safePath(name) : null;
+    const path = name ? clean(name) : null;
     if (!path || content.length > MAX_FILE_CHARS) continue;
     out.set(path, { path, content, lang: lang || extOf(path) });
   }

@@ -12,6 +12,7 @@ import { duplicateGlobals, lintProject, parseRequirements, reviewClean, syntaxPr
 import { wantsAppAi } from "../../lib/appAi";
 import { langById, langFromInstruction, mainFile } from "../../lib/codeLangs";
 import { runCheck as runReport, runRemote, runSummary, type RunView } from "../../lib/codeRunner";
+import { binaryForAI, isBinaryContent } from "../../lib/projectFiles";
 import { FileCards, bundleHtml } from "../FileCards";
 import { notify } from "../../lib/notify";
 import type { ProjectFile } from "../../lib/files";
@@ -98,7 +99,8 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   /** Una llamada al agente. phase: plan (solo pasos), step (un paso del plan) o single (todo de una vez). */
   async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review" | "audit"; focus?: "bugs" | "requisitos" | "movil"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }, quiet = false) {
     let acc = "";
-    const list = Object.entries(current).map(([path, content]) => ({ path, content }));
+    // Los binarios (imágenes, sonidos…) no se mandan: la IA recibe una descripción y su ruta, y no los reescribe.
+    const list = Object.entries(current).map(([path, content]) => ({ path, content: isBinaryContent(content) ? binaryForAI(path, content) : content }));
     const codeLang = langNow.current; const main = codeLang === "web" ? "" : mainFile(codeLang, current) ?? langById(codeLang).main;
     const r = await streamCall<{ text: string; githubPush?: boolean }>("monCode", { instruction, files: list, model, effort, mode, lang: codeLang, ...(main ? { main } : {}), ...(github ? { github } : {}), ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
       acc += d; if (quiet) return;

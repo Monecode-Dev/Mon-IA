@@ -1,3 +1,4 @@
+import { isBinaryContent } from "../lib/projectFiles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Code2, Download, Eye, FileArchive, FileAudio, FileCode2, FileDown, FileSpreadsheet, FileText, History, Maximize2, MessageSquarePlus, Pencil, Play, Presentation, Rocket, X } from "lucide-react";
 import { sys, fmtTime } from "../lib/systems";
@@ -139,9 +140,25 @@ export function bundleHtml(entry: Pick<ProjectFile, "path" | "content">, files: 
     for (const p of parts) { if (p === "..") out.pop(); else if (p && p !== ".") out.push(p); }
     return files.find(f => f.path === out.join("/")) ?? null;
   };
-  return entry.content
-    .replace(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, href) => { const f = find(href); return f ? `<style data-file="${f.path}">\n${f.content}\n</style>` : m; })
-    .replace(/<script\b([^>]*)src=["']([^"']+\.m?js)["']([^>]*)><\/script>/gi, (m, a, src, b) => { const f = find(src); return f ? `<script${a}${b} data-file="${f.path}">\n${f.content.replace(/<\/script>/gi, "<\\/script>")}\n</script>` : m; });
+  // Imágenes, sonidos y fuentes del proyecto (guardados como data URL): se ponen dentro de la página para que la vista previa los vea.
+  const bins = files.filter(f => isBinaryContent(f.content));
+  const asset = (ref: string, from = dir) => {
+    if (!bins.length || /^(https?:|data:|\/\/|#)/i.test(ref)) return null;
+    const clean = ref.split(/[?#]/)[0]; const parts = (from + clean.replace(/^\.\//, "")).split("/"); const out: string[] = [];
+    for (const p of parts) { if (p === "..") out.pop(); else if (p && p !== ".") out.push(p); }
+    return bins.find(f => f.path === out.join("/"))?.content ?? null;
+  };
+  const inCss = (css: string, from: string) => bins.length ? css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (m, q, u) => { const d = asset(u, from); return d ? `url("${d}")` : m; }) : css;
+  const inJs = (js: string) => bins.length ? js.replace(/(["'`])((?:\.{0,2}\/)?[\w\-./ ]+\.[A-Za-z0-9]{2,5})\1/g, (m, q, u) => { const d = asset(u); return d ? `${q}${d}${q}` : m; }) : js;
+  const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/") + 1) : "");
+  const html = entry.content
+    .replace(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, href) => { const f = find(href); return f ? `<style data-file="${f.path}">\n${inCss(f.content, dirOf(f.path))}\n</style>` : m; })
+    .replace(/<script\b([^>]*)src=["']([^"']+\.m?js)["']([^>]*)><\/script>/gi, (m, a, src, b) => { const f = find(src); return f ? `<script${a}${b} data-file="${f.path}">\n${inJs(f.content).replace(/<\/script>/gi, "<\\/script>")}\n</script>` : m; });
+  if (!bins.length) return html;
+  return html
+    .replace(/(<(?:img|audio|video|source|track|input|embed|link)\b[^>]*?\s(?:src|href|poster)=)(["'])([^"']+)\2/gi, (m, pre, q, u) => { const d = asset(u); return d ? `${pre}${q}${d}${q}` : m; })
+    .replace(/<style\b(?![^>]*data-file)([^>]*)>([\s\S]*?)<\/style>/gi, (_m, a, css) => `<style${a}>${inCss(css, dir)}</style>`)
+    .replace(/<script\b(?![^>]*\bsrc=)(?![^>]*data-file)([^>]*)>([\s\S]*?)<\/script>/gi, (_m, a, js) => `<script${a}>${inJs(js)}</script>`);
 }
 
 /** Menú para exportar una respuesta: PDF, Word, PowerPoint, Markdown, texto y, si hay tabla, CSV y Excel. */

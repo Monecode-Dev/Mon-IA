@@ -45,7 +45,7 @@ FALLBACK.raspberrypi = FALLBACK.micropython = FALLBACK.python; FALLBACK.arduino 
 
 export const canRun = (lang: string) => lang in RUN_LANGS;
 /** El servidor de pruebas no aceptó la petición (429: demasiadas seguidas; 5xx: caído). */
-export class RunBusy extends Error { constructor(readonly status: number) { super(`El servidor de pruebas respondió ${status}.`); } }
+export class RunBusy extends Error { readonly status: number; constructor(status: number) { super(`El servidor de pruebas respondió ${status}.`); this.status = status; } }
 
 export interface Compiler { name: string; version?: string; language: string }
 const verKey = (v: string) => (v.match(/\d+/g) ?? []).slice(0, 4).map(n => n.padStart(6, "0")).join(".");

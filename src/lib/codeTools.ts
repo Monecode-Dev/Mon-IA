@@ -1,4 +1,5 @@
 // Mon Code Evolution: herramientas del editor (buscar en todo el proyecto, pendientes, cambios sin guardar). Piezas puras.
+import { isBinaryContent } from "./projectFiles";
 
 export interface Hit { path: string; line: number; col: number; text: string }
 
@@ -17,6 +18,7 @@ export function searchProject(files: Record<string, string>, re: RegExp | null, 
   if (!re) return [];
   const hits: Hit[] = [];
   for (const path of Object.keys(files).sort()) {
+    if (isBinaryContent(files[path])) continue; // imágenes, sonidos…: no se busca dentro
     const lines = files[path].split("\n");
     for (let i = 0; i < lines.length; i++) {
       re.lastIndex = 0;
@@ -36,6 +38,7 @@ export function replaceProject(files: Record<string, string>, re: RegExp | null,
   const out = { ...files }; let count = 0; const changed: string[] = [];
   for (const path of Object.keys(files)) {
     if (only && !only.includes(path)) continue;
+    if (isBinaryContent(files[path])) continue; // nunca se reemplaza dentro de un binario (lo rompería)
     let n = 0;
     const next = files[path].replace(re, (...args) => {
       const m = args[0] as string;

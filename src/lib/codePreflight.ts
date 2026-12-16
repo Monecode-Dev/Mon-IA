@@ -1,6 +1,7 @@
 // Mon Code: revisión previa antes de subir a GitHub. Gratis e instantánea (no usa la IA ni gasta mensajes).
 // Mira solo lo que se va a subir: secretos que no deben salir, archivos que no deberían estar en un repositorio
 // y errores que romperían el proyecto.
+import { isBinaryContent } from "./projectFiles";
 import { duplicateGlobals, syntaxProblems } from "./codeLint";
 
 export interface Preflight {
@@ -33,7 +34,7 @@ export function preflight(files: Record<string, string>, changed: string[]): Pre
   for (const path of changed) {
     const text = files[path];
     if (ENV_FILE.test(path)) blocking.push(`${path}: parece un archivo con secretos (llaves o credenciales). No debería subirse a un repositorio.`);
-    if (typeof text !== "string") continue;
+    if (typeof text !== "string" || isBinaryContent(text)) continue;
     for (const r of SECRETS) {
       const m = r.re.exec(text);
       if (m) blocking.push(`${path} (línea ${lineOf(text, m.index)}): ${r.name}. Bórralo del código y revócalo en su servicio si ya era real.`);

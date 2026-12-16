@@ -7,7 +7,7 @@ import { call } from "../lib/api";
 import { MONIA_BRIDGE, appAiModels, usesMonIA } from "../lib/appAi";
 import { attachMonIA } from "../lib/appBridge";
 import { ALL_MODELS, hasMonCode, modelsForPlan } from "../lib/plans";
-import { downloadBlob, safePath, sizeLabel, unzipFiles, zipFiles } from "../lib/files";
+import { downloadBlob, sizeLabel, unzipFiles, zipFiles } from "../lib/files";
 import { CONSOLE_BRIDGE, MAX_PROJECT_CHARS, createProject, deleteProject, listHistory, projectChars, saveProject, snapshot, type CodeProject } from "../lib/codeProjects";
 import { bundleHtml } from "./FileCards";
 import CodeEditor from "./code/CodeEditor";
@@ -22,6 +22,7 @@ import { publishActiveProject } from "../lib/workMode";
 import { TEMPLATES, detectLang, langById, mainFile } from "../lib/codeLangs";
 import type { RunView } from "../lib/codeRunner";
 import RunPanel from "./code/RunPanel";
+import { binaryKind, binarySize, fileBytes, isBinaryContent, projectPath, readProjectFile, type Skipped } from "../lib/projectFiles";
 
 type Pos = "right" | "left" | "bottom" | "hidden";
 interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; side: boolean; /** ancho del panel de archivos/agente (px) */ sideW: number; /** panel a la derecha */ sideRight: boolean }
@@ -151,7 +152,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   }
   function ask(label: string, def = ""): string | null {
     const v = prompt(label, def); if (v === null) return null;
-    const p = safePath(v); if (!p) { setError(`«${v}» no es una ruta válida. Usa letras, números, guiones y una extensión conocida (por ejemplo juego/nivel1.js).`); return null; }
+    const { path: p, reason } = projectPath(v); if (!p) { setError(`«${v}» no se puede usar como nombre de archivo: ${reason}.`); return null; }
     return p;
   }
   function newFile(dir = "") { const p = ask("Nombre del archivo nuevo (puedes usar carpetas: juego/nivel1.js)", dir ? `${dir}/` : ""); if (!p) return; if (p in files) { setError("Ya existe un archivo con ese nombre."); return; } setFile(p, ""); openFile(p); }
@@ -187,14 +188,32 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   }
   async function importZip(f: File) {
     try {
-      const { files: list, skipped } = await unzipFiles(f);
-      if (!list.length) throw new Error("El ZIP no tiene archivos de texto que Mon Code pueda abrir.");
-      const map = Object.fromEntries(list.map(x => [x.path, x.content]));
-      if (projectChars(map) > MAX_PROJECT_CHARS) throw new Error("El ZIP es demasiado grande para guardarlo (~750 KB de texto como máximo).");
-      const id = await createProject(uid, f.name.replace(/\.zip$/i, ""), map); loadedId.current = ""; setCurrentId(id);
-      if (skipped) setError(`Se importó el proyecto. Se omitieron ${skipped} archivo(s) (binarios, demasiado grandes o con rutas no permitidas).`);
+      const { files: list, skippedList, notes } = await unzipFiles(f);
+      if (!list.length) throw new Error(skippedList.length ? `El ZIP no tiene archivos que Mon Code pueda guardar. ${skippedList.slice(0, 3).map(s => `${s.path}: ${s.reason}`).join("; ")}` : "El ZIP está vacío.");
+      const fit = fitProject(Object.fromEntries(list.map(x => [x.path, x.content])));
+      if (!fit.ok) throw new Error("El ZIP es demasiado grande para guardarlo: el texto pasa de ~750 KB. Importa solo la carpeta del proyecto (sin node_modules, dist ni builds).");
+      const id = await createProject(uid, f.name.replace(/\.zip$/i, ""), fit.files, [], undefined, langById(detectLang(fit.files)).runner === "web" ? "web" : "general"); loadedId.current = ""; setCurrentId(id);
+      const left = [...skippedList, ...fit.dropped];
+      if (left.length || notes.length) setError(importNote(Object.keys(fit.files).length, left, notes));
     } catch (e) { setError(e); }
   }
+  /** Subir archivos sueltos (cualquier tipo) a una carpeta del proyecto. */
+  async function uploadFiles(list: File[], dir = "") {
+    const add: Record<string, string> = {}; const left: Skipped[] = []; const notes: string[] = [];
+    for (const f of Array.from(list).slice(0, 100)) {
+      if (f.size > 2 * 1024 * 1024) { left.push({ path: f.name, reason: `pesa ${(f.size / 1048576).toFixed(1)} MB (máximo 2 MB por archivo)` }); continue; }
+      const r = readProjectFile(dir ? `${dir}/${f.name}` : f.name, new Uint8Array(await f.arrayBuffer()));
+      if ("reason" in r) { left.push(r); continue; }
+      if (r.note) notes.push(r.note);
+      add[r.path] = r.content;
+    }
+    const fit = fitProject({ ...files, ...add }, Object.keys(add));
+    const added = Object.keys(add).filter(p => p in fit.files);
+    if (added.length) { void snapshot(uid, current!.id, files, "Antes de subir archivos").catch(() => undefined); setFiles(fit.files); openFile(added[0]); }
+    if (left.length || fit.dropped.length || notes.length || !added.length) setError(importNote(added.length, [...left, ...fit.dropped], notes, "Se subieron"));
+  }
+  /** Descarga un archivo del proyecto tal cual (los binarios salen idénticos). */
+  function downloadFile(p: string) { const c = files[p]; if (c === undefined) return; downloadBlob(new Blob([fileBytes(c)]), p.split("/").pop() || "archivo"); }
   async function exportZip() { try { downloadBlob(await zipFiles(Object.entries(files).map(([path, content]) => ({ path, content })), slug(name)), `${slug(name)}.zip`); } catch (e) { setError(e); } }
 
   // Divisor del panel lateral (archivos / agente): se arrastra para cambiar su ancho.
@@ -242,9 +261,10 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const editorPane = <div className="mc-editor">
     <div className="mc-tabs" role="tablist">{tabs.map(t => <div key={t} role="tab" aria-selected={t === active} className={`mc-tab${t === active ? " on" : ""}`} onClick={() => setActive(t)}>
       <span>{t.split("/").pop()}{dirty.includes(t) && <i className="dot"/>}</span><button aria-label={`Cerrar ${t}`} onClick={e => { e.stopPropagation(); closeTab(t); }}><X size={12}/></button></div>)}</div>
-    {active && active in files ? <CodeEditor key={`${current?.id}:${active}`} path={active} value={files[active]} onChange={v => setFile(active, v)} dark={dark} onProblems={setProblems}/>
+    {active && active in files && isBinaryContent(files[active]) ? <BinaryView path={active} content={files[active]} onDownload={() => downloadFile(active)}/>
+      : active && active in files ? <CodeEditor key={`${current?.id}:${active}`} path={active} value={files[active]} onChange={v => setFile(active, v)} dark={dark} onProblems={setProblems}/>
       : <div className="mc-empty muted">Abre un archivo del explorador o crea uno nuevo.</div>}
-    <div className="mc-status tiny"><span>{active || "—"}</span>{active && <span>{sizeLabel(new TextEncoder().encode(files[active] ?? "").length)}</span>}
+    <div className="mc-status tiny"><span>{active || "—"}</span>{active && <span>{sizeLabel(isBinaryContent(files[active] ?? "") ? binarySize(files[active]) : new TextEncoder().encode(files[active] ?? "").length)}</span>}
       {problems > 0 && <span className="bad">{problems} error de sintaxis</span>}<span className="spacer"/>
       <span className={saveState === "error" ? "bad" : ""}>{saveState === "saving" ? "Guardando…" : saveState === "error" ? "No se pudo guardar" : dirty.length ? "Cambios sin guardar…" : "Guardado ✓"}</span></div>
   </div>;
@@ -290,7 +310,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
           <button className="ghost small" onClick={wideSide} title={layout.sideW > 500 ? "Panel normal" : "Agrandar el panel (más sitio para escribir)"} aria-label="Cambiar el ancho del panel">{layout.sideW > 500 ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
           <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
         {side === "tools" ? <CodeTools files={files} saved={saved} onOpen={p => openFile(p)} onReplace={(next, note) => { void snapshot(uid, current.id, files, note).catch(() => undefined); setFiles(next); setRunKey(k => k + 1); }}/>
-          : side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
+          : side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onUpload={(l, d) => void uploadFiles(l, d)} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
           : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} lang={lang} stdin={stdin} onLang={pickLang} onRun={setRunView} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel}
               github={current.github ? { repo: current.github.repo, branch: current.github.branch } : undefined} onGithubPush={t => { setPushNote(t); setGithub(true); }} onApply={(next, note, snap) => {
               if (snap) void snapshot(uid, current.id, files, note).catch(() => undefined);
@@ -321,6 +341,31 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
       </div></div></div>}
   </section>;
 }
+/**
+ * Cabe en un proyecto (~750 KB): si no cabe, se dejan fuera primero los binarios más grandes entre `candidates`
+ * (o entre todos). Nunca se deja fuera un texto: si los textos solos no caben, ok = false.
+ */
+function fitProject(map: Record<string, string>, candidates = Object.keys(map)): { ok: boolean; files: Record<string, string>; dropped: Skipped[] } {
+  const out = { ...map }; const dropped: Skipped[] = [];
+  const bins = candidates.filter(p => isBinaryContent(out[p] ?? "")).sort((a, b) => out[b].length - out[a].length);
+  while (projectChars(out) > MAX_PROJECT_CHARS && bins.length) { const p = bins.shift()!; dropped.push({ path: p, reason: `no cabe en el proyecto (${binaryKind(out[p])} de ${sizeLabel(binarySize(out[p]))}); el proyecto guarda ~750 KB en total` }); delete out[p]; }
+  return { ok: projectChars(out) <= MAX_PROJECT_CHARS, files: out, dropped };
+}
+/** Aviso claro de lo que entró, lo que no y por qué. */
+function importNote(n: number, left: Skipped[], notes: string[], verb = "Se importaron"): string {
+  return [`${verb} ${n} archivo(s).`, left.length ? `No entraron ${left.length}: ${left.slice(0, 6).map(s => `${s.path} (${s.reason})`).join("; ")}${left.length > 6 ? "…" : ""}.` : "",
+    notes.length ? `Codificación: ${notes.slice(0, 4).join("; ")}.` : ""].filter(Boolean).join(" ");
+}
+/** Vista de un archivo binario: no se edita como texto (se rompería); se ve y se descarga tal cual. */
+function BinaryView({ path, content, onDownload }: { path: string; content: string; onDownload: () => void }) {
+  const kind = binaryKind(content); const mime = content.slice(5, content.indexOf(";"));
+  return <div className="mc-binary">
+    {mime.startsWith("image/") ? <img src={content} alt={path}/> : mime.startsWith("audio/") ? <audio controls src={content}/> : mime.startsWith("video/") ? <video controls src={content}/> : <File size={42}/>}
+    <p><b>{path.split("/").pop()}</b> · {kind} · {sizeLabel(binarySize(content))}</p>
+    <p className="tiny muted">Es un archivo binario: Mon Code lo guarda tal cual y no lo cambia. Úsalo en tu código por su ruta (<code>{path}</code>). El agente lo ve, pero no lo reescribe.</p>
+    <button className="secondary small" onClick={onDownload}><Download size={13}/> Descargar</button>
+  </div>;
+}
 /** Proyecto nuevo: nombre y plantilla (web, Python, Rust, Arduino, Raspberry Pi, Pico, C++, Java, Go…). */
 function NewProject({ onCreate, onClose }: { onCreate: (name: string, template: string) => void; onClose: () => void }) {
   const [name, setName] = useState("Proyecto nuevo"); const [t, setT] = useState("web");
@@ -345,16 +390,17 @@ function tree(files: string[], folders: string[]): Node {
   const sort = (n: Node) => { n.kids.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1)); n.kids.forEach(sort); }; sort(root);
   return root;
 }
-function Explorer(p: { files: Record<string, string>; folders: string[]; active: string; dirty: string[]; clip: string; onOpen: (f: string) => void; onNewFile: (d?: string) => void; onNewFolder: (d?: string) => void;
+function Explorer(p: { files: Record<string, string>; folders: string[]; active: string; dirty: string[]; clip: string; onUpload: (l: File[], dir?: string) => void; onOpen: (f: string) => void; onNewFile: (d?: string) => void; onNewFolder: (d?: string) => void;
   onRename: (f: string) => void; onDuplicate: (f: string) => void; onDelete: (f: string) => void; onCopy: (f: string) => void; onPaste: (d: string) => void }) {
   const [q, setQ] = useState(""); const [closed, setClosed] = useState<string[]>([]);
   const t = q.trim().toLowerCase();
-  const list = Object.keys(p.files).filter(f => !t || f.toLowerCase().includes(t) || p.files[f].toLowerCase().includes(t));
+  const up = useRef<HTMLInputElement>(null); const upDir = useRef("");
+  const list = Object.keys(p.files).filter(f => !t || f.toLowerCase().includes(t) || !isBinaryContent(p.files[f]) && p.files[f].toLowerCase().includes(t));
   const root = useMemo(() => tree(list, t ? [] : p.folders), [list.join("|"), p.folders.join("|"), t]); // eslint-disable-line react-hooks/exhaustive-deps
   const render = (n: Node, depth: number): React.ReactNode => n.kids.map(k => k.dir
     ? <div key={k.path}><div className="mc-node dir" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => setClosed(c => (c.includes(k.path) ? c.filter(x => x !== k.path) : [...c, k.path]))}>
         {closed.includes(k.path) ? <ChevronRight size={13}/> : <ChevronDown size={13}/>}<Folder size={14}/><span>{k.name}</span>
-        <span className="mc-acts" onClick={e => e.stopPropagation()}><button title="Archivo nuevo aquí" onClick={() => p.onNewFile(k.path)}><FilePlus size={12}/></button><button title="Carpeta nueva aquí" onClick={() => p.onNewFolder(k.path)}><FolderPlus size={12}/></button>{p.clip && <button title="Pegar aquí" onClick={() => p.onPaste(k.path)}>📋</button>}</span></div>
+        <span className="mc-acts" onClick={e => e.stopPropagation()}><button title="Archivo nuevo aquí" onClick={() => p.onNewFile(k.path)}><FilePlus size={12}/></button><button title="Subir archivos aquí" onClick={() => { upDir.current = k.path; up.current?.click(); }}><Upload size={12}/></button><button title="Carpeta nueva aquí" onClick={() => p.onNewFolder(k.path)}><FolderPlus size={12}/></button>{p.clip && <button title="Pegar aquí" onClick={() => p.onPaste(k.path)}>📋</button>}</span></div>
       {!closed.includes(k.path) && render(k, depth + 1)}</div>
     : <div key={k.path} className={`mc-node${k.path === p.active ? " on" : ""}`} style={{ paddingLeft: 22 + depth * 14 }} onClick={() => p.onOpen(k.path)} title={k.path}>
         <File size={13}/><span>{k.name}</span>{p.dirty.includes(k.path) && <i className="dot" title="Cambios sin guardar"/>}
@@ -365,6 +411,8 @@ function Explorer(p: { files: Record<string, string>; folders: string[]; active:
       <div className="search"><Search size={13}/><input value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar archivos o texto" aria-label="Buscar en el proyecto"/></div>
       <button className="ghost small" title="Archivo nuevo" onClick={() => p.onNewFile()}><FilePlus size={15}/></button>
       <button className="ghost small" title="Carpeta nueva" onClick={() => p.onNewFolder()}><FolderPlus size={15}/></button>
+      <button className="ghost small" title="Subir archivos (cualquier tipo: código, imágenes, sonidos, datos…)" onClick={() => { upDir.current = ""; up.current?.click(); }}><Upload size={15}/></button>
+      <input ref={up} type="file" multiple hidden onChange={e => { const l = Array.from(e.target.files ?? []); e.target.value = ""; if (l.length) p.onUpload(l, upDir.current); }}/>
       {p.clip && <button className="ghost small" title={`Pegar ${p.clip} en la raíz`} onClick={() => p.onPaste("")}>📋</button>}
     </div>
     <div className="mc-tree">{list.length ? render(root, 0) : <p className="muted tiny">Nada coincide.</p>}</div>

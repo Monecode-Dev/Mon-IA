@@ -28,6 +28,26 @@ export function safeRepoPath(p: unknown): string | null {
 /** Archivos que se pueden abrir en el editor (texto). */
 const BINARY = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|psd|mp[34]|mov|avi|webm|wav|ogg|flac|zip|gz|tgz|rar|7z|tar|pdf|docx?|xlsx?|pptx?|exe|dll|so|dylib|bin|class|jar|wasm|woff2?|ttf|otf|eot|lock)$/i;
 export const isTextPath = (p: string) => !BINARY.test(p) && !/(^|\/)(node_modules|dist|build|\.next|vendor|\.venv|__pycache__)\//.test(p);
+/** Carpetas que se generan solas: no se abren en Mon Code. */
+const GENERATED = /(^|\/)(node_modules|dist|build|\.next|vendor|\.venv|__pycache__|target)\//;
+/** Binarios pesados o que no sirven en el editor (se dejan en GitHub tal cual). */
+const SKIP_BINARY = /\.(zip|gz|tgz|rar|7z|tar|exe|dll|so|dylib|bin|class|jar|psd|mov|avi|mp4|lock)$/i;
+const DATA_URL = /^data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/]*={0,2}$/;
+/** ¿Es un binario guardado por Mon Code como data URL? Se sube a GitHub con sus bytes originales. */
+export const isDataUrl = (s: string) => s.startsWith("data:") && DATA_URL.test(s);
+const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", ico: "image/x-icon", bmp: "image/bmp",
+  mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", pdf: "application/pdf", wasm: "application/wasm", glb: "model/gltf-binary" };
+/** Bytes de un archivo del repositorio → contenido para Mon Code: texto (UTF-8 o Windows-1252) o data URL si es binario. */
+export function blobToContent(path: string, buf: Buffer): string {
+  const sample = buf.subarray(0, 16000); let ctrl = 0; let nul = false;
+  for (const b of sample) { if (b === 0) { nul = true; break; } if (b < 9 || (b > 13 && b < 32 && b !== 27)) ctrl++; }
+  if (!nul && !(sample.length && ctrl / sample.length > 0.02) && !BINARY.test(path)) {
+    try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf); }
+    catch { return new TextDecoder("windows-1252").decode(buf); }
+  }
+  return `data:${MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream"};base64,${buf.toString("base64")}`;
+}
+const contentBytes = (s: string) => (isDataUrl(s) ? Buffer.from(s.slice(s.indexOf(",") + 1), "base64") : Buffer.from(s, "utf8"));
 
 const sleep = (ms: number) => new Promise(res => setTimeout(res, ms));
 /** GitHub tarda un instante en tener listo un repositorio recién creado: reintenta los 404 un par de veces. */
@@ -86,7 +106,7 @@ export async function openRepo(token: string, repo: string, branch?: string): Pr
   const files: Record<string, string> = {}; const skipped: string[] = []; let chars = 0;
   const wanted = entries.filter(e => {
     const p = safeRepoPath(e.path);
-    if (!p || !isTextPath(p) || Number(e.size ?? 0) > MAX_FILE_BYTES) { if (p) skipped.push(p); return false; }
+    if (!p || GENERATED.test(p) || SKIP_BINARY.test(p) || Number(e.size ?? 0) > MAX_FILE_BYTES) { if (p) skipped.push(p); return false; }
     return true;
   });
   // Se descargan de 8 en 8 para no saturar la API.
@@ -95,8 +115,8 @@ export async function openRepo(token: string, repo: string, branch?: string): Pr
     const got = await Promise.all(batch.map(async e => {
       const b = o(await gh(token, `/repos/${repo}/git/blobs/${e.sha}`));
       const buf = Buffer.from(String(b.content ?? ""), "base64");
-      // Si tiene bytes nulos es binario aunque la extensión diga otra cosa.
-      return buf.includes(0) ? null : { path: String(e.path), text: buf.toString("utf8") };
+      // Textos en cualquier codificación común y binarios (imágenes, sonidos…) tal cual, como data URL.
+      return { path: String(e.path), text: blobToContent(String(e.path), buf) };
     }));
     for (const [k, g] of got.entries()) {
       if (!g) { skipped.push(String(batch[k].path)); continue; }
@@ -142,7 +162,7 @@ export async function commitFiles(token: string, repo: string, branch: string, m
   if (!parent) {
     // Repositorio vacío: GitHub no deja crear árboles sin un primer commit; se crea uno con la API de contenidos.
     const first = Object.keys(upserts)[0] ?? "README.md";
-    await ghRetry(token, `/repos/${repo}/contents/${first.split("/").map(encodeURIComponent).join("/")}`, { method: "PUT", body: { message: msg, content: Buffer.from(upserts[first] ?? "").toString("base64"), branch } });
+    await ghRetry(token, `/repos/${repo}/contents/${first.split("/").map(encodeURIComponent).join("/")}`, { method: "PUT", body: { message: msg, content: contentBytes(upserts[first] ?? "").toString("base64"), branch } });
     const rest = { ...upserts }; delete rest[first];
     if (!Object.keys(rest).length && !deletes.length) {
       const ref = o(o(await ghRetry(token, `/repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`)).object);
@@ -151,8 +171,11 @@ export async function commitFiles(token: string, repo: string, branch: string, m
     return commitFiles(token, repo, branch, msg, rest, deletes);
   }
   const baseTree = String(o(o(await gh(token, `/repos/${repo}/git/commits/${parent}`)).tree).sha ?? "");
+  // Los binarios (imágenes, sonidos…) se suben como blob con sus bytes originales; los textos, tal cual.
+  const binSha: Record<string, string> = {};
+  for (const [path, content] of Object.entries(upserts)) if (isDataUrl(content)) binSha[path] = String(o(await gh(token, `/repos/${repo}/git/blobs`, { body: { content: contentBytes(content).toString("base64"), encoding: "base64" } })).sha ?? "");
   const tree = [
-    ...Object.entries(upserts).map(([path, content]) => ({ path, mode: "100644", type: "blob", content })),
+    ...Object.entries(upserts).map(([path, content]) => (binSha[path] ? { path, mode: "100644", type: "blob", sha: binSha[path] } : { path, mode: "100644", type: "blob", content })),
     ...deletes.map(path => ({ path, mode: "100644", type: "blob", sha: null }))
   ];
   const newTree = String(o(await gh(token, `/repos/${repo}/git/trees`, { body: { base_tree: baseTree, tree } })).sha ?? "");
