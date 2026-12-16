@@ -18,7 +18,7 @@ describe("elegir el compilador", () => {
     expect(pickCompiler(LIST, "cpp")).toBe("gcc-14.2.0");
     expect(pickCompiler(LIST, "c")).toBe("gcc-14.2.0-c");
     expect(pickCompiler(LIST, "arduino")).toBe("gcc-14.2.0");
-    expect(pickCompiler(LIST, "csharp")).toBe("dotnetcore-8.0.402");
+    expect(pickCompiler(LIST, "csharp")).toBe("mono-6.12.0.199");
     expect(pickCompiler(LIST, "raspberrypi")).toBe("cpython-3.13.0");
   });
   it("sin compilador o lenguaje desconocido: null", () => {
@@ -51,6 +51,10 @@ describe("armar la petición", () => {
     expect(b.codes.map(c => c.file)).toContain("Arduino.h"); expect(b.codes.map(c => c.file)).toContain("Servo.h");
     expect(b.codes.find(c => c.file === "Arduino.h")!.code).not.toContain("__MON_");
     expect(b["compiler-option-raw"]).toContain("-I.");
+  });
+  it("Java: la clase pública del principal compila aunque el servidor lo llame prog.java", () => {
+    const b = buildRun("java", [{ path: "Main.java", content: "import java.util.*;\npublic class Main {\n  public static void main(String[] a) {}\n  public static class Interna {}\n}\n" }], "Main.java", "", "openjdk");
+    expect(b.code).toContain("\nclass Main {"); expect(b.code).toContain("public static void main"); expect(b.code).toContain("  public static class Interna");
   });
   it("Java fuerza UTF-8 para que los acentos se vean bien", () => {
     expect(buildRun("java", [{ path: "Main.java", content: "" }], "Main.java", "", "openjdk")["runtime-option-raw"]).toContain("UTF-8");

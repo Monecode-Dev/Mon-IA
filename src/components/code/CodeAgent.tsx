@@ -11,7 +11,7 @@ import { runCheck } from "../../lib/codeCheck";
 import { duplicateGlobals, lintProject, parseRequirements, reviewClean, syntaxProblems } from "../../lib/codeLint";
 import { wantsAppAi } from "../../lib/appAi";
 import { langById, langFromInstruction, mainFile } from "../../lib/codeLangs";
-import { runCheck, runRemote, runSummary, type RunView } from "../../lib/codeRunner";
+import { runCheck as runReport, runRemote, runSummary, type RunView } from "../../lib/codeRunner";
 import { FileCards, bundleHtml } from "../FileCards";
 import { notify } from "../../lib/notify";
 import type { ProjectFile } from "../../lib/files";
@@ -137,7 +137,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
       const v = await runRemote(l, current, stdinNow.current, abort.current?.signal, main);
       if (!v) return null;
       onRun(v); add({ role: "run", text: runSummary(v), run: v });
-      return runCheck(v);
+      return runReport(v);
     } catch (e) {
       if ((e as Error).name === "AbortError") throw e;
       add({ role: "assistant", text: `⚠️ No pude ejecutarlo ahora (${(e as Error).message || "el servidor de pruebas no respondió"}). Revisé el código, pero sin ejecutarlo; puedes pulsar Ejecutar más tarde.` });

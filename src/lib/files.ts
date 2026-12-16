@@ -2,6 +2,7 @@
 // ZIP con carpetas y exportación a PDF, Word, PowerPoint, Excel, CSV, Markdown y texto. Todo en el navegador.
 
 import { freshImport, isChunkError } from "./freshImport";
+import { dataUrlToBytes, isBinaryContent, projectPath, readProjectFile, type Skipped } from "./projectFiles";
 
 export interface ProjectFile { path: string; content: string; lang: string }
 
@@ -62,7 +63,8 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 const MIME: Record<string, string> = { ics: "text/calendar", vcf: "text/vcard", srt: "application/x-subrip", rtf: "application/rtf", html: "text/html", css: "text/css", js: "text/javascript", json: "application/json", md: "text/markdown", csv: "text/csv", svg: "image/svg+xml", xml: "application/xml" };
-export const fileBlob = (f: Pick<ProjectFile, "path" | "content">) => new Blob([f.content], { type: `${MIME[extOf(f.path)] ?? "text/plain"};charset=utf-8` });
+export const fileBlob = (f: Pick<ProjectFile, "path" | "content">) => isBinaryContent(f.content) ? new Blob([dataUrlToBytes(f.content)], { type: f.content.slice(5, f.content.indexOf(";")) })
+  : new Blob([f.content], { type: `${MIME[extOf(f.path)] ?? "text/plain"};charset=utf-8` });
 
 /** Filas de una tabla Markdown o de un CSV sencillo (para crear un .xlsx). */
 export function rowsFrom(text: string): string[][] {
@@ -72,6 +74,7 @@ export function rowsFrom(text: string): string[][] {
 /** El archivo real: convierte PDF, Word, PowerPoint y Excel; el audio lo crea quien llama (speak). */
 export async function realBlob(f: Pick<ProjectFile, "path" | "content">, speak?: (text: string) => Promise<Blob>): Promise<Blob> {
   const ext = extOf(f.path); const title = f.path.split("/").pop()!.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
+  if (isBinaryContent(f.content)) return fileBlob(f); // un PDF, audio o imagen real ya está listo: se descarga tal cual
   if (ext === "pdf") return exportPdf(f.content, title);
   if (ext === "docx") return exportDocx(f.content, title);
   if (ext === "pptx") return exportPptx(f.content, title);
@@ -86,7 +89,9 @@ export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], r
   const { default: JSZip } = await freshImport(() => import("jszip"));
   const zip = new JSZip(); const base = root ? zip.folder(root)! : zip;
   for (const f of files) {
-    const p = safePath(f.path); if (!p) continue;
+    // Cualquier archivo del proyecto sale en el ZIP, idéntico: los binarios (imágenes, sonidos…) como bytes y los textos tal cual.
+    const p = projectPath(f.path).path; if (!p) continue;
+    if (isBinaryContent(f.content)) { base.file(p, dataUrlToBytes(f.content)); continue; }
     if (!convert || !CONVERTED.has(extOf(p))) { base.file(p, f.content); continue; }
     // Si un archivo no se puede convertir (por ejemplo, el audio), el ZIP sale igual con su texto.
     try {
@@ -96,22 +101,25 @@ export async function zipFiles(files: Pick<ProjectFile, "path" | "content">[], r
   }
   return zip.generateAsync({ type: "blob", compression: "DEFLATE" });
 }
-/** Lee un ZIP (para importar proyectos). Ignora rutas peligrosas y archivos binarios o enormes. */
-export async function unzipFiles(file: Blob): Promise<{ files: ProjectFile[]; skipped: number }> {
+/**
+ * Lee un ZIP (para importar proyectos): cualquier archivo de texto en cualquier codificación común y los binarios
+ * pequeños (imágenes, sonidos, fuentes…) tal cual. Dice qué archivos no entraron y por qué.
+ */
+export async function unzipFiles(file: Blob): Promise<{ files: ProjectFile[]; skipped: number; skippedList: Skipped[]; notes: string[] }> {
   if (file.size > 20 * 1024 * 1024) throw new Error("El ZIP pesa más de 20 MB.");
   const { default: JSZip } = await freshImport(() => import("jszip"));
   const zip = await JSZip.loadAsync(file);
   const entries = Object.values(zip.files).filter(e => !e.dir);
   const prefix = (() => { const tops = new Set(entries.map(e => e.name.split("/")[0])); return tops.size === 1 && entries.every(e => e.name.includes("/")) ? `${[...tops][0]}/` : ""; })();
-  const files: ProjectFile[] = []; let skipped = 0;
+  const files: ProjectFile[] = []; const skippedList: Skipped[] = []; const notes: string[] = [];
   for (const e of entries.slice(0, 400)) {
-    const path = safePath(e.name.slice(prefix.length));
-    if (!path || CONVERTED.has(extOf(path))) { skipped++; continue; }
-    const content = await e.async("string");
-    if (content.length > MAX_FILE_CHARS || content.includes("\u0000")) { skipped++; continue; }
-    files.push({ path, content, lang: extOf(path) });
+    const r = readProjectFile(e.name.slice(prefix.length), await e.async("uint8array"));
+    if ("reason" in r) { skippedList.push(r); continue; }
+    if (r.note) notes.push(r.note);
+    files.push({ path: r.path, content: r.content, lang: extOf(r.path) });
   }
-  return { files, skipped: skipped + Math.max(0, entries.length - 400) };
+  for (const e of entries.slice(400)) skippedList.push({ path: e.name.slice(prefix.length), reason: "el ZIP tiene más de 400 archivos" });
+  return { files, skipped: skippedList.length, skippedList, notes };
 }
 
 // ── Exportar una respuesta como documento ──

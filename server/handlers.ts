@@ -27,7 +27,7 @@ import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validT
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, readCodeLang, readCodeTask } from "./codeAgent.js";
-import { canRun, runAllowed, runProject } from "./codeRun.js";
+import { RunBusy, canRun, runAllowed, runProject } from "./codeRun.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, parseGeminiModels, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
@@ -2267,6 +2267,7 @@ export const codeRun = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 90 }, asyn
     return await runProject(lang, files, main, stdin);
   } catch (e) {
     console.error("codeRun", lang, (e as Error).message);
+    if (e instanceof RunBusy && e.status === 429) throw new HttpsError("resource-exhausted", "Hay muchas pruebas de código a la vez en este momento. Espera un minuto y vuelve a ejecutarlo.", { kind: "run_busy", retryAtMs: Date.now() + 60_000 });
     throw new HttpsError("unavailable", "El servidor de pruebas no respondió ahora. Inténtalo de nuevo en un momento o ejecútalo en tu computadora.", { kind: "run_unavailable" });
   }
 });

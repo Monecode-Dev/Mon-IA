@@ -27,7 +27,9 @@ cases.push(
   { name: "arduino error", lang: "arduino", main: "s/s.ino", files: { "s/s.ino": "void setup(){ Serial.begin(9600) }\nvoid loop(){}\n" }, expect: /s\.ino:1/, fail: true }
 );
 let bad = 0;
-for (const c of cases) {
+const only = (process.env.ONLY ?? "").split(",").filter(Boolean);
+for (const c of cases.filter(c => !only.length || only.some(o => c.name.includes(o)))) {
+  await new Promise(ok => setTimeout(ok, 7000));
   try {
     const r = await runProject(c.lang, Object.entries(c.files).map(([path, content]) => ({ path, content })), c.main, c.stdin ?? "");
     const all = `${r.compileOutput}\n${r.stdout}\n${r.stderr}`;
@@ -37,4 +39,4 @@ for (const c of cases) {
     if (!pass || process.env.VERBOSE) console.log("   " + all.trim().slice(0, 1500).replace(/\n/g, "\n   "));
   } catch (e) { bad++; console.log(`ERR ${c.name}: ${(e as Error).message}`); }
 }
-console.log(`${cases.length - bad}/${cases.length} bien`);
+console.log(`errores: ${bad}`);

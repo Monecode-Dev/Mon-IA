@@ -27,7 +27,7 @@ export const RUN_LANGS: Record<string, LangRun> = {
   go: { names: ["Go"], exts: ["go"] },
   node: { names: ["JavaScript"], prefer: /^nodejs/, exts: ["js", "mjs", "cjs", "json"] },
   typescript: { names: ["TypeScript"], exts: ["ts", "json"] },
-  csharp: { names: ["C#"], prefer: /dotnet/, exts: ["cs"] },
+  csharp: { names: ["C#"], prefer: /^mono/, exts: ["cs"] },
   ruby: { names: ["Ruby"], exts: ["rb"] },
   php: { names: ["PHP"], exts: ["php"] },
   lua: { names: ["Lua"], exts: ["lua"] },
@@ -38,12 +38,14 @@ export const RUN_LANGS: Record<string, LangRun> = {
 /** Compiladores de reserva si no se pudo leer la lista (se usan solo si la lista falla). */
 const FALLBACK: Record<string, string> = {
   python: "cpython-3.12.7", rust: "rust-1.82.0", c: "gcc-13.2.0-c", cpp: "gcc-13.2.0", java: "openjdk-jdk-22+36", go: "go-1.23.2",
-  node: "nodejs-20.17.0", typescript: "typescript-5.6.2", csharp: "dotnetcore-8.0.402", ruby: "ruby-3.4.1", php: "php-8.3.12",
+  node: "nodejs-20.17.0", typescript: "typescript-5.6.2", csharp: "mono-6.12.0.199", ruby: "ruby-3.4.1", php: "php-8.3.12",
   lua: "lua-5.4.7", bash: "bash", swift: "swift-6.0.1", haskell: "ghc-9.10.1"
 };
 FALLBACK.raspberrypi = FALLBACK.micropython = FALLBACK.python; FALLBACK.arduino = FALLBACK.esp32 = FALLBACK.cpp;
 
 export const canRun = (lang: string) => lang in RUN_LANGS;
+/** El servidor de pruebas no aceptó la petición (429: demasiadas seguidas; 5xx: caído). */
+export class RunBusy extends Error { constructor(readonly status: number) { super(`El servidor de pruebas respondió ${status}.`); } }
 
 export interface Compiler { name: string; version?: string; language: string }
 const verKey = (v: string) => (v.match(/\d+/g) ?? []).slice(0, 4).map(n => n.padStart(6, "0")).join(".");
@@ -90,6 +92,10 @@ export function buildRun(lang: string, files: RunFile[], main: string, stdin: st
     const own = new Set(codes.map(c => c.file));
     codes = [{ file: "Arduino.h", code: ARDUINO_H.replace("__MON_LIMIT_MS__", String(SIM_SECONDS * 1000)) },
       ...Object.entries(ARDUINO_LIBS).filter(([n]) => !own.has(n)).map(([file, c]) => ({ file, code: c })), ...codes];
+  } else if (lang === "java") {
+    // El servidor guarda el principal como prog.java: una clase pública con otro nombre no compilaría ahí.
+    // Se quita «public» solo de las clases de nivel superior del principal; el resto queda igual.
+    code = code.replace(/^(\s*)public\s+((?:final\s+|abstract\s+)*(?:class|interface|enum|record)\s)/gm, "$1$2");
   } else if (lang === "go") {
     // Varios archivos del mismo paquete: se compilan juntos (go run *.go). Los nombres van en las opciones.
     for (const f of near) if (ext(f.path) === "go" && !f.path.slice(base.length).includes("/")) opts.push(rel(f.path));
@@ -143,10 +149,13 @@ export async function runProject(lang: string, files: RunFile[], main: string, s
   compiler ||= FALLBACK[lang] ?? "";
   if (!compiler) throw new Error(`No hay un compilador para ${lang}.`);
   const body = buildRun(lang, files, main, stdin, compiler);
-  const r = await fetchFn(`${RUN_ENDPOINT}/compile.json`, {
+  const send = () => fetchFn(`${RUN_ENDPOINT}/compile.json`, {
     method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "MonCode/1.0" }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000)
   });
-  if (!r.ok) { if (r.status >= 500 || r.status === 429) resetCompilerCache(); throw new Error(`El servidor de pruebas respondió ${r.status}.`); }
+  let r = await send();
+  // Muchas pruebas seguidas: el servidor pide esperar. Se espera un poco (máx. 6 s) y se intenta una vez más.
+  if (r.status === 429) { const wait = Math.min(6, Math.max(2, Number(r.headers.get("retry-after")) || 4)); await new Promise(ok => setTimeout(ok, wait * 1000)); r = await send(); }
+  if (!r.ok) { if (r.status >= 500) resetCompilerCache(); throw new RunBusy(r.status); }
   const board = lang === "arduino" || lang === "esp32" || lang === "raspberrypi" || lang === "micropython";
   return normalizeRun((await r.json()) as Record<string, unknown>, compiler, board, board ? "simulador" : main.split("/").pop() ?? "");
 }
