@@ -1,11 +1,12 @@
 // Piezas del chat para los grandes sistemas: historial de pasos, fuentes, memoria, rutinas, trabajo en segundo plano
 // y el botón de herramientas (Mon Multiverse).
 import { useEffect, useRef, useState } from "react";
-import { Blocks, Brain, CalendarClock, Code2, FlaskConical, Globe, Image as ImageIcon, LayoutGrid, Link2, ListChecks, Network, Newspaper, Scale, Search, Sparkles, Square, Users, Workflow, X } from "lucide-react";
+import { Blocks, Brain, CalendarClock, ChevronDown, Code2, FlaskConical, Globe, Image as ImageIcon, LayoutGrid, Link2, ListChecks, Network, Newspaper, Scale, Search, Sparkles, Square, Users, Workflow, X } from "lucide-react";
 import Markdown from "./Markdown";
 import Mascot from "./Mascot";
 import type { ChatMessage, ChatMeta } from "../lib/types";
 import { REPEAT_LABEL, fmtTime, type Extension, type Routine } from "../lib/systems";
+import type { WorkMode } from "../lib/workMode";
 
 const secs = (ms: number) => (ms < 1000 ? "0 s" : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
 
@@ -58,6 +59,34 @@ export function WorkingBubble({ working, onStop }: { working: NonNullable<ChatMe
       {working.text ? <div className="bg-text"><Markdown text={working.text}/></div> : null}
       <small className="muted">Puedes cerrar la pestaña o ir a otro apartado: la respuesta se guarda sola y te aviso cuando termine.</small>
     </div></div></div>;
+}
+
+/** Selector compacto del agente integrado al chat normal. */
+export function WorkModeMenu({ value, onChange, disabled = false }: { value: WorkMode; onChange: (mode: WorkMode) => void; disabled?: boolean }) {
+  const [open, setOpen] = useState(false); const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => { if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  const options: { id: WorkMode; name: string; desc: string }[] = [
+    { id: "app", name: "Solo aplicación", desc: "Resuelve dentro de Mon IA, sin herramientas locales." },
+    { id: "tools", name: "Aplicación + herramientas", desc: "Usa conectores y Monlearns disponibles. Para operar en tu PC o navegador, activa MonLocal o Mon Chrome." },
+    { id: "auto", name: "Automático", desc: "Mon elige entre las herramientas conectadas a este chat. Las acciones en tu PC o navegador requieren activar su módulo y aprobarlas." }
+  ];
+  const selected = options.find(x => x.id === value) ?? options[0];
+  return <div className="model-menu work-mode-menu" ref={ref}>
+    <button className="model-btn work-mode-trigger" disabled={disabled} onClick={() => setOpen(o => !o)} aria-haspopup="menu" aria-expanded={open} title={`Modo de trabajo: ${selected.name}`} aria-label={`Modo de trabajo: ${selected.name}`}>
+      <Sparkles size={15}/><span>{selected.name}</span><ChevronDown size={13}/>
+    </button>
+    {open && <div className="model-pop work-mode-pop" role="menu" aria-label="Modo de trabajo">
+      <div className="model-group-title">Cómo trabaja Mon</div>
+      {options.map(o => <button key={o.id} className={`model-opt${value === o.id ? " on" : ""}`} role="menuitemradio" aria-checked={value === o.id} onClick={() => { onChange(o.id); setOpen(false); }}>
+        <span className="mo-text"><b>{o.name}</b><small>{o.desc}</small></span>{value === o.id ? <b aria-hidden="true">✓</b> : null}
+      </button>)}
+    </div>}
+  </div>;
 }
 
 export type ToolId = "image" | "artifact" | "sources" | "research" | "judge" | "flow" | "graph" | "spaces" | "pulse" | "lab" | "code" | "store";

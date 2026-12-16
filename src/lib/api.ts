@@ -206,7 +206,7 @@ function duetChannelFor(name: string, req: unknown): { duetChannel?: string } {
 /** Zona horaria del dispositivo (Mon Duet la usa para fechas y recordatorios). */
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Guatemala"; } catch { return "America/Guatemala"; } };
 
-export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[]; /** Mon Sources: buscar en la web con fuentes. */ sources?: boolean; /** Mon Ligero: respuestas cortas. */ lite?: boolean }
+export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[]; /** Mon Sources: buscar en la web con fuentes. */ sources?: boolean; /** Mon Ligero: respuestas cortas. */ lite?: boolean; /** false = sin emojis. */ emojis?: boolean; /** Agente integrado en el chat; no ejecuta herramientas locales por sí mismo. */ workMode?: "app" | "tools" | "auto"; /** Proyecto de Mon Code activo; el servidor verifica propiedad. */ projectId?: string | null }
 
 /** Llama al chat con streaming: el servidor envía líneas JSON { chunk: { delta } } y al final { result } o { error }. */
 export async function streamChat(req: ChatRequest, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void) {
@@ -321,11 +321,11 @@ export function describeError(e: unknown): ErrorInfo {
   if (typeof e === "string") return { title: "Algo no salió bien", message: e, detail: "", tone: "error" };
   const err = (e ?? {}) as Partial<ApiError> & { message?: string; code?: string };
   const code = err.code ?? "desconocido";
-  const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null; skipped?: string[]; model?: string; status?: number; area?: string };
+  const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null; skipped?: string[]; model?: string; status?: number; area?: string; detail?: string; providerCode?: string };
   const pub = !adminView;
   const at = d.retryAtMs ? new Date(d.retryAtMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" }) : "";
   const tech = [`Código: ${code.replace(/^functions\//, "")}`, d.kind && `tipo: ${d.kind}`, !pub && d.model && `modelo: ${d.model}`,
-    !pub && d.skipped?.length && `proveedores: ${d.skipped.join("; ")}`, at && `reintento: ${at}`, err.message && !(pub && VENDOR_TXT.test(err.message)) && `mensaje: ${err.message}`,
+    !pub && d.skipped?.length && `proveedores: ${d.skipped.join("; ")}`, !pub && d.providerCode && `proveedor: ${d.providerCode}`, !pub && d.status && `HTTP: ${d.status}`, !pub && d.detail && `detalle: ${d.detail}`, at && `reintento: ${at}`, err.message && !(pub && VENDOR_TXT.test(err.message)) && `mensaje: ${err.message}`,
     new Date().toLocaleTimeString("es-GT")].filter(Boolean).join(" · ");
   const r = (title: string, message: string, tone: ErrorInfo["tone"] = "error", action?: ErrorAction): ErrorInfo => ({ title, message, detail: tech, action, tone });
   switch (d.kind) {
@@ -352,6 +352,12 @@ export function describeError(e: unknown): ErrorInfo {
     case "feature_off": return r("Esta función está pausada", err.message ?? "El administrador la desactivó por ahora.", "info");
     case "owner_only": return r("Solo el propietario", err.message ?? "Esto solo lo puede hacer el creador de Mon IA.", "info");
     case "media_balance": case "media_key": return r(pub ? "Esta sección no está disponible ahora" : "Falta saldo o la clave falló", pub ? "Estamos preparando la creación de videos y música. Vuelve a intentarlo más tarde. No se gastó tu intento." : err.message ?? "", "warn");
+    case "gemini_key_missing": return r("Mon Pulse necesita configuración", pub ? "La búsqueda de actualidad está temporalmente sin configurar. El administrador debe habilitar el servicio de búsqueda." : "Falta GEMINI_API_KEY. Configúrala en el panel de Proveedores IA o en los secretos del servidor; no la pongas en VITE_* ni en .env.production.", "warn");
+    case "gemini_auth": return r("La búsqueda de Gemini no tiene permiso", pub ? "El servicio de búsqueda está temporalmente indisponible. El equipo de Mon IA debe revisar su configuración." : "Google rechazó la clave o la API no está habilitada para el proyecto. Revisa la clave, el acceso a Gemini API y la facturación.", "warn", "retry");
+    case "search_quota": return r("Se alcanzó el límite diario de búsquedas", "Mon Pulse podrá volver a buscar cuando se renueve la cuota global.", "warn");
+    case "search_provider_rate": return r("Google está limitando las búsquedas", "Espera unos minutos y vuelve a intentarlo. No se gastó tu mensaje.", "warn", "retry");
+    case "search_provider": case "search_model_unavailable": return r("Mon Pulse no pudo conectarse a la búsqueda", pub ? "El servicio de actualidad está temporalmente indisponible. Inténtalo más tarde." : "Revisa el modelo de búsqueda configurado en Plataforma y el acceso a Google Gemini.", "warn", "retry");
+    case "search_no_results": return r("No encontramos resultados recientes", "Prueba con un tema más específico o con otras palabras.", "info");
     case "image_rejected": return r("No se pudo crear esa imagen", err.message ?? "Prueba describiéndola de otra forma.", "warn");
   }
   if (code.startsWith("auth/")) {

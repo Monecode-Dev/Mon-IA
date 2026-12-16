@@ -2,7 +2,7 @@
 
 ## Qué hace esta versión
 
-MonLocal es un proceso de escritorio Electron que expone un puente HTTP solo en `127.0.0.1:32145`. Administra el ciclo básico de Ollama, consulta recursos, lista/descarga/elimina modelos, envía chats locales en streaming y expone operaciones limitadas de Arduino CLI.
+MonLocal es un proceso de escritorio Electron que expone un puente HTTP solo en `127.0.0.1:32145`. Administra el ciclo básico de Ollama, consulta recursos, lista/descarga/elimina modelos, envía chats locales en streaming, expone operaciones limitadas de Arduino CLI y ofrece Terminal local con autorización nativa por comando.
 
 ### Seguridad del puente
 
@@ -11,7 +11,7 @@ MonLocal es un proceso de escritorio Electron que expone un puente HTTP solo en 
 - No permite cualquier dominio `*.vercel.app`: el usuario autoriza el origen HTTPS exacto desde la ventana de MonLocal.
 - Rechaza `Origin: null` excepto para la acción local de autorización del origen.
 - No expone `nodeIntegration`; `contextIsolation` y `sandbox` están activados.
-- No ejecuta comandos arbitrarios recibidos desde el navegador o desde la IA. Las llamadas a Arduino CLI usan argumentos separados y listas permitidas de placas, cores y bibliotecas.
+- Arduino CLI usa argumentos separados y listas permitidas de placas, cores y bibliotecas. La Terminal local sí ejecuta comandos de shell solicitados desde la interfaz, pero solo después de una confirmación nativa que muestra el comando y la carpeta de trabajo. Hay un bloqueo básico de algunas operaciones destructivas, límites de procesos, duración y salida; no es una caja de arena, no protege frente a código malicioso autorizado y no debe usarse con comandos que no entiendas.
 - Las operaciones de carga, eliminación de modelos, instalación de CLI/bibliotecas y eliminación de cores exigen confirmación explícita.
 
 El puente no es una frontera de seguridad frente a otros procesos locales del mismo usuario. No lo expongas a la red LAN ni cambies `HOST` a `0.0.0.0`.
@@ -78,6 +78,6 @@ Se consulta RAM total/libre, CPU, núcleos y espacio libre del directorio de mod
 
 ## Variables de entorno web/backend
 
-El archivo `.env.example` contiene únicamente configuración pública de Firebase y opciones de desarrollo. Cópialo como `.env.local` y rellena los valores públicos desde Firebase Console.
+El archivo `.env.production` del proyecto contiene únicamente la configuración pública web `VITE_FIREBASE_*` de Firebase y se conserva en el repositorio para que Vite compile producción; no son claves secretas y no hace falta duplicarlas en Vercel. `.env.example` sirve como plantilla de desarrollo local y puedes copiarlo a `.env.local`.
 
 Las credenciales privadas de proveedores y backend (por ejemplo `FIREBASE_SERVICE_ACCOUNT`, `CLOUDFLARE_AI_TOKEN`, `MON_ADMIN_BOOTSTRAP_UID`) deben configurarse en el entorno seguro de Vercel/Firebase según el despliegue existente. Nunca las pongas en `VITE_*`, en el repositorio ni dentro del instalador Electron.

@@ -6,7 +6,7 @@ const originalLoad = Module._load;
 const listeners = new Map();
 const temp = require('node:os').tmpdir() + '/monlocal-smoke-' + process.pid;
 const electronStub = {
-  app: { getPath: () => temp, getVersion: () => '0.3.0-test', requestSingleInstanceLock: () => true, quit: () => {}, whenReady: () => Promise.resolve(), on: (name, fn) => listeners.set(name, fn) },
+  app: { getPath: () => temp, getVersion: () => '0.4.0-test', requestSingleInstanceLock: () => true, quit: () => {}, whenReady: () => Promise.resolve(), on: (name, fn) => listeners.set(name, fn) },
   BrowserWindow: class { constructor() { this.webContents = { setWindowOpenHandler() {}, on() {} }; } loadURL() {} isDestroyed() { return false; } isMinimized() { return false; } restore() {} focus() {} },
   shell: { openExternal: async () => {} },
   dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) }
@@ -51,7 +51,14 @@ const requestWithHost = () => new Promise((resolve, reject) => { const req = htt
     const localChat = await realFetch(`${base}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'test-model:latest', messages: [{ role: 'user', content: 'hola' }], context: 2048 }) });
     const localChatText = await localChat.text(); global.fetch = realFetch;
     if (!localChat.ok || !localChatText.includes('Hola ') || !localChatText.includes('Mon')) throw new Error('Ollama chat streaming proxy failed');
+    const ctl = await (await fetch(`${base}/control/status`)).json();
+    if (!ctl.ok || ctl.active !== false) throw new Error('control status failed');
+    const ctlNoConfirm = await fetch(`${base}/control/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (ctlNoConfirm.status !== 400) throw new Error('control start without confirmation was not rejected');
+    const ctlNoSession = await fetch(`${base}/control/act`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 'x'.repeat(64), action: { type: 'click', x: 0.5, y: 0.5 } }) });
+    if (ctlNoSession.status !== 409) throw new Error('control action without a session was not rejected');
     console.log('PASS health');
+    console.log('PASS control is off by default and needs confirmation and a session');
     console.log('PASS system resources');
     console.log(`PASS Arduino CLI detection endpoint (installed=${arduinoData.arduinoCli})`);
     console.log('PASS rejects untrusted origin');

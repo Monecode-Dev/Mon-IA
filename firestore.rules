@@ -34,6 +34,7 @@ service cloud.firestore {
           && request.resource.data.files is map && request.resource.data.files.size() <= 300
           && request.resource.data.folders is list && request.resource.data.folders.size() <= 100
           && request.resource.data.kind in ['web', 'general'];
+        match /agentMemory/{document=**} { allow read, write: if false; }
         match /history/{versionId} {
           allow read, delete: if isOwner(uid);
           allow create: if isOwner(uid) && request.resource.data.keys().hasOnly(['files', 'note', 'at'])

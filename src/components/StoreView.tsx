@@ -1,6 +1,6 @@
 // Tienda Mon (Mon Ecosystem): extensiones para instalar, y atajos a Monlearns, mods, espacios y personalización.
 import { useState } from "react";
-import { AtSign, Blocks, Check, LayoutGrid, Link2, Palette, Plus, Store, Users } from "lucide-react";
+import { AtSign, Blocks, Check, ChevronRight, LayoutGrid, Link2, Palette, Plus, Store, Users } from "lucide-react";
 import ErrorCard from "./ErrorCard";
 import { ExtensionPanel } from "./ChatExtras";
 import { useExtensions } from "../lib/extensions";
@@ -13,11 +13,13 @@ export default function StoreView({ uid, signedIn, onLogin, onOpenTab }: { uid: 
   const shown = ext.catalog.filter(e => (kind === "todo" || e.kind === kind) && (e.name + " " + e.description).toLowerCase().includes(q.trim().toLowerCase()));
   return <section className="content-view store-view"><h1><Store size={22}/> Tienda Mon</h1>
     <p className="muted">Instala extensiones para el chat: <b>comandos</b> que preparan un pedido (como <code>/resumir</code>) y <b>paneles</b>, mini apps que se abren al lado del chat. Las encuentras en el botón de herramientas del chat.</p>
-    <div className="store-links">
-      <button className="store-link" onClick={() => onOpenTab("monlearns")}><AtSign size={18}/><b>Monlearns</b><small>Habilidades que activas con @nombre, como @tutor o @hu-mon</small></button>
-      <button className="store-link" onClick={() => onOpenTab("mods")}><Blocks size={18}/><b>Mods</b><small>Temas, paneles y comandos para cambiar cómo se ve Mon IA</small></button>
-      <button className="store-link" onClick={() => onOpenTab("spaces")}><Users size={18}/><b>Espacios compartidos</b><small>Trabaja con otras personas y Mon IA</small></button>
-      <button className="store-link" onClick={() => onOpenTab("settings")}><Palette size={18}/><b>Personalización</b><small>Colores, diseño, letra, Mon Ligero y voz</small></button>
+    <div className="store-links">{([
+      ["monlearns", <AtSign size={20}/>, "Monlearns", "Habilidades con @nombre, como @tutor o @colegio"],
+      ["mods", <Blocks size={20}/>, "Mods", "Temas, tipografías, paneles y comandos"],
+      ["spaces", <Users size={20}/>, "Espacios", "Trabaja con otras personas y Mon IA"],
+      ["settings", <Palette size={20}/>, "Personalización", "Colores, diseño, letra, emojis y voz"]
+    ] as const).map(([tab, icon, name, desc]) => <button key={tab} className="store-link" onClick={() => onOpenTab(tab)}>
+      <span className="store-link-ico">{icon}</span><span className="store-link-txt"><b>{name}</b><small>{desc}</small></span><ChevronRight size={16} className="store-link-go"/></button>)}
     </div>
     <div className="row wrap"><div className="seg" role="tablist">
       {(["todo", "comando", "panel"] as const).map(k => <button key={k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{k === "todo" ? "Todas" : k === "comando" ? "Comandos" : "Paneles"}</button>)}</div>

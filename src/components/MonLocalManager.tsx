@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, Download, HardDrive, Play, RefreshCw, Trash2, Square } from "lucide-react";
 import { MON_LOCAL_URL, readLocalAlias, readLocalModel, saveLocalModel } from "../lib/monLocal";
 import { doc, onSnapshot } from "firebase/firestore";
+import AutoSetup from "./AutoSetup";
 import { db } from "../lib/firebase";
 
 type Model = { name: string; size: number; modifiedAt?: string; running?: boolean };
@@ -129,6 +130,7 @@ export default function MonLocalManager() {
   return <div className="panel">
     <div className="row between"><h3><Cpu size={18}/> MonLocal · modelos locales</h3><button className="secondary small" onClick={() => void refresh()} disabled={busy}><RefreshCw size={14}/> Actualizar</button></div>
     <p className="tiny muted">La inferencia se ejecuta en este equipo mediante Ollama (software de terceros). Este panel nunca cambia automáticamente a proveedores en la nube.</p>
+    <AutoSetup mode="computer" onDone={() => { setSelectedModel(readLocalModel()); void refresh(); }}/>
     <p className="tiny"><b>Motor:</b> {engine}</p>
     <div className="row wrap"><button className="secondary small" onClick={() => void engineAction("start")} disabled={busy}><Play size={14}/> Iniciar motor</button><button className="secondary small" onClick={() => void engineAction("stop")} disabled={busy}><Square size={14}/> Detener motor iniciado por MonLocal</button><button className="ghost small" onClick={() => void openOllamaDownload()}>Instalar Ollama desde su web oficial</button></div>
     {resources && <div className="grid2"><div className="notice"><b>Memoria RAM</b><p className="tiny">{fmt(resources.totalRamBytes)} total · {fmt(resources.freeRamBytes)} libre</p></div><div className="notice"><b>Procesador</b><p className="tiny">{resources.cpu || "No disponible"} · {resources.cpuCores ?? "?"} núcleos</p></div><div className="notice"><b><HardDrive size={14}/> Almacenamiento de modelos</b><p className="tiny">{fmt(resources.storage?.freeBytes)} libre / {fmt(resources.storage?.totalBytes)} total</p><p className="tiny muted">{resources.storage?.path}</p><button className="secondary small" onClick={() => void chooseDirectory()} disabled={busy}>Cambiar carpeta…</button></div><div className="notice"><b>GPU</b><p className="tiny">{resources.gpu?.note || "Detección no disponible"}</p></div></div>}

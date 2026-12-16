@@ -72,21 +72,40 @@ Si todo está bien, responde solo con la línea «SIN CAMBIOS» y una frase de p
 Si encuentras fallos, di cada uno en una línea («Fallo: …») y corrígelos con bloques \`\`\`editar (o el archivo completo si es más fácil).
 Corrige SOLO fallos reales: no reescribas lo que funciona.`;
 
-export interface CodeTask { phase: "plan" | "step" | "review" | "single"; plan: string; step: number; total: number; report: string }
+/** Enfoques de los auditores que trabajan en paralelo (fase «audit»): cada uno mira el proyecto desde un ángulo distinto. */
+export const AUDIT_FOCUSES = ["bugs", "requisitos", "movil"] as const;
+export type AuditFocus = (typeof AUDIT_FOCUSES)[number];
+export interface CodeTask { phase: "plan" | "step" | "review" | "audit" | "single"; plan: string; step: number; total: number; report: string; focus?: AuditFocus }
+
+const AUDIT_ANGLE: Record<AuditFocus, string> = {
+  bugs: "ERRORES: funciones o variables sin definir o mal escritas, ids que el JavaScript busca y no existen en el HTML, archivos o rutas que no existen, código a medias («...», TODO), eventos conectados varias veces, estado que no se reinicia, temporizadores sin limpiar.",
+  requisitos: "REQUISITOS: compara la petición y la lista de requisitos del plan UNO POR UNO. Di cuáles faltan, cuáles están a medias y qué botones o pantallas no hacen nada.",
+  movil: "CELULAR Y USO: ¿funciona con el dedo (controles táctiles, botones grandes)? ¿algo se sale de la pantalla a 390 px? ¿el contraste y los textos se leen? ¿hay estados vacíos, de error y de fin de juego claros?"
+};
+
+/** Fase de auditoría: un revisor SOLO informa (no escribe código) para que varios trabajen a la vez sin pisarse. */
+export const codeAuditPhase = (focus: AuditFocus) => `AHORA ERES UN AUDITOR y trabajas en paralelo con otros. El proyecto ya está construido. NO escribas código ni bloques de archivos: solo informa.
+Tu enfoque único: ${AUDIT_ANGLE[focus]}
+Mira SOLO ese enfoque (los demás auditores ven lo otro). Responde con una línea por problema real, así: «Fallo: archivo → qué pasa → cómo arreglarlo en una frase».
+Máximo 8 líneas, solo fallos reales y comprobables, del más grave al menos grave. Si no hay ninguno, responde solo con la línea «SIN CAMBIOS» y una frase de por qué.`;
 
 /** Lee y limpia los datos de la fase que manda el navegador. */
 export function readCodeTask(data: Record<string, unknown> | undefined): CodeTask {
   const s = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-  const phase = data?.phase === "plan" || data?.phase === "step" || data?.phase === "review" ? data.phase : "single";
+  const phase = data?.phase === "plan" || data?.phase === "step" || data?.phase === "review" || data?.phase === "audit" ? data.phase : "single";
   const total = Math.min(6, Math.max(1, Math.round(Number(data?.total) || 1)));
   const step = Math.min(total, Math.max(1, Math.round(Number(data?.step) || 1)));
-  return { phase, plan: s(data?.plan, 3000), step, total, report: s(data?.report, 3500) };
+  const focus = (AUDIT_FOCUSES as readonly string[]).includes(data?.focus as string) ? (data?.focus as AuditFocus) : "bugs";
+  return { phase, plan: s(data?.plan, 3000), step, total, report: s(data?.report, 3500), ...(phase === "audit" ? { focus } : {}) };
 }
 
 /** Texto que acompaña a la petición según la fase. */
 export function codeTaskText(task: CodeTask, instruction: string): string {
   if (task.phase === "plan") return `Petición: ${instruction}`;
   const report = task.report ? `\n\n${task.report}` : "";
+  if (task.phase === "audit") {
+    return `Petición original: ${instruction}${task.plan ? `\n\nPlan y requisitos:\n${task.plan}` : ""}\n\nAudita el proyecto terminado con tu enfoque y solo informa.${report}`;
+  }
   if (task.phase === "review") {
     return `Petición original: ${instruction}${task.plan ? `\n\nPlan y requisitos:\n${task.plan}` : ""}\n\nRevisa el proyecto terminado y corrige solo los fallos reales.${report}`;
   }
@@ -99,4 +118,4 @@ export function codeTaskText(task: CodeTask, instruction: string): string {
 }
 
 /** Tokens de salida: el plan es corto; construir necesita espacio. */
-export const codeMaxTokens = (task: CodeTask, effortTokens: number) => (task.phase === "plan" ? 1600 : Math.max(effortTokens, 4096));
+export const codeMaxTokens = (task: CodeTask, effortTokens: number) => (task.phase === "plan" ? 1600 : task.phase === "audit" ? 1200 : Math.max(effortTokens, 4096));

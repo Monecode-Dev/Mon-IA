@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { AtSign, Blocks, Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug, Workflow, Users, Store, Newspaper, Scale, Loader2 } from "lucide-react";
+import { AtSign, Blocks, Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug, Workflow, Users, Store, Newspaper, Scale, Loader2, Terminal } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
 /** Muestra Mon Videos y Mon Música (se crean en el navegador, sin proveedores externos). */
 export const STUDIO_ON = true;
-export type Tab = "chat" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "siteai" | "connectors" | "monlearns" | "mods" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings" | "flow" | "spaces" | "store" | "pulse" | "lab" | "monGames";
+export type Tab = "chat" | "terminal" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "siteai" | "connectors" | "monlearns" | "mods" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings" | "flow" | "spaces" | "store" | "pulse" | "lab" | "monGames";
 
 interface Props {
   user: User | null; localMode: boolean; tab: Tab; setTab: (t: Tab) => void; open: boolean; close: () => void;
@@ -45,6 +45,7 @@ export default function Sidebar(p: Props) {
         {p.onDuet && !p.localMode && <button className={p.duetActive && p.tab === "chat" ? "nav duet active" : "nav duet"} onClick={() => { p.onDuet!(); p.close(); }} title="Tu asistente personal"><Mascot kind="duet" size={20} still/><span>Mon Duet</span>{p.duetLocked && <span className="nav-pro">Pro</span>}</button>}
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
         {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
+        {nav("terminal", <Terminal size={17}/>, "Terminal local")}
         {nav("stickys", <Mascot kind="stickys" size={20} still/>, "Mon Stickys")}
         {STUDIO_ON && nav("videos", <Mascot kind="video" size={20} still/>, "Mon Videos")}
         {STUDIO_ON && nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}

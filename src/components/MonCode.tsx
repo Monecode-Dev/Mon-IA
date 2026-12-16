@@ -18,6 +18,7 @@ import ConnectorLogo from "./ConnectorLogo";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import PublishDialog from "./PublishDialog";
+import { publishActiveProject } from "../lib/workMode";
 
 type Pos = "right" | "left" | "bottom" | "hidden";
 interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; side: boolean; /** ancho del panel de archivos/agente (px) */ sideW: number; /** panel a la derecha */ sideRight: boolean }
@@ -68,7 +69,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const loadedId = useRef("");
   useEffect(() => {
     if (!current || loadedId.current === current.id) return;
-    loadedId.current = current.id; localStorage.setItem("mon-code-current", current.id); setCurrentId(current.id);
+    loadedId.current = current.id; localStorage.setItem("mon-code-current", current.id); localStorage.setItem("mon-code-current-name", current.name); publishActiveProject({ id: current.id, name: current.name }, uid); setCurrentId(current.id);
     setName(current.name); setFiles(current.files ?? {}); setSaved(current.files ?? {}); setFolders(current.folders ?? []);
     const first = "index.html" in (current.files ?? {}) ? "index.html" : Object.keys(current.files ?? {})[0] ?? "";
     setTabs(first ? [first] : []); setActive(first); setLogs([]); setRunKey(k => k + 1);
@@ -90,6 +91,9 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     }, 1200);
     return () => clearTimeout(t);
   }, [files, folders, name, dirty.length, current, uid]);
+
+  // El chat normal recibe el contexto del proyecto activo sin abrir otra sección de agente.
+  useEffect(() => { if (current) publishActiveProject({ id: current.id, name: name || current.name }, uid); }, [current?.id, name]);
 
   // Vista previa aislada + errores de la consola.
   const entry = "index.html" in files ? "index.html" : Object.keys(files).find(p => /\.html?$/.test(p));

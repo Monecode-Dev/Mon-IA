@@ -33,7 +33,7 @@ function localAlias(mode: AiMode): string {
   return mode === "phone" ? (phoneModelById(readPhoneModel())?.name ?? "Modelo del teléfono") : (readLocalAlias() || "Modelo local");
 }
 
-export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean } = {}) {
+export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean; emojis?: boolean; workMode?: "app" | "tools" | "auto"; projectId?: string } = {}) {
   /** Computadora (Ollama) y teléfono (en el navegador) guardan las conversaciones solo en este dispositivo. */
   const isLocal = aiMode === "computer" || aiMode === "phone";
   const [chats, setChats] = useState<ChatMeta[]>([]);
@@ -91,12 +91,16 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   const run = useCallback(async (req: Parameters<typeof streamChat>[0]) => {
     setError(null); setSending(true); setStreaming(""); setStatus("Analizando solicitud");
     abort.current = new AbortController();
+    let raf = 0;
     try {
       let text = "";
       liveId.current = req.chatId;
-      const cloudExtra = aiMode === "cloud" && (req.action === "send" || req.action === "edit") ? { ...(extraRef.current.sources ? { sources: true } : {}), ...(extraRef.current.lite ? { lite: true } : {}) }
-        : aiMode === "cloud" && extraRef.current.lite ? { lite: true } : {};
-      const r = await streamChat({ ...req, ...cloudExtra }, d => { text += d; setStatus(""); setStreaming(s => s + d); }, abort.current.signal, setStatus);
+      const noEmoji = extraRef.current.emojis === false ? { emojis: false } : {};
+      const cloudExtra = aiMode === "cloud" ? { ...(req.action === "send" || req.action === "edit" ? (extraRef.current.sources ? { sources: true } : {}) : {}), ...(extraRef.current.lite ? { lite: true } : {}), ...noEmoji, workMode: extraRef.current.workMode ?? "app", ...(extraRef.current.projectId ? { projectId: extraRef.current.projectId } : {}) } : {};
+      // Velocidad en celular: se pintan los trozos del streaming una vez por cuadro (no una vez por trozo).
+      let buf = "";
+      const flush = () => { raf = 0; const b = buf; buf = ""; if (b) setStreaming(s => s + b); };
+      const r = await streamChat({ ...req, ...cloudExtra }, d => { text += d; buf += d; setStatus(""); if (!raf) raf = requestAnimationFrame(flush); }, abort.current.signal, setStatus);
       // Aviso si la persona cambió de pestaña o minimizó mientras la IA respondía.
       if (r && !("pending" in r && r.pending)) {
         const body = (text || ("localAnswer" in r ? String(r.localAnswer || "") : "")).replace(/[#*_`>\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
@@ -114,7 +118,7 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
       // Si la respuesta se cortó, el mensaje ya quedó guardado: no se vuelve a mandar (la caja de texto se limpia) y se puede «Continuar».
       if ((e as { details?: { kind?: string } }).details?.kind === "partial" && req.action !== "continue" && !req.messages) return { chatId: req.chatId, messageId: "", provider: "", model: "", cut: true };
       return null;
-    } finally { setSending(false); setStreaming(""); setStatus(""); liveId.current = null; }
+    } finally { if (raf) cancelAnimationFrame(raf); setSending(false); setStreaming(""); setStatus(""); liveId.current = null; }
   }, [aiMode]);
 
   const saveLocal = useCallback((next: LocalChat[]) => {

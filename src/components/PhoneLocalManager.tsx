@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Download, Trash2, Zap } from "lucide-react";
+import AutoSetup from "./AutoSetup";
 import {
   PHONE_MODELS, deletePhoneModel, downloadPhoneModel, downloadedPhoneModels, phoneChat, phoneSupport, readPhoneConfig, readPhoneModel,
   savePhoneConfig, savePhoneModel, type PhoneConfig, type PhoneSupport
@@ -49,6 +50,7 @@ export default function PhoneLocalManager() {
 
   const ready = !!selected && have.includes(selected);
   return <div className="phone-local">
+    <AutoSetup mode="phone" onDone={() => { void refresh(); setSelected(readPhoneModel()); setCfg(readPhoneConfig()); }}/>
     <div className="notice"><div>
       <b>Mon IA sin Internet, dentro de este teléfono</b>
       <p className="tiny">No hay que instalar nada: descargas un modelo una vez (mejor con Wi-Fi) y queda guardado en el navegador. Después funciona en modo avión. Las conversaciones se quedan solo en este teléfono y nunca se envían a la nube.</p>

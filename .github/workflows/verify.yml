@@ -1,0 +1,75 @@
+name: Verify Mon IA
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-unit-tests:
+    name: Build and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Compile application and server
+        run: npm run build
+
+      - name: Run server tests
+        run: npm run test:server
+
+      - name: Run MonLocal terminal tests
+        run: npm run test:terminal
+
+      - name: Run Mon Chrome tests
+        run: npm run test:chrome
+
+  firebase-emulator-tests:
+    name: Firebase security and integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java for Firebase emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Test Firestore rules
+        run: npm run test:rules
+
+      - name: Test Storage rules
+        run: npm run test:storage-rules
+
+      - name: Test Firebase-backed flows
+        run: npm run test:e2e

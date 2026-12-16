@@ -12,6 +12,8 @@
 5. **Clave del servidor:** ⚙️ Configuración del proyecto → **Cuentas de servicio** → **Generar nueva clave privada** → se descarga un archivo `.json`. **No lo compartas con nadie.**
 
 ## 2. Vercel (tu proyecto → Settings → Environment Variables)
+
+**No copies las seis variables `VITE_FIREBASE_*` de `.env.production` a Vercel.** Ese archivo conserva la configuración pública del cliente Firebase y viaja en el repositorio para que Vite la lea durante el build. En Vercel solo van las credenciales privadas que necesita el backend (por ejemplo, `FIREBASE_SERVICE_ACCOUNT` y claves privadas de proveedores); nunca pongas esas claves en `.env.production` ni en variables `VITE_*`.
 Agrega estas variables y luego **Redeploy** (Deployments → ⋯ → Redeploy):
 
 | Variable | Valor |

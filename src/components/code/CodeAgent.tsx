@@ -72,13 +72,14 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   const [pushAsk, setPushAsk] = useState<string | null>(null);
 
   /** Una llamada al agente. phase: plan (solo pasos), step (un paso del plan) o single (todo de una vez). */
-  async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }) {
+  async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review" | "audit"; focus?: "bugs" | "requisitos" | "movil"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }, quiet = false) {
     let acc = "";
     const list = Object.entries(current).map(([path, content]) => ({ path, content }));
     const r = await streamCall<{ text: string; githubPush?: boolean }>("monCode", { instruction, files: list, model, effort, mode, ...(github ? { github } : {}), ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
-      acc += d; const n = narrate(acc); setLive(n.text); if (n.writing) setStatus(n.writing);
+      acc += d; if (quiet) return;
+      const n = narrate(acc); setLive(n.text); if (n.writing) setStatus(n.writing);
       else if (extra.phase === "plan") setStatus("Planeando los pasos");
-    }, abort.current!.signal, setStatus);
+    }, abort.current!.signal, quiet ? undefined : setStatus);
     if (r.githubPush && onGithubPush) setPushAsk(instruction);
     return r.text;
   }
@@ -181,14 +182,35 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     // Revisión final, como la haría un programador con experiencia: compara el código con lo pedido y corrige
     // fallos que la prueba no ve. Con esfuerzo Medio solo en trabajos por pasos; con Alto una vuelta, con Máximo dos.
     const reviews = effort === "maximo" ? 2 : effort === "alto" || (effort === "medio" && steps.length > 0) ? 1 : 0;
-    for (let r = 0; r < reviews && JSON.stringify(start) !== JSON.stringify(cur); r++) {
+    // Varios auditores a la vez (Alto: 2, Máximo: 3). Solo informan, no escriben: así no se pisan. El revisor recibe sus hallazgos.
+    let auditNotes = ""; let auditsAnswered = false;
+    const focuses = (effort === "maximo" ? ["bugs", "requisitos", "movil"] : effort === "alto" ? ["bugs", "requisitos"] : []) as ("bugs" | "requisitos" | "movil")[];
+    if (focuses.length && JSON.stringify(start) !== JSON.stringify(cur)) {
+      setStatus(`${focuses.length} auditores revisan el código a la vez`);
+      const found = await Promise.all(focuses.map(async focus => {
+        try { return { focus, reply: await callAgent(instruction, cur, { phase: "audit", focus, plan: planText, report }, true) }; }
+        catch (e) { if ((e as Error).name === "AbortError") throw e; return { focus, reply: "" }; }
+      }));
+      const label = { bugs: "Errores", requisitos: "Requisitos", movil: "Celular y uso" } as const;
+      const real = found.filter(f => f.reply && !reviewClean(f.reply));
+      auditsAnswered = found.some(f => f.reply);
+      if (auditsAnswered && !real.length && !(lastCheck && checkFailed(lastCheck))) {
+        add({ role: "assistant", text: `🔎 ${focuses.length} auditores (${focuses.map(f => label[f]).join(", ").toLowerCase()}) revisaron el código a la vez: no encontraron fallos.` });
+      } else if (real.length) {
+        auditNotes = real.map(f => `Auditor de ${label[f.focus].toLowerCase()}:\n${f.reply.trim().slice(0, 1200)}`).join("\n\n");
+        add({ role: "assistant", text: `🔎 ${real.length} de ${focuses.length} auditores encontraron cosas por corregir; las arreglo ahora.` });
+      }
+    }
+    // Si todos los auditores contestaron «SIN CAMBIOS» y la prueba pasó, no hace falta otro revisor (ahorra mensajes).
+    const auditorsClean = auditsAnswered && !auditNotes && !(lastCheck && checkFailed(lastCheck));
+    for (let r = 0; r < (auditorsClean ? 0 : reviews) && JSON.stringify(start) !== JSON.stringify(cur); r++) {
       setStatus(`Revisando el código como un revisor exigente${reviews > 1 ? ` (vuelta ${r + 1} de ${reviews})` : ""}`);
       const before = cur; const beforeCheck = lastCheck; const beforeReport = report; const beforeShot = shot;
       let reply = "";
       // La revisión es un extra: si los modelos gratis están ocupados (muchas llamadas seguidas), espera un poco y
       // lo intenta una vez más; si sigue sin modelo, el trabajo de los pasos ya quedó aplicado y probado.
       for (let attempt = 0; attempt < 2 && !reply; attempt++) {
-        try { reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report, screenshot: attempt ? "" : shot }); }
+        try { reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report: auditNotes ? `Hallazgos de los auditores (corrígelos primero):\n${auditNotes}\n\n${report}` : report, screenshot: attempt ? "" : shot }); auditNotes = ""; }
         catch (e) {
           if ((e as Error).name === "AbortError") throw e;
           if (attempt) break;

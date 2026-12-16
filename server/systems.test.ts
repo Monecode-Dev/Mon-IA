@@ -23,9 +23,12 @@ describe("permisos de las funciones", () => {
     expect(canUse(f, "spaces", "free", true).ok).toBe(true);
     expect(featureMessage("flow", { ok: false, reason: "plan", plan: "pro" })).toContain("Pro");
   });
-  it("valida el modelo de búsqueda, el tope y los comandos globales", () => {
+  it("valida el modelo de búsqueda, migra los Gemini antiguos, el tope y los comandos globales", () => {
     const f = normalizeFeatures({ searchModel: "x y; drop", searchPerDay: 99999, commands: [{ name: "Plan del día", prompt: "Organiza mi día" }, { name: "", prompt: "x" }] });
     expect(f.searchModel).toBe(DEFAULT_FEATURES.searchModel); expect(f.searchPerDay).toBe(5000); expect(f.commands).toHaveLength(1);
+    expect(DEFAULT_FEATURES.searchModel).toBe("gemini-3.8-flash");
+    expect(normalizeFeatures({ searchModel: "gemini-2.5-flash" }).searchModel).toBe("gemini-3.8-flash");
+    expect(normalizeFeatures({ searchModel: "gemini-2.0-flash" }).searchModel).toBe("gemini-3.8-flash");
   });
 });
 

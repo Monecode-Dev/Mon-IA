@@ -195,6 +195,22 @@ describe("Mon Code", () => {
   });
 });
 
+describe("Memoria de proyecto", () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), "users/alice/codeProjects/p-memory"), { name: "Proyecto", files: {}, folders: [], kind: "general" });
+      await setDoc(doc(ctx.firestore(), "users/alice/codeProjects/p-memory/agentMemory/state"), { items: [{ id: "m1", text: "Usa React en el frontend" }] });
+    });
+  });
+  it("solo puede consultarse mediante las funciones autenticadas del servidor", async () => {
+    const ref = doc(alice(), "users/alice/codeProjects/p-memory/agentMemory/state");
+    await assertFails(getDoc(ref));
+    await assertFails(setDoc(ref, { items: [] }));
+    await assertFails(getDoc(doc(env.authenticatedContext("bob").firestore(), "users/alice/codeProjects/p-memory/agentMemory/state")));
+    await assertFails(getDoc(doc(admin(), "users/alice/codeProjects/p-memory/agentMemory/state")));
+  });
+});
+
 describe("Apps publicadas", () => {
   it("cualquiera abre una app por su enlace; solo su dueño ve su lista; nadie escribe desde el navegador", async () => {
     await env.withSecurityRulesDisabled(async ctx => { await setDoc(doc(ctx.firestore(), "publishedApps/app1"), { owner: "alice", name: "Juego", html: "<h1>x</h1>" }); });

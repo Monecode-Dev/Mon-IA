@@ -58,7 +58,6 @@ export default function UsagePanel({ usage, summary, messages, streaming, model,
           <div className="usage-track context-track" role="progressbar" aria-label="Carga textual estimada del chat" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(contextPercent)}>
             <span style={{ width: `${contextPercent}%` }}/>
           </div>
-          <p className="tiny muted">Estimación local a partir del texto visible (~4 caracteres por token). La barra compara con el máximo de entrada de un mensaje; no es la ventana real del modelo ni el límite del chat.</p>
         </section>
 
         <section className="usage-card">
@@ -83,7 +82,7 @@ export default function UsagePanel({ usage, summary, messages, streaming, model,
 
         {error && <div className="error usage-error" role="alert">{error}</div>}
         <div className="row between usage-footer">
-          <span className="tiny muted">Los límites disponibles dependen del plan y del proveedor.</span>
+          <span className="tiny muted">Los límites dependen de tu plan.</span>
           <button className="secondary small" onClick={() => { onClose(); onPlans(); }}>Ver planes</button>
         </div>
       </div>

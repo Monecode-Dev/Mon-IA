@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowUp, AudioLines, AtSign, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, Play, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
+import { ArrowUp, AudioLines, AtSign, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
@@ -29,7 +29,9 @@ import JudgePanel from "./JudgePanel";
 import ResearchPanel from "./ResearchPanel";
 import { AdSlot } from "./Ads";
 import { duetAction, hideDuetTags, setDuetChannel } from "../lib/duetBoard";
-import { ExtensionPanel, MemoryChip, RoutinesChip, SourcesList, StepsTrail, ToolsMenu, WorkingBubble, isWorking, type ToolId } from "./ChatExtras";
+import { ExtensionPanel, MemoryChip, RoutinesChip, SourcesList, StepsTrail, ToolsMenu, WorkModeMenu, WorkingBubble, isWorking, type ToolId } from "./ChatExtras";
+import ProjectMemoryPanel from "./ProjectMemoryPanel";
+import type { ActiveProjectContext, WorkMode } from "../lib/workMode";
 import { featureOn, sys, type Extension, type Features } from "../lib/systems";
 import { useExtensions } from "../lib/extensions";
 import type { ChatMeta } from "../lib/types";
@@ -91,6 +93,8 @@ interface Props {
   sourcesOn?: boolean; setSourcesOn?: (on: boolean) => void; lite?: boolean; onOpenTab?: (tab: string) => void;
   /** Abre el modo voz (hablar con Mon IA por micrófono). */
   onVoice?: () => void;
+  /** Agente central integrado al chat: solo app, herramientas o selección automática. */
+  workMode: WorkMode; setWorkMode: (mode: WorkMode) => void; projectContext: ActiveProjectContext | null;
 }
 
 export function GeneratedPic({ uid, picId }: { uid: string | null; picId: string }) {
@@ -117,6 +121,43 @@ export default function ChatView(p: Props) {
   const can = (id: Parameters<typeof featureOn>[1]) => !!p.features && !p.localMode && featureOn(p.features, id, p.guest ? "free" : p.plan, p.isAdmin);
   const ext = useExtensions(p.signedIn ? p.uid : null, can("extensions"));
   const [panelExt, setPanelExt] = useState<Extension | null>(null);
+  const [projectMemoryOpen, setProjectMemoryOpen] = useState(false);
+  // Acciones de un toque bajo cada respuesta.
+  const camRef = useRef<HTMLInputElement>(null);
+  const [speaking, setSpeaking] = useState("");
+  useEffect(() => () => { try { window.speechSynthesis?.cancel(); } catch { /* sin voz */ } }, []);
+  const plain = (t: string) => t.replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#*_`>~|]/g, "").replace(/\s+/g, " ").trim();
+  function speak(m: ChatMessage) {
+    const ss = window.speechSynthesis;
+    if (!ss) { setToast({ text: "Tu navegador no puede leer en voz alta.", bad: true }); return; }
+    if (speaking === m.id) { ss.cancel(); setSpeaking(""); return; }
+    ss.cancel();
+    const u = new SpeechSynthesisUtterance(plain(m.content).slice(0, 3000)); u.lang = "es-419";
+    u.onend = u.onerror = () => setSpeaking(s => (s === m.id ? "" : s));
+    setSpeaking(m.id); ss.speak(u);
+  }
+  async function share(m: ChatMessage) {
+    const t = `${plain(m.content).slice(0, 1500)}\n\n— Mon IA`;
+    try { if (navigator.share) await navigator.share({ text: t }); else window.open(`https://wa.me/?text=${encodeURIComponent(t)}`, "_blank", "noopener"); } catch { /* la persona canceló */ }
+  }
+  async function keep(m: ChatMessage) {
+    try { await sys.memory("add", { text: plain(m.content).slice(0, 200) }); setToast({ text: "Guardado en tu memoria." }); }
+    catch { setToast({ text: "No se pudo guardar. Prueba con algo más corto o activa Mon Memoria en Configuración.", bad: true }); }
+  }
+  function verify() {
+    p.setSourcesOn?.(true);
+    setTimeout(() => { void Promise.resolve(p.onSend("Verifica tu respuesta anterior buscando en la web y cita las fuentes.")).finally(() => p.setSourcesOn?.(false)); }, 150);
+  }
+  // Foto a respuesta: se toma la foto y Mon IA la responde sin más pasos.
+  async function photoAnswer(f?: File | null) {
+    if (!f || p.sending) return; setImgErr("");
+    try {
+      const data = await compressImage(f);
+      const q = text.trim() || "Mira esta foto y respóndeme: si es una tarea, resuélvela paso a paso; si es un texto o cartel, tradúcelo o resúmelo; si es un error, un objeto o un producto, explícame qué es y qué hago.";
+      setText("");
+      const ok = await p.onSend(q, false, data); if (!ok) setText(text);
+    } catch (e) { setImgErr((e as Error).message || "No pude leer la foto."); }
+  }
   async function pick(f?: File | null) {
     setImgErr(""); if (!f) return;
     try {
@@ -273,8 +314,12 @@ export default function ChatView(p: Props) {
         <small className="cmd-hint">{at ? "↑↓ elegir · Tab o Enter para usar este Monlearn en la conversación" : "↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA"}</small></div>}
       {barOn && (() => { const n = countText(text); return <div className="mod-bar" aria-live="off"><span>{n.words} palabra{n.words === 1 ? "" : "s"}</span><span>{n.chars} caracteres</span><span>{p.localMode ? (p.localLabel ?? "Modelo local") : p.model}</span><span>{new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span></div>; })()}
       <div className="composer-bar">
+        {!p.localMode && <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={e => { void photoAnswer(e.target.files?.[0]); e.target.value = ""; }}/>}
+        {!p.localMode && <button className="tool" onClick={() => camRef.current?.click()} disabled={p.sending || p.humanActive} aria-label="Foto a respuesta: toma una foto y Mon IA la responde" title="Foto a respuesta"><Camera size={18}/></button>}
         {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
         {!p.localMode && <button className="tool" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
+        {!p.localMode && <WorkModeMenu value={p.workMode} onChange={p.setWorkMode}/>}
+        {!p.localMode && p.projectContext && p.signedIn && <button className="tool project-memory-trigger" onClick={() => setProjectMemoryOpen(true)} aria-label={`Memoria del proyecto ${p.projectContext.name}`} title={`Memoria de ${p.projectContext.name}`}><Brain size={17}/></button>}
         {!p.localMode && can("multiverse") && <ToolsMenu sourcesOn={!!p.sourcesOn} extensions={can("extensions") ? ext.mine : []}
           available={{ artifact: can("artifacts"), sources: can("sources"), flow: can("flow"), graph: can("graph"), spaces: can("spaces"), pulse: can("pulse"), lab: can("openLab"), store: can("extensions") }}
           onPick={pickTool} onExtension={e => { if (e.kind === "panel") setPanelExt(e); else { setText(`/${e.command} `); setTimeout(() => inputRef.current?.focus(), 0); } }}/>}
@@ -297,6 +342,7 @@ export default function ChatView(p: Props) {
   const learnsBar = activeLearns.length && p.chatId ? <div className="learns-bar"><AtSign size={13}/> {activeLearns.map(l => <span key={l.id} className="learn-chip" title={l.description}>@{l.handle}
     <button className="ghost small" aria-label={`Quitar @${l.handle} de esta conversación`} onClick={() => void call.chatEdit(p.chatId!, "learns", { learns: activeLearns.filter(x => x.id !== l.id).map(x => x.id) }).catch(() => setToast({ text: "No se pudo quitar ahora.", bad: true }))}><X size={11}/></button></span>)}</div> : null;
   const notices = <>{agentBar}{learnsBar}
+    {projectMemoryOpen && p.projectContext && p.signedIn && <ProjectMemoryPanel projectId={p.projectContext.id} projectName={p.projectContext.name} onClose={() => setProjectMemoryOpen(false)}/> }
     {researchQ && <ResearchPanel question={researchQ} onClose={() => setResearchQ("")}/>}
     {judgeQ && <JudgePanel question={judgeQ} model={p.model} onClose={() => setJudgeQ("")}/>}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
@@ -373,9 +419,13 @@ export default function ChatView(p: Props) {
             {m.role === "assistant" && m.learns?.length ? <span className="via learn-tag" title={m.routedFrom ? `Smart Router cambió ${m.routedFrom} por ${m.monModel}` : undefined}>{m.learns.map(l => `@${l}`).join(" ")}</span> : null}
             {(m.id === lastAssistant && !m.human || m.id === unanswered) && !p.sending && !p.humanActive && <button className="ghost small" title={m.id === unanswered ? "Obtener respuesta" : "Regenerar"} aria-label="Regenerar" onClick={p.onRegenerate}><RefreshCw size={14}/></button>}
             {m.human && <span className="via human-tag" title="Este mensaje lo escribió una persona del equipo de Mon IA, no la IA">👤 Equipo Mon</span>}
+            {m.role === "assistant" && !m.human && m.content.length > 20 && <button className={`ghost small${speaking === m.id ? " on" : ""}`} title={speaking === m.id ? "Detener lectura" : "Leer en voz alta"} aria-label="Leer en voz alta" onClick={() => speak(m)}>{speaking === m.id ? <Square size={14}/> : <Volume2 size={14}/>}</button>}
+            {m.role === "assistant" && !m.human && m.content.length > 20 && <button className="ghost small" title="Compartir" aria-label="Compartir" onClick={() => void share(m)}><Share2 size={14}/></button>}
+            {m.role === "assistant" && !m.human && p.signedIn && !p.localMode && m.content.length > 20 && <button className="ghost small" title="Guardar en mi memoria" aria-label="Guardar en mi memoria" onClick={() => void keep(m)}><BookmarkPlus size={14}/></button>}
             {m.role === "assistant" && p.signedIn && !p.sending && m.content.length > 80 && <ToTasks text={m.content}/>}
             {m.role === "assistant" && m.content.length > 40 && <ExportMenu content={m.content} title={(p.messages.find(x => x.role === "user")?.content ?? "Respuesta de Mon IA").slice(0, 60)}/>}
-            {m.role === "assistant" && !m.human && m.monModel && <span className="via" title={m.fallbackFrom ? `${m.fallbackFrom} estaba saturado; respondió ${m.monModel} automáticamente.` : undefined}>{m.monModel}{m.fallbackFrom ? ` · respaldo de ${m.fallbackFrom}` : ""}</span>}
+            {m.role === "assistant" && !m.human && m.monModel && <span className="via">{m.monModel}</span>}
+            {m.id === lastAssistant && m.role === "assistant" && !m.human && !m.partial && !m.sources?.length && m.content.length > 120 && !p.sending && !p.localMode && can("sources") && p.setSourcesOn && <button className="via honest" title="Esta respuesta viene de lo que Mon IA sabe, sin búsqueda en la web. Toca para verificarla con fuentes." onClick={verify}><Globe size={11}/> Sin fuentes · verificar</button>}
           </div>}
         </div>
       </div>)}

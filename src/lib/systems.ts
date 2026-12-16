@@ -41,7 +41,7 @@ const PLAN_ORDER: PlanName[] = ["free", "pro", "coding", "max"];
 const DEFAULT_PLAN: Partial<Record<FeatureId, PlanName>> = { routines: "pro", sources: "pro", pulse: "pro", openLab: "max" };
 export const DEFAULT_FEATURES: Features = {
   rules: Object.fromEntries(FEATURE_IDS.map(id => [id, { on: !COSTLY.includes(id), plan: DEFAULT_PLAN[id] ?? "free", adminOnly: false }])) as Record<FeatureId, FeatureRule>,
-  searchModel: "gemini-2.5-flash", searchPerDay: 100, commands: []
+  searchModel: "gemini-3.8-flash", searchPerDay: 100, commands: []
 };
 export function mergeFeatures(raw: unknown): Features {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<Features> & { rules?: Record<string, Partial<FeatureRule>> };
@@ -50,7 +50,9 @@ export function mergeFeatures(raw: unknown): Features {
     const x: Partial<FeatureRule> = r.rules?.[id] ?? {}; const d = DEFAULT_FEATURES.rules[id];
     rules[id] = { on: typeof x.on === "boolean" ? x.on : d.on, plan: PLAN_ORDER.includes(x.plan as PlanName) ? x.plan as PlanName : d.plan, adminOnly: x.adminOnly === true };
   }
-  return { rules, searchModel: typeof r.searchModel === "string" && r.searchModel ? r.searchModel : DEFAULT_FEATURES.searchModel,
+  const requestedSearchModel = typeof r.searchModel === "string" && r.searchModel ? r.searchModel : DEFAULT_FEATURES.searchModel;
+  const searchModel = /^gemini-2\.(?:0|5)-(?:flash|pro)(?:$|-)/i.test(requestedSearchModel) ? DEFAULT_FEATURES.searchModel : requestedSearchModel;
+  return { rules, searchModel,
     searchPerDay: Number.isFinite(Number(r.searchPerDay)) ? Number(r.searchPerDay) : DEFAULT_FEATURES.searchPerDay,
     commands: Array.isArray(r.commands) ? r.commands.filter(c => c && typeof c.name === "string" && typeof c.prompt === "string").slice(0, 20) : [] };
 }
@@ -71,6 +73,8 @@ export const planLabel = (p: string) => ({ free: "Gratis", pro: "Pro", coding: "
 // ───── Tipos ─────
 export interface MemoryItem { id: string; text: string; createdMs: number; by: "mon" | "persona" }
 export interface MemoryState { enabled: boolean; items: MemoryItem[] }
+export interface ProjectMemoryItem { id: string; text: string; createdMs: number; updatedMs: number }
+export interface ProjectMemoryState { items: ProjectMemoryItem[] }
 export const GRAPH_KINDS = ["nota", "idea", "proyecto", "persona", "enlace", "dato"] as const;
 export type GraphKind = (typeof GRAPH_KINDS)[number];
 export interface GraphNode { id: string; title: string; text: string; kind: GraphKind; x: number; y: number; tags: string[] }
@@ -94,6 +98,7 @@ export interface PlatformStats { users: number; spaces: number; apps: number; ac
 // ───── Llamadas ─────
 export const sys = {
   memory: (op: "get" | "add" | "edit" | "delete" | "clear" | "enable", extra: { id?: string; text?: string; enabled?: boolean } = {}) => post<MemoryState>("monMemory", { op, ...extra }),
+  projectMemory: (projectId: string, op: "get" | "add" | "edit" | "delete" | "clear", extra: { id?: string; text?: string } = {}) => post<ProjectMemoryState>("projectMemory", { projectId, op, ...extra }),
   chatStop: (chatId: string) => post<{ ok: true }>("chatStop", { chatId }),
   artifact: (chatId: string, messageId: string, op: "save" | "restore", extra: { content?: string; index?: number; note?: string }) => post<{ content: string; versions: number }>("chatArtifact", { chatId, messageId, op, ...extra }),
   graph: (graph?: Graph) => post<Graph>("monGraph", graph ? { op: "save", graph } : { op: "get" }),
@@ -114,7 +119,15 @@ export const sys = {
 };
 
 /** Mon Ligero: se guarda en este dispositivo (apagado por defecto). */
-export function readLite(): boolean { try { return localStorage.getItem("mon-lite") === "on"; } catch { return false; } }
+export function readLite(): boolean {
+  try {
+    const v = localStorage.getItem("mon-lite");
+    if (v === "on" || v === "off") return v === "on";
+    // Sin elección guardada: se activa solo con ahorro de datos o conexión muy lenta.
+    const c = (navigator as unknown as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    return !!c && (c.saveData === true || c.effectiveType === "slow-2g" || c.effectiveType === "2g");
+  } catch { return false; }
+}
 export function useLite(): [boolean, (on: boolean) => void] {
   const [on, set] = useState(readLite);
   useEffect(() => {

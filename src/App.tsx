@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Command, Maximize, Menu, Minimize, Moon, Shield, Sun, WifiOff } from "lucide-react";
+import { Command, Maximize, Menu, Minimize, Moon, Shield, Sun, WifiOff, Terminal } from "lucide-react";
 import { firebaseConfigured } from "./lib/firebase";
 import { call, setAdminView } from "./lib/api";
 import { DEFAULT_MODEL, effortsForPlan, modelsForPlan, type EffortId } from "./lib/plans";
@@ -7,6 +7,7 @@ import type { MyUsage } from "./lib/types";
 import { readAiMode, saveAiMode, type AiMode } from "./lib/monLocal";
 import { planActive, useAuth } from "./hooks/useAuth";
 import { useChats } from "./hooks/useChats";
+import { readWorkMode, saveWorkMode, readActiveProject, subscribeActiveProject, publishActiveProject, type WorkMode, type ActiveProjectContext } from "./lib/workMode";
 import Sidebar, { STUDIO_ON, type Tab } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import { isTakeoverActive, useNow } from "./lib/operator";
@@ -31,6 +32,7 @@ import UsagePanel from "./components/UsagePanel";
 import { AdsView } from "./components/Ads";
 import { usePaymentAlerts, useRandomReminders } from "./lib/planAlerts";
 const MonCode = lazy(() => import("./components/MonCode"));
+const MonTerminal = lazy(() => import("./components/MonTerminal"));
 const MonPics = lazy(() => import("./components/MonPics"));
 const MonStickys = lazy(() => import("./components/MonStickys"));
 const MonStudio = lazy(() => import("./components/MonCreate"));
@@ -54,10 +56,10 @@ import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", arduino: "Arduino Local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", arduino: "Arduino Local", terminal: "Terminal local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 /** Apartados que se quedan abiertos al cambiar de pestaña: lo que estaban haciendo no se interrumpe (Mon Background). */
-const KEEP: Tab[] = ["code", "pics", "stickys", "videos", "music", "model3d", "flow", "spaces", "lab", "monGames"];
+const KEEP: Tab[] = ["terminal", "code", "pics", "stickys", "videos", "music", "model3d", "flow", "spaces", "lab", "monGames"];
 
 export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
@@ -75,7 +77,7 @@ function useTheme(): [ThemeMode, (t: ThemeMode) => void, "dark" | "light"] {
 }
 function greeting() { const h = new Date().getHours(); return h < 5 ? "Buenas noches" : h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches"; }
 
-export interface Prefs { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; design?: "clasico" | "moderno" | "suave" | "aurora" | "terminal"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" }
+export interface Prefs { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; design?: "clasico" | "moderno" | "suave" | "aurora" | "terminal"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate"; emojis?: boolean }
 /** Personalización guardada en este dispositivo: color de acento, fondo futurista y tamaño de letra. */
 function usePrefs(): [Prefs, (p: Partial<Prefs>) => void] {
   const [prefs, set] = useState<Prefs>(() => {
@@ -175,9 +177,16 @@ export default function App() {
   const features = useFeatures();
   const [lite, setLite] = useLite();
   const [sourcesOn, setSourcesOn] = useState(false);
+  const [workMode, setWorkModeState] = useState<WorkMode>(() => readWorkMode());
+  const [projectContext, setProjectContext] = useState<ActiveProjectContext | null>(() => readActiveProject(user?.uid));
+  const setWorkMode = (mode: WorkMode) => { saveWorkMode(mode); setWorkModeState(mode); };
+  useEffect(() => {
+    setProjectContext(readActiveProject(user?.uid));
+    return subscribeActiveProject(project => setProjectContext(project?.ownerUid === user?.uid ? project : null));
+  }, [user?.uid]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
-  const chats = useChats(rawUser?.uid, activeModel, ensureUser, effort, agent?.id, aiMode, { lite, sources: sourcesOn });
+  const chats = useChats(rawUser?.uid, activeModel, ensureUser, effort, agent?.id, aiMode, { lite, sources: sourcesOn, emojis: prefs.emojis !== false, workMode, projectId: user?.uid ? projectContext?.id : undefined });
   const activeChat = chats.chats.find(c => c.id === chats.activeId);
   const chatAgent = activeChat?.agentId ? { id: activeChat.agentId, name: activeChat.agentName ?? "IA personalizada", emoji: activeChat.agentEmoji ?? "🤖", color: "", description: "", starters: [] } : chats.activeId ? null : agent;
   // Uso de mensajes: se carga al entrar para avisar antes de llegar al límite.
@@ -226,7 +235,7 @@ export default function App() {
       case "diseno": { const f = pick(["clasico", "moderno", "suave", "aurora", "terminal"] as const, ""); setPrefs({ design: f }); return `Diseño ${f}.`; }
       case "fondo": { const f = pick(["futurista", "liso"] as const, ""); setPrefs({ fx: f === "liso" ? "off" : "on" }); return `Fondo ${f}.`; }
       case "pantalla": if (!fsSupported) throw new Error("Tu navegador no permite pantalla completa aquí."); toggleFs(); return fsOn ? "Saliste de pantalla completa." : "Pantalla completa.";
-      case "code": setTab("code"); return ""; case "pics": setTab("pics"); return ""; case "stickys": setTab("stickys"); return "";
+      case "terminal": setTab("terminal"); return ""; case "code": setTab("code"); return ""; case "pics": setTab("pics"); return ""; case "stickys": setTab("stickys"); return "";
       case "juegos": setTab("games"); return ""; case "publicaciones": setTab("pubs"); return ""; case "planes": setTab("plans"); return ""; case "config": setTab("settings"); return "";
       case "uso": {
         const u = chats.usage;
@@ -268,6 +277,7 @@ export default function App() {
         <div className="top-actions">{!online && <span className="offline"><WifiOff size={14}/> Sin conexión</span>}
           {chats.working.length > 0 && !(tab === "chat" && chats.working.some(c => c.id === chats.activeId)) && <button className="bg-chip" onClick={() => { chats.setActiveId(chats.working[0].id); setTab("chat"); }} title="Mon sigue respondiendo aunque cambies de apartado">
             <span className="spin-dot"/>{chats.working.length === 1 ? "1 respuesta en segundo plano" : `${chats.working.length} respuestas en segundo plano`}</button>}
+          <button className="ghost small" onClick={() => setTab("terminal")} aria-label="Abrir Terminal local" title="Terminal local (MonLocal)"><Terminal size={16}/></button>
           {cloud && <button className="ghost small" onClick={() => setPaletteOpen(true)} aria-label="Comandos (Ctrl+K)" title="Comandos (Ctrl+K)"><Command size={16}/></button>}
           {demoGuest && <span className="demo-chip" title="Estás probando Mon IA sin cuenta">Demostración</span>}
           {actor && <UsageOrb usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }} onClick={openUsage}/>}
@@ -286,6 +296,7 @@ export default function App() {
       {authError ? <div className="top-error"><ErrorCard error={authError} onClose={() => setAuthError(null)} onLogin={() => void doLogin()}/></div> : null}
       {ready && KEEP.filter(k => visited.has(k)).map(k => <div key={`keep-${k}`} hidden={tab !== k} className={`view-anim keep-tab${k === "code" ? " code-workspace-view" : ""}`}>
         <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}>
+          {k === "terminal" && <MonTerminal onAskMon={(task, workspace, shell) => { setTab("chat"); void chats.startNew(`Ayúdame a completar esta tarea usando mi terminal local.\nCarpeta de trabajo: ${workspace}\nShell disponible: ${shell}\nTarea: ${task}\n\nDame un plan breve y los comandos concretos compatibles con ${shell}. Explica qué hace cada comando, evita acciones destructivas y no afirmes haber ejecutado nada. Yo revisaré y autorizaré cada comando en MonLocal.`); }}/>}
           {k === "code" && <MonCode uid={actor?.uid ?? null} plan={plan} dark={resolvedTheme === "dark"} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
           {k === "pics" && <MonPics uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
           {k === "stickys" && <MonStickys uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
@@ -298,7 +309,7 @@ export default function App() {
           {k === "monGames" && <MonGames signedIn={!!actor && !guest} plan={plan} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
         </Suspense></div>)}
       {!ready ? <div className="content-view"><p className="muted">Cargando…</p></div> : !KEEP.includes(tab) && <div className="view-anim" key={tab}>
-        {tab === "chat" && <ChatView uid={actor?.uid ?? null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); void loadUsage(); notify({ kind: "pics", title: "Tu imagen está lista", body: prompt.slice(0, 90), tab: "chat", onlyWhenHidden: true }); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { localStorage.setItem("mon-code-current", id); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }}         onOpenUsage={openUsage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
+        {tab === "chat" && <ChatView uid={actor?.uid ?? null} workMode={workMode} setWorkMode={setWorkMode} projectContext={user?.uid ? projectContext : null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); void loadUsage(); notify({ kind: "pics", title: "Tu imagen está lista", body: prompt.slice(0, 90), tab: "chat", onlyWhenHidden: true }); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { publishActiveProject({ id, name: name || "Artefacto" }, actor.uid); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }}         onOpenUsage={openUsage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
           sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={async (t, f, img) => { const ok = await chats.send(t, f, img); if (ok && sourcesOn) setSourcesOn(false); return ok; }} onRegenerate={() => void chats.regenerate()}
           onEdit={(id, t) => void chats.edit(id, t)} onContinue={() => void chats.cont()} onFix={(aiMode === "computer" || aiMode === "phone") ? undefined : (id, t) => void chats.fix(id, t)} chatLearns={chats.chats.find(c => c.id === chats.activeId)?.learns} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
           initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`} modsUid={actor && !guest ? actor.uid : null}
@@ -329,7 +340,7 @@ export default function App() {
       onTab={t => openTab(t)} onNew={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }} onPrompt={t => { setTab("chat"); void chats.startNew(t); }}
       lite={lite} setLite={setLite} theme={resolvedTheme} toggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")} onDuet={openDuet} onVoice={cloud ? () => setVoiceOpen(true) : undefined}
       onAdmin={isAdmin ? () => setGate(adminRemembered(user?.uid) ? "panel" : "phrase") : undefined}/>}
-    {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={t => chats.send(t)} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}/></Suspense>}
+    {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={(t, img) => chats.send(t, false, img)} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}/></Suspense>}
     <ModsLayer uid={actor && !guest ? actor.uid : null}/>
     {pres.active && pres.showQrButton && !pres.showBand && !presOpen && <button className="pres-fab" onClick={() => setPresOpen(true)} aria-label="Mostrar el código QR para probar Mon IA"><QrCode size={18}/> Pruébalo</button>}
     {pres.active && presOpen && <PresentationScreen p={pres} onClose={() => setPresOpen(false)}/>}

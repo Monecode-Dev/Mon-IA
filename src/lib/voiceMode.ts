@@ -42,13 +42,16 @@ export function speakable(md: string): string {
     .replace(/[#*_`>|~]/g, " ").replace(/^\s*[-•]\s+/gm, "")
     .replace(/\s+/g, " ").trim();
 }
-/** Corta el texto en frases completas; devuelve las frases listas y lo que falta (aún escribiéndose). */
-export function sentences(text: string): { ready: string[]; rest: string } {
+/** Corta el texto en frases completas; devuelve las frases listas y lo que falta (aún escribiéndose).
+ *  first=true: la primera frase puede salir antes (en una coma, desde 24 letras) para que Mon IA empiece a hablar más rápido. */
+export function sentences(text: string, first = false): { ready: string[]; rest: string } {
   const ready: string[] = []; let rest = text;
   for (;;) {
     const m = /^([\s\S]{12,}?[.!?…:;])(\s+|$)/.exec(rest);
-    if (!m || (!m[2] && rest.length === m[1].length)) break;
-    ready.push(m[1].trim()); rest = rest.slice(m[0].length);
+    const early = first && !ready.length ? /^([\s\S]{24,}?,)\s+/.exec(rest) : null;
+    const pick = early && (!m || early[0].length < m[0].length) ? early : m;
+    if (!pick || (!pick[2] && rest.length === pick[1].length)) break;
+    ready.push(pick[1].trim()); rest = rest.slice(pick[0].length);
   }
   return { ready, rest };
 }

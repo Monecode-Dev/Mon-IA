@@ -10,6 +10,7 @@ import { plainMath } from "../lib/plainMath";
 import { looksLikeChart } from "../lib/chartSpec";
 import { ChartBlock, SheetTable } from "./ChartBlock";
 import { DiagramBlock, SlidesBlock } from "./VisualBlocks";
+import { stripPointers } from "../lib/divePointer";
 
 /** Bloque que es un archivo (```pdf:informe.pdf): el archivo ya sale en su tarjeta, así que aquí solo queda plegado. */
 function FileSource({ name, kind, code }: { name: string; kind: string; code: string }) {
@@ -40,7 +41,8 @@ function MonImageRequest({ raw, onGenerate }: { raw: string; onGenerate?: (promp
   return <div className="mon-image-request"><b><ImagePlus size={16}/> Solicitud para Mon Pics</b><p>{prompt}</p><button className="primary small" disabled={!onGenerate || busy || done} onClick={async () => { setBusy(true); try { const result = await onGenerate?.(prompt); if (result !== false) setDone(true); } finally { setBusy(false); } }}>{done ? "Imagen creada" : "Crear imagen con Mon Pics"}</button></div>;
 }
 
-export default function Markdown({ text, onAction, onGenerateImage }: { text: string; onAction?: (prompt: string) => void; onGenerateImage?: (prompt: string) => void | Promise<boolean> }) {
+export default function Markdown({ text: rawText, onAction, onGenerateImage }: { text: string; onAction?: (prompt: string) => void; onGenerateImage?: (prompt: string) => void | Promise<boolean> }) {
+  const text = useMemo(() => stripPointers(rawText), [rawText]);
   // Archivos que salen en su tarjeta (aunque el nombre esté en la línea anterior): su contenido queda plegado.
   const fileByContent = useMemo(() => new Map(extractFiles(text).map(f => [f.content.trim(), f.path])), [text]);
   return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}

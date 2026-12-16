@@ -57,7 +57,7 @@ export default function PlatformAdmin() {
           <td><input type="checkbox" checked={r.adminOnly} aria-label={`Solo equipo: ${FEATURE_LABEL[id]}`} onChange={e => change({ rules: { ...f.rules, [id]: { ...r, adminOnly: e.target.checked } } })}/></td></tr>; })}
       </tbody></table>
       <div className="grid2">
-        <label className="field"><span>Modelo de Gemini para buscar con fuentes</span><input value={f.searchModel} onChange={e => change({ searchModel: e.target.value.trim() })}/><small className="muted">Usa la búsqueda de Google dentro de Gemini. Google cobra las búsquedas que pasan su cuota gratuita.</small></label>
+        <label className="field"><span>Modelo Gemini para búsquedas con fuentes</span><input value={f.searchModel} onChange={e => change({ searchModel: e.target.value.trim() })}/><small className="muted">Usa Google Search grounding. Recomendado: gemini-3.8-flash; respaldo automático: gemini-3.5-flash-lite. Google puede cobrar según el uso.</small></label>
         <label className="field"><span>Máximo de búsquedas web al día (entre todos)</span><input type="number" min={0} max={5000} value={f.searchPerDay} onChange={e => change({ searchPerDay: Math.max(0, Math.min(5000, Number(e.target.value) || 0)) })}/></label>
       </div></div>
     <div className="panel"><b>Comandos globales (Ctrl+K)</b>

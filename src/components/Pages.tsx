@@ -116,7 +116,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
 }
 
 const ACCENTS: [string, string, string][] = [["mon", "Azul Mon", "#2a8cff"], ["cian", "Cian", "#00a9c9"], ["violeta", "Violeta", "#7c5cff"], ["verde", "Verde", "#10a36b"], ["rosa", "Rosa", "#e03d8f"], ["naranja", "Naranja", "#e8700f"]];
-type Prefs = { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; design?: "clasico" | "moderno" | "suave" | "aurora" | "terminal"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate" };
+type Prefs = { accent: string; fx: "on" | "off" | "neon" | "grid-neon"; design?: "clasico" | "moderno" | "suave" | "aurora" | "terminal"; size: "normal" | "grande"; fur: "blanco" | "beige" | "chocolate"; emojis?: boolean };
 const FURS = [["blanco", "Blanco"], ["beige", "Beige"], ["chocolate", "Chocolate"]] as const;
 
 export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, usage, reloadUsage, isAdmin, aiMode, setAiMode, lite, setLite, memoryOn, voiceOn, voiceCloud }: {
@@ -189,6 +189,9 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
         <button key={v} className={prefs.fur === v ? "on" : ""} onClick={() => setPrefs({ fur: v })} aria-pressed={prefs.fur === v}>
           <span className={`fur-dot fur-${v}`}/>{l}</button>)}</div>
       <div className="fur-preview"><Mascot kind="code" size={70}/><Mascot kind="pics" size={70}/></div>
+      <div className="field">Emojis de Mon IA</div>
+      <div className="seg" role="group" aria-label="Emojis de Mon IA">{([[true, "Con emojis 😊"], [false, "Sin emojis"]] as const).map(([v, l]) =>
+        <button key={String(v)} className={(prefs.emojis !== false) === v ? "on" : ""} aria-pressed={(prefs.emojis !== false) === v} onClick={() => setPrefs({ emojis: v })}>{l}</button>)}</div>
       <div className="field">Tamaño de letra</div>
       <div className="seg" role="group" aria-label="Tamaño de letra">{([["normal", "Normal"], ["grande", "Grande"]] as const).map(([v, l]) =>
         <button key={v} className={prefs.size === v ? "on" : ""} onClick={() => setPrefs({ size: v })}>{l}</button>)}</div>

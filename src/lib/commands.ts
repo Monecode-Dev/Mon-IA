@@ -20,6 +20,7 @@ export const COMMANDS: CommandDef[] = [
   { name: "diseno", args: ["clasico", "moderno", "suave", "aurora", "terminal"], desc: "Cambia el diseño de la app", group: "Ajustes" },
   { name: "fondo", args: ["futurista", "liso"], desc: "Fondo de la app", group: "Ajustes" },
   { name: "pantalla", desc: "Pantalla completa (activar/desactivar)", group: "Ajustes" },
+  { name: "terminal", desc: "Abre la terminal local compartida de Mon IA", group: "Ir a" },
   { name: "code", desc: "Abre Mon Code", group: "Ir a" },
   { name: "pics", desc: "Abre Mon Pics", group: "Ir a" },
   { name: "sandbox", desc: "Abre el Sandbox de IA (tus IA propias)", group: "Ir a" },

@@ -27,7 +27,7 @@ export const COSTLY: FeatureId[] = ["sources", "pulse", "openLab", "voiceCloud"]
 const DEFAULT_PLAN: Partial<Record<FeatureId, PlanId>> = { routines: "pro", sources: "pro", pulse: "pro", openLab: "max" };
 export const DEFAULT_FEATURES: FeaturesConfig = {
   rules: Object.fromEntries(FEATURE_IDS.map(id => [id, { on: !COSTLY.includes(id), plan: DEFAULT_PLAN[id] ?? "free", adminOnly: false }])) as Record<FeatureId, FeatureRule>,
-  searchModel: "gemini-2.5-flash", searchPerDay: 100, commands: []
+  searchModel: "gemini-3.8-flash", searchPerDay: 100, commands: []
 };
 const isPlan = (v: unknown): v is PlanId => typeof v === "string" && (PLAN_ORDER as string[]).includes(v);
 
@@ -40,7 +40,8 @@ export function normalizeFeatures(raw: unknown): FeaturesConfig {
     const d = DEFAULT_FEATURES.rules[id];
     out[id] = { on: typeof x.on === "boolean" ? x.on : d.on, plan: isPlan(x.plan) ? x.plan : d.plan, adminOnly: x.adminOnly === true };
   }
-  const model = typeof r.searchModel === "string" && /^[a-z0-9][a-z0-9.-]{2,60}$/i.test(r.searchModel.trim()) ? r.searchModel.trim() : DEFAULT_FEATURES.searchModel;
+  const requestedModel = typeof r.searchModel === "string" && /^[a-z0-9][a-z0-9.-]{2,60}$/i.test(r.searchModel.trim()) ? r.searchModel.trim() : DEFAULT_FEATURES.searchModel;
+  const model = /^gemini-2\.(?:0|5)-(?:flash|pro)(?:$|-)/i.test(requestedModel) ? DEFAULT_FEATURES.searchModel : requestedModel;
   const n = Number(r.searchPerDay);
   const commands = (Array.isArray(r.commands) ? r.commands : []).slice(0, 20).map(v => {
     const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;

@@ -5,9 +5,19 @@
 // Esta parte es pura (sin Firebase ni React) para poder probarla; el gancho useMods está en mods.ts.
 import { COMMANDS } from "./commands";
 
-export type ModKind = "tema" | "panel" | "barra" | "comando" | "aviso" | "ajuste";
-export type PanelId = "notas" | "pomodoro" | "tareas";
-export type TweakId = "compacto" | "lectura";
+export type ModKind = "tema" | "fuente" | "panel" | "barra" | "comando" | "aviso" | "ajuste";
+export type PanelId = "notas" | "pomodoro" | "tareas" | "agua";
+export type TweakId = "compacto" | "lectura" | "letra-grande" | "sin-animaciones" | "esquinas" | string;
+/** Tipografías de los mods: solo fuentes que ya trae el dispositivo (sin descargas, así cargan al instante). */
+export const FONTS: Record<string, string> = {
+  sistema: 'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif',
+  serif: 'Georgia,"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif',
+  redonda: 'ui-rounded,"SF Pro Rounded","Nunito","Varela Round","Trebuchet MS",system-ui,sans-serif',
+  legible: '"Atkinson Hyperlegible",Verdana,Tahoma,"Segoe UI",system-ui,sans-serif',
+  mono: 'ui-monospace,SFMono-Regular,"Roboto Mono",Menlo,Consolas,monospace',
+  maquina: '"Courier New","Courier Prime",Courier,monospace',
+  manuscrita: '"Segoe Print","Bradley Hand","Comic Sans MS","Chalkboard SE",cursive'
+};
 export interface ModCommand { name: string; desc: string; prompt: string }
 export interface MonMod {
   id: string; name: string; description: string; kind: ModKind; builtIn: boolean; enabled: boolean;
@@ -32,6 +42,19 @@ export const BUILTIN_MODS: MonMod[] = [
   { id: "tema-atardecer", name: "Atardecer", description: "Naranjas y rosas cálidos sobre fondo oscuro.", kind: "tema", builtIn: true, enabled: true, theme: theme("dark", "#140a0c", "#1c0f12", "#24141a", "#fff0ea", "#c9a39b", "#ff7a45", "#ffb199", "#ff4f8b") },
   { id: "tema-papel", name: "Papel", description: "Tonos de papel claro, cómodo para leer mucho texto.", kind: "tema", builtIn: true, enabled: true, theme: theme("light", "#f6f1e7", "#fbf7ef", "#fffdf8", "#2b2620", "#6e6457", "#b4602d", "#8a4a20", "#5a7d3a") },
   { id: "tema-contraste", name: "Alto contraste", description: "Negro y blanco con amarillo: para ver todo con claridad.", kind: "tema", builtIn: true, enabled: true, theme: theme("dark", "#000000", "#000000", "#0a0a0a", "#ffffff", "#e0e0e0", "#ffd400", "#ffe866", "#00d0ff") },
+  { id: "tema-oceano", name: "Océano", description: "Azules profundos y turquesa, fresco y tranquilo.", kind: "tema", builtIn: true, enabled: true, theme: theme("dark", "#04111c", "#081a2a", "#0c2438", "#e4f4ff", "#86aac4", "#1fa8e0", "#6fd0f5", "#2fd6b5") },
+  { id: "tema-amoled", name: "Negro total", description: "Negro puro: se ve elegante y ahorra batería en pantallas AMOLED.", kind: "tema", builtIn: true, enabled: true, theme: theme("dark", "#000000", "#050505", "#0d0d0d", "#f2f2f2", "#9a9a9a", "#8b7bff", "#b8aeff", "#57d6a3") },
+  { id: "tema-cafe", name: "Café", description: "Marrones cálidos y crema, como una cafetería acogedora.", kind: "tema", builtIn: true, enabled: true, theme: theme("dark", "#17110c", "#201811", "#2a2017", "#f6ebdc", "#b8a58f", "#d9923b", "#f0b868", "#c26a4a") },
+  { id: "tema-lavanda", name: "Lavanda", description: "Claro, con morados suaves: limpio y amable para el día.", kind: "tema", builtIn: true, enabled: true, theme: theme("light", "#f6f3ff", "#fbf9ff", "#ffffff", "#241f3a", "#6b6488", "#7c5cff", "#5a3fd6", "#e0559a") },
+  { id: "tema-menta", name: "Menta", description: "Claro, con verdes frescos: ideal para estudiar a la luz del día.", kind: "tema", builtIn: true, enabled: true, theme: theme("light", "#f0faf5", "#f7fdfa", "#ffffff", "#17332a", "#587a6c", "#16a36a", "#0d7a50", "#e0a022") },
+  { id: "tema-sakura", name: "Sakura", description: "Claro, con rosas delicados y detalles en vino.", kind: "tema", builtIn: true, enabled: true, theme: theme("light", "#fff4f7", "#fff9fb", "#ffffff", "#3a1f2b", "#8a6573", "#e0457b", "#b82a5b", "#8a5cff") },
+  { id: "fuente-sistema", name: "Del dispositivo", description: "La letra de tu teléfono: rápida y familiar.", kind: "fuente", builtIn: true, enabled: true, tweak: "sistema" },
+  { id: "fuente-serif", name: "Con serifa", description: "Letra clásica de libro, elegante para leer textos largos.", kind: "fuente", builtIn: true, enabled: true, tweak: "serif" },
+  { id: "fuente-redonda", name: "Redondeada", description: "Letra amable y redondeada, más cercana.", kind: "fuente", builtIn: true, enabled: true, tweak: "redonda" },
+  { id: "fuente-legible", name: "Súper legible", description: "Letras muy distintas entre sí: más fácil de leer con poca luz o cansancio.", kind: "fuente", builtIn: true, enabled: true, tweak: "legible" },
+  { id: "fuente-mono", name: "Código", description: "Letra monoespaciada, al estilo de un editor de código.", kind: "fuente", builtIn: true, enabled: true, tweak: "mono" },
+  { id: "fuente-maquina", name: "Máquina de escribir", description: "Letra retro de máquina de escribir.", kind: "fuente", builtIn: true, enabled: true, tweak: "maquina" },
+  { id: "fuente-manuscrita", name: "Manuscrita", description: "Letra a mano, informal y divertida.", kind: "fuente", builtIn: true, enabled: true, tweak: "manuscrita" },
   {
     id: "comandos-escritura", name: "Comandos para escribir", description: "/resume, /mejora, /traduce, /simple y /corrige. Sin texto, usan la última respuesta.", kind: "comando", builtIn: true, enabled: true,
     commands: [
@@ -51,13 +74,46 @@ export const BUILTIN_MODS: MonMod[] = [
       { name: "esquema", desc: "Esquema o árbol de ideas", prompt: "Haz un esquema visual (árbol o mapa mental) con las ideas principales de esto:\n\n{texto}" }
     ]
   },
+  {
+    id: "comandos-trabajo", name: "Comandos para trabajar", description: "/correo, /plan, /ideas, /pros y /reunion para el día a día.", kind: "comando", builtIn: true, enabled: true,
+    commands: [
+      { name: "correo", desc: "Redacta un correo", prompt: "Redacta un correo claro y amable sobre esto, con asunto, listo para copiar:\n\n{texto}" },
+      { name: "plan", desc: "Plan con pasos y fechas", prompt: "Hazme un plan realista con pasos cortos, orden y tiempos aproximados para esto:\n\n{texto}" },
+      { name: "ideas", desc: "Lluvia de ideas", prompt: "Dame 10 ideas distintas, originales y fáciles de empezar sobre esto, cada una en una línea:\n\n{texto}" },
+      { name: "pros", desc: "Pros y contras", prompt: "Compara pros y contras de esto en una tabla corta y termina con una recomendación honesta:\n\n{texto}" },
+      { name: "reunion", desc: "Resumen de reunión", prompt: "Convierte esto en un resumen de reunión: decisiones, tareas con responsable y próximos pasos:\n\n{texto}" }
+    ]
+  },
+  {
+    id: "comandos-codigo", name: "Comandos para programar", description: "/explica, /depura, /optimiza, /pruebas y /comenta para tu código.", kind: "comando", builtIn: true, enabled: true,
+    commands: [
+      { name: "explica", desc: "Explica el código", prompt: "Explica este código línea por línea con palabras simples y di qué hace en conjunto:\n\n{texto}" },
+      { name: "depura", desc: "Encuentra el error", prompt: "Encuentra el error de esto, explica la causa en una frase y da el arreglo exacto en un bloque de código:\n\n{texto}" },
+      { name: "optimiza", desc: "Mejora el rendimiento", prompt: "Optimiza esto sin cambiar lo que hace. Muestra el código mejorado y explica en 3 puntos qué cambió:\n\n{texto}" },
+      { name: "pruebas", desc: "Escribe pruebas", prompt: "Escribe pruebas para esto, con casos normales, de borde y de error:\n\n{texto}" },
+      { name: "comenta", desc: "Agrega comentarios", prompt: "Agrega comentarios breves y útiles en español a este código, sin cambiar su lógica:\n\n{texto}" }
+    ]
+  },
+  {
+    id: "comandos-diversion", name: "Comandos para divertirte", description: "/chiste, /adivina, /cuento y /rima para pasar un buen rato.", kind: "comando", builtIn: true, enabled: true,
+    commands: [
+      { name: "chiste", desc: "Un chiste sano", prompt: "Cuéntame un chiste original y sano sobre esto (o sobre lo que quieras si no escribí nada): {texto}" },
+      { name: "adivina", desc: "Adivinanza", prompt: "Ponme una adivinanza sobre esto con 3 pistas y espera mi respuesta antes de revelarla: {texto}" },
+      { name: "cuento", desc: "Cuento corto", prompt: "Escribe un cuento corto, tierno y divertido de unas 150 palabras sobre esto: {texto}" },
+      { name: "rima", desc: "Versos que riman", prompt: "Escribe un poema corto que rime sobre esto, con un toque de humor: {texto}" }
+    ]
+  },
   { id: "panel-notas", name: "Notas rápidas", description: "Un panel al lado del chat para apuntar cosas. Se guarda en este dispositivo.", kind: "panel", builtIn: true, enabled: true, panel: "notas" },
   { id: "panel-pomodoro", name: "Pomodoro", description: "Temporizador de 25 minutos de trabajo y 5 de descanso, con aviso al terminar.", kind: "panel", builtIn: true, enabled: true, panel: "pomodoro" },
   { id: "panel-tareas", name: "Tareas", description: "Lista de pendientes al lado del chat. Se guarda en este dispositivo.", kind: "panel", builtIn: true, enabled: true, panel: "tareas" },
+  { id: "panel-agua", name: "Agua del día", description: "Cuenta tus vasos de agua del día con un toque. Se guarda en este dispositivo.", kind: "panel", builtIn: true, enabled: true, panel: "agua" },
   { id: "barra-estado", name: "Barra de estado", description: "Debajo del cuadro de texto: palabras, caracteres, modelo y hora.", kind: "barra", builtIn: true, enabled: true },
   { id: "aviso-descanso", name: "Aviso de descanso", description: "Cada 50 minutos te recuerda pararte, estirarte y tomar agua.", kind: "aviso", builtIn: true, enabled: true, notice: { text: "Llevas un buen rato aquí. Párate, estírate y toma agua.", everyMin: 50 } },
   { id: "ajuste-compacto", name: "Modo compacto", description: "Mensajes más juntos y letra un poco más pequeña: ves más en la pantalla.", kind: "ajuste", builtIn: true, enabled: true, tweak: "compacto" },
-  { id: "ajuste-lectura", name: "Lectura fácil", description: "Más espacio entre letras y líneas para leer con menos esfuerzo.", kind: "ajuste", builtIn: true, enabled: true, tweak: "lectura" }
+  { id: "ajuste-lectura", name: "Lectura fácil", description: "Más espacio entre letras y líneas para leer con menos esfuerzo.", kind: "ajuste", builtIn: true, enabled: true, tweak: "lectura" },
+  { id: "ajuste-letra-grande", name: "Letra grande", description: "Agranda la letra de los mensajes y del cuadro de texto.", kind: "ajuste", builtIn: true, enabled: true, tweak: "letra-grande" },
+  { id: "ajuste-sin-animaciones", name: "Sin animaciones", description: "Quita movimientos y transiciones: más rápido y menos distracciones.", kind: "ajuste", builtIn: true, enabled: true, tweak: "sin-animaciones" },
+  { id: "ajuste-esquinas", name: "Esquinas muy suaves", description: "Burbujas y tarjetas más redondeadas, con un aire amable.", kind: "ajuste", builtIn: true, enabled: true, tweak: "esquinas" }
 ];
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -124,8 +180,9 @@ export function toggleMod(on: string[], id: string, catalog: MonMod[]): string[]
   if (on.includes(id)) return on.filter(x => x !== id);
   const mod = catalog.find(m => m.id === id);
   if (!mod) return on;
-  const themes = new Set(catalog.filter(m => m.kind === "tema").map(m => m.id));
-  return [...(mod.kind === "tema" ? on.filter(x => !themes.has(x)) : on), id];
+  // Los temas y las tipografías van de uno en uno.
+  const same = new Set(catalog.filter(m => m.kind === mod.kind && (mod.kind === "tema" || mod.kind === "fuente")).map(m => m.id));
+  return [...(same.size ? on.filter(x => !same.has(x)) : on), id];
 }
 
 /** «/resume hola» con un mod de comandos → el mensaje que se manda a la IA. Sin texto usa la última respuesta. */

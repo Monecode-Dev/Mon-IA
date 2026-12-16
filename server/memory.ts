@@ -38,6 +38,8 @@ export function applyMemoryTags(state: MemoryState, answer: string, nowMs: numbe
       if (!memoryAllowed(text)) continue;
       const n = norm(text);
       if (items.some(i => norm(i.text) === n)) continue;
+      // Si la persona llenó todo el espacio con recuerdos propios, no sobrescribas ninguno.
+      if (items.length >= MEMORY_MAX_ITEMS && !items.some(i => i.by === "mon")) continue;
       const item: MemoryItem = { id: newMemId(), text, createdMs: nowMs, by: "mon" };
       items.push(item); changes.added.push({ id: item.id, text });
     } else {
@@ -49,7 +51,9 @@ export function applyMemoryTags(state: MemoryState, answer: string, nowMs: numbe
   // Si se llena, se van los recuerdos más viejos que puso Mon (lo que escribió la persona se queda).
   while (items.length > MEMORY_MAX_ITEMS) {
     const idx = items.findIndex(i => i.by === "mon");
-    items.splice(idx >= 0 ? idx : 0, 1);
+    // Nunca elimina recuerdos añadidos manualmente; el exceso automático se descarta.
+    if (idx < 0) break;
+    items.splice(idx, 1);
   }
   return { state: { ...state, items }, changes };
 }
@@ -63,7 +67,7 @@ export function memoryContext(state: MemoryState): string {
 ${list || "(todavía no recuerdas nada de esta persona)"}
 
 Usa estos recuerdos solo cuando ayuden a responder mejor; no los repitas sin motivo.
-Si la persona te cuenta algo duradero y útil para el futuro (su nombre o apodo, sus proyectos, gustos, cómo prefiere las respuestas, herramientas que usa), agrégalo al FINAL de tu respuesta con [[memoria: dato breve en tercera persona]].
+Si la persona te cuenta algo duradero y útil para el futuro (su nombre o apodo, sus proyectos y en qué etapa van, gustos, cómo prefiere las respuestas —corto, con emojis o sin ellos, tono—, herramientas que usa, metas), agrégalo al FINAL de tu respuesta con [[memoria: dato breve en tercera persona]]. Sé proactiva: es mejor guardar un dato útil que dejarlo pasar, pero uno por respuesta como máximo y sin repetir lo que ya recuerdas. Si hay un recuerdo que cambió, olvida el viejo y guarda el nuevo. Aplica los recuerdos en silencio, sin decir «recuerdo que…» salvo que ayude.
 Si te pide olvidar algo o un recuerdo ya no es cierto, usa [[olvidar-memoria: el recuerdo]]. Si te pide que recuerdes algo, hazlo siempre.
 NUNCA guardes contraseñas, números de tarjetas o documentos, ni datos de salud, dinero, religión, política o de otras personas. No guardes lo que solo sirve para esta conversación.
 Las marcas no se muestran: la persona ve un aviso pequeño de lo que recordaste y puede deshacerlo.`;
