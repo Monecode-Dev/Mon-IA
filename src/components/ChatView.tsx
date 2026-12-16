@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowDown, ArrowUp, AudioLines, AtSign, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { enterSends } from "../lib/device";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
@@ -327,12 +327,18 @@ export default function ChatView(p: Props) {
         <button key={s.insert} role="option" aria-selected={i === sel} className={i === sel ? "on" : ""} onMouseDown={e => { e.preventDefault(); setText(s.insert); inputRef.current?.focus(); }}>
           <code>{s.label}</code><span>{s.desc}</span></button>)}
         <small className="cmd-hint">{at ? "↑↓ elegir · Tab o Enter para usar este Monlearn en la conversación" : "↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA"}</small></div>}
-      {barOn && (() => { const n = countText(text); return <div className="mod-bar" aria-live="off"><span>{n.words} palabra{n.words === 1 ? "" : "s"}</span><span>{n.chars} caracteres</span><span>{p.localMode ? (p.localLabel ?? "Modelo local") : p.model}</span><span>{new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span></div>; })()}
+      {barOn && (() => { const n = countText(text); return <div className={`mod-bar${text ? "" : " empty"}`} aria-live="off"><span>{n.words} palabra{n.words === 1 ? "" : "s"}</span><span>{n.chars} caracteres</span><span>{p.localMode ? (p.localLabel ?? "Modelo local") : p.model}</span><span>{new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span></div>; })()}
       <div className="composer-bar">
+        <div className="cb-left">
+        {!p.localMode && <AddMenu disabled={p.sending || p.humanActive} items={[
+          { icon: <Camera size={17}/>, label: "Foto a respuesta", desc: "Toma una foto y Mon IA la responde", run: () => camRef.current?.click() },
+          { icon: <ImagePlus size={17}/>, label: "Adjuntar archivo", desc: "Imagen, PDF, audio, Excel o CSV", run: () => fileRef.current?.click() },
+          { icon: <WandSparkles size={17}/>, label: "Crear imagen con Mon Pics", desc: p.signedIn ? (text.trim().length >= 3 ? "Usa lo que escribiste" : "Escribe primero qué imagen quieres") : "Inicia sesión para crear imágenes", run: () => { if (!p.signedIn) p.onLogin(); else if (text.trim().length >= 3) void createImage(); else inputRef.current?.focus(); }, off: generatingImage }
+        ]}/>}
         {!p.localMode && <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={e => { void photoAnswer(e.target.files?.[0]); e.target.value = ""; }}/>}
-        {!p.localMode && <button className="tool" onClick={() => camRef.current?.click()} disabled={p.sending || p.humanActive} aria-label="Foto a respuesta: toma una foto y Mon IA la responde" title="Foto a respuesta"><Camera size={18}/></button>}
-        {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
-        {!p.localMode && <button className="tool" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
+        {!p.localMode && <button className="tool desk-only" onClick={() => camRef.current?.click()} disabled={p.sending || p.humanActive} aria-label="Foto a respuesta: toma una foto y Mon IA la responde" title="Foto a respuesta"><Camera size={18}/></button>}
+        {!p.localMode && <button className="tool desk-only" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
+        {!p.localMode && <button className="tool desk-only" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
         {!p.localMode && <WorkModeMenu value={p.workMode} onChange={p.setWorkMode}/>}
         {!p.localMode && p.projectContext && p.signedIn && <button className="tool project-memory-trigger" onClick={() => setProjectMemoryOpen(true)} aria-label={`Memoria del proyecto ${p.projectContext.name}`} title={`Memoria de ${p.projectContext.name}`}><Brain size={17}/></button>}
         {!p.localMode && can("multiverse") && <ToolsMenu sourcesOn={!!p.sourcesOn} extensions={can("extensions") ? ext.mine : []}
@@ -341,13 +347,15 @@ export default function ChatView(p: Props) {
         {p.sourcesOn && !p.localMode && <span className="sources-on" title="Tu próximo mensaje buscará en la web con fuentes">Con fuentes <button className="ghost small" onClick={() => p.setSourcesOn?.(false)} aria-label="Quitar búsqueda con fuentes"><X size={11}/></button></span>}
         {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         {!p.localMode && <EffortMenu effort={p.effort} allowed={allowedEfforts} onPick={e => { if (allowedEfforts.includes(e)) p.setEffort(e); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
-        <span className="spacer"/>
+        </div>
+        <div className="cb-right">
         {!p.localMode && p.signedIn && <UsageOrb usage={p.usage} imageUsage={p.imageUsage} onClick={p.onOpenUsage} compact/>}
         {generatingImage ? <span className="tiny muted">Mon Pics…</span> : null}
         {!p.sending && <VoiceButton value={text} onChange={setText}/>}
         {!p.sending && p.onVoice && !text.trim() && <button className="tool voice-mode-btn" onClick={p.onVoice} aria-label="Modo voz: hablar con Mon IA" title="Modo voz: hablar con Mon IA"><AudioLines size={18}/></button>}
         {p.sending || bgWorking ? <button className="send" onClick={() => { if (p.sending) p.onStop(); else p.onStopBackground?.(); }} aria-label="Detener"><Square size={15}/></button>
           : <button className="send" onClick={() => void submit()} disabled={(!text.trim() && !image) || (!p.localMode && p.usage?.level === "out")} aria-label="Enviar"><ArrowUp size={18}/></button>}
+        </div>
       </div>
     </div> : <div className="composer locked"><Lock size={16}/> El servicio no está disponible en este momento.</div>;
 
@@ -485,6 +493,25 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
   </div>;
 }
 
+
+/** En el teléfono, la foto, el archivo y Mon Pics van juntos en un botón «+» para que la barra quepa en una línea. */
+function AddMenu({ items, disabled }: { items: { icon: React.ReactNode; label: string; desc: string; run: () => void; off?: boolean }[]; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent | TouchEvent) => { if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("touchstart", close); document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("touchstart", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  return <div className="model-menu add-menu mobile-only" ref={ref}>
+    <button className={`tool add-btn${open ? " on" : ""}`} onClick={() => setOpen(o => !o)} disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label="Agregar foto, archivo o imagen" title="Agregar"><Plus size={19}/></button>
+    {open && <div className="model-pop add-pop" role="menu" aria-label="Agregar">
+      {items.map(it => <button key={it.label} role="menuitem" className="model-opt" disabled={it.off} onClick={() => { setOpen(false); it.run(); }}>
+        <span className="add-ic" aria-hidden>{it.icon}</span><span className="mo-text"><b>{it.label}</b><small>{it.desc}</small></span></button>)}
+    </div>}
+  </div>;
+}
 
 /** Selector de esfuerzo (como en Claude): cuánto piensa la IA antes de responder. */
 function EffortMenu({ effort, allowed, onPick }: { effort: EffortId; allowed: EffortId[]; onPick: (e: EffortId) => void }) {
