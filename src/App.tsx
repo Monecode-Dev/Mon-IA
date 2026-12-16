@@ -13,7 +13,7 @@ import ChatView from "./components/ChatView";
 import { isTakeoverActive, useNow } from "./lib/operator";
 import GamesView from "./components/GamesView";
 const PublicationsView = lazy(() => import("./components/PublicationsView"));
-import { PlansView, SettingsView } from "./components/Pages";
+import { PlansView, SettingsView, pendingLinkCode } from "./components/Pages";
 import ErrorCard from "./components/ErrorCard";
 import { adminRemembered, rememberAdmin, usePublicConfig } from "./lib/publicConfig";
 import { Megaphone, QrCode, Sparkles, Wrench } from "lucide-react";
@@ -148,7 +148,8 @@ export default function App() {
     const onSw = (e: MessageEvent) => { if (e.data && e.data.type === "mon-open-tab") open(e.data.tab); };
     window.addEventListener("mon-open-tab", onEv);
     navigator.serviceWorker?.addEventListener("message", onSw);
-    const q = new URLSearchParams(window.location.search).get("tab"); if (q) open(q);
+    const sp = new URLSearchParams(window.location.search); const q = sp.get("tab");
+    if (q) open(q); else if (sp.get("codigo") || pendingLinkCode()) open("plans");
     return () => { window.removeEventListener("mon-open-tab", onEv); navigator.serviceWorker?.removeEventListener("message", onSw); };
   }, []);
   const openTab = (t: string) => { if (t === "support") openSupportRef.current(); else if (t === "duet") openDuetRef.current(); else if (t in TITLES) setTab(t as Tab); };

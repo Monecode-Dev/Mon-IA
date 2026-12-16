@@ -23,6 +23,7 @@ import { BRANCH_RE, REPO_RE, GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES a
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
+import { builtInPromo, cleanPromoCode } from "./promos.js";
 import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
@@ -1765,7 +1766,7 @@ export const deleteChat = onCall(async request => {
 export const redeemPromoCode = onCall(async request => {
   const uid = requireAuth(request);
   if (isGuest(request)) throw new HttpsError("permission-denied", "Inicia sesión con Google para canjear códigos.");
-  const code = str(request.data?.code, 40).toUpperCase();
+  const code = cleanPromoCode(request.data?.code);
   if (!code) throw new HttpsError("invalid-argument", "Escribe un código.");
   const nowMs = Date.now();
   await db.runTransaction(async tx => {
@@ -1773,7 +1774,12 @@ export const redeemPromoCode = onCall(async request => {
     const redeemRef = ref.collection("redemptions").doc(uid);
     const userRef = db.doc(`users/${uid}`);
     const [snap, done, user] = await Promise.all([tx.get(ref), tx.get(redeemRef), tx.get(userRef)]);
-    const c = snap.data();
+    let c = snap.data();
+    // Códigos de campaña de los videos: si todavía no existen, se crean con sus valores (el administrador puede desactivarlos).
+    const builtIn = snap.exists ? null : builtInPromo(code);
+    if (builtIn) {
+      c = { plan: builtIn.plan, days: builtIn.days, maxUses: builtIn.maxUses, uses: 0, active: true, expiresAt: Timestamp.fromMillis(builtIn.expiresAtMs), builtIn: true, note: builtIn.note };
+    }
     if (!c || c.active !== true) throw new HttpsError("not-found", "Código inválido o desactivado.");
     if (!isPlanId(c.plan) || c.plan === "free") throw new HttpsError("failed-precondition", "El código no es válido.");
     const exp = tsMs(c.expiresAt);
@@ -1787,8 +1793,13 @@ export const redeemPromoCode = onCall(async request => {
       throw new HttpsError("failed-precondition", "No puedes canjear un plan individual mientras tu Plan Familiar esté activo.");
     }
     const curExp = tsMs(cur.planExpiresAt) ?? 0;
+    const curPlan = effectivePlan(cur.plan, curExp || null, nowMs);
+    if (curPlan !== c.plan && betterPlan(curPlan, c.plan as PlanId) === curPlan && curPlan !== "free") {
+      throw new HttpsError("failed-precondition", "Tu plan actual ya es mejor que el de este código, así que no lo cambiamos.");
+    }
     const base = cur.plan === c.plan && curExp > nowMs ? curExp : nowMs;
-    tx.update(ref, { uses: FieldValue.increment(1) });
+    if (builtIn) tx.set(ref, { ...c, uses: 1, createdAt: FieldValue.serverTimestamp() });
+    else tx.update(ref, { uses: FieldValue.increment(1) });
     tx.set(redeemRef, { at: FieldValue.serverTimestamp() });
     tx.set(userRef, { plan: c.plan, planExpiresAt: Timestamp.fromMillis(base + days * 86400000), planUpdatedAt: FieldValue.serverTimestamp(), planGrantedBy: `promo:${code}` }, { merge: true });
   });
