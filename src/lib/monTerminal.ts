@@ -23,7 +23,7 @@ export interface MonTerminalJob {
   finishedAt: number | null;
 }
 
-interface Result<T> { ok: boolean; error?: string; canceled?: boolean };
+type Result<T> = { ok: boolean; error?: string; canceled?: boolean } & Partial<T>;
 
 async function localRequest<T>(path: string, init?: RequestInit, timeoutMs = 15000): Promise<T> {
   const controller = new AbortController();

@@ -134,7 +134,7 @@ export default function MonTerminal({ onAskMon }: { onAskMon?: (task: string, wo
       {!!history.length && <div className="terminal-history"><b>Comandos recientes</b>{history.slice(0, 6).map((item, index) => <button key={`${item.at}-${index}`} className="terminal-history-item" onClick={() => setCommand(item.command)} disabled={busy || !!running}><ChevronRight size={13}/><code>{item.command}</code><small>{item.status}</small></button>)}</div>}
     </>}
     {notice && <p className="terminal-notice" role="status">{notice}</p>}
-    {error && <ErrorCard error={error} onClose={() => setError(null)}/>}
+    {error != null && <ErrorCard error={error} onClose={() => setError(null)}/>}
     <p className="tiny muted terminal-footnote">Los procesos se ejecutan localmente, no se envían a Firebase ni se guardan en el historial de conversaciones. No hay entrada interactiva para procesos que pidan respuestas por teclado. MonLocal conserva como máximo dos procesos activos, limita cada uno a 10 minutos y recorta la salida para controlar la memoria.</p>
   </section>;
 }
