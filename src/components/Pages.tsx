@@ -108,6 +108,10 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
 
   return <section className="content-view"><h1>Planes Mon</h1>
     <p className="muted">Precios mensuales en quetzales. Plan actual: <b>{PLANS.find(p => p.id === activePlan)?.name}</b>{expires && activePlan !== "free" ? ` · vence el ${new Date(expires).toLocaleDateString("es-GT")}` : ""}.</p>
+    {linkCode && (!user || user.isAnonymous) && <div className="panel promo-link"><h3>Tienes un código: {linkCode}</h3>
+      <p className="muted">{LINK_PROMOS[linkCode] ? `Te da ${LINK_PROMOS[linkCode]}. ` : ""}Inicia sesión con Google y se canjea solo.</p>
+      <button className="primary" onClick={onLogin}>Continuar con Google</button></div>}
+    {msg && linkCode === "" && autoTried && <div className="notice">{msg}</div>}
     <div className="panel family-plan">
       <div className="family-plan-head"><span className="family-icon"><Users size={20}/></span><div><h2>Plan Familiar</h2><p className="muted tiny">Hasta 4 cuentas comparten los límites del plan que elijas.</p></div>
         <span className="badge">Un solo límite compartido</span></div>
@@ -145,9 +149,6 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
         : ORDER.indexOf(p.id) <= ORDER.indexOf(activePlan as (typeof ORDER)[number]) && p.id === activePlan ? <button className="secondary full" disabled>Plan actual</button>
         : <button className="primary full" disabled={!user || hasPending || busy} onClick={() => void request(p.id as "pro")}>{hasPending ? "Solicitud enviada, en revisión" : "Solicitar este plan"}</button>}
     </article>)}</div>
-    {linkCode && (!user || user.isAnonymous) && <div className="panel promo-link"><h3>Tienes un código: {linkCode}</h3>
-      <p className="muted">{LINK_PROMOS[linkCode] ? `Te da ${LINK_PROMOS[linkCode]}. ` : ""}Inicia sesión con Google y se canjea solo.</p>
-      <button className="primary" onClick={onLogin}>Continuar con Google</button></div>}
     {!user && <p className="muted tiny">Inicia sesión para solicitar un plan. <button className="link" onClick={onLogin}>Continuar con Google</button></p>}
     {user && <div className="panel"><h3>¿Tienes un código promocional?</h3>
       <div className="row"><input value={code} onChange={e => setCode(e.target.value)} placeholder="CÓDIGO" aria-label="Código promocional"/><button className="secondary" disabled={busy || !code.trim()} onClick={() => void redeem()}>Canjear</button></div></div>}
