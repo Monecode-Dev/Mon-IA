@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowUp, AudioLines, AtSign, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, AtSign, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
@@ -182,7 +182,21 @@ export default function ChatView(p: Props) {
   useEffect(() => { const el = inputRef.current; if (!el) return; el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; }, [text]);
   const allowed = useMemo(() => (p.guest ? [DEFAULT_MODEL] : modelsForPlan(p.plan)), [p.plan, p.guest, ALL_MODELS.length]);
   const allowedEfforts = useMemo(() => effortsForPlan(p.guest ? "free" : p.plan), [p.plan, p.guest]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [p.messages.length, p.streaming]);
+  // Bajar solo si la persona ya estaba al final: si subió a leer mientras Mon escribe, no la jalamos hacia abajo.
+  const logRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [awayFromEnd, setAwayFromEnd] = useState(false);
+  const onLogScroll = useCallback(() => {
+    const el = logRef.current; if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    stick.current = near; setAwayFromEnd(!near);
+  }, []);
+  const toEnd = useCallback((smooth = true) => { const el = logRef.current; if (!el) return; stick.current = true; setAwayFromEnd(false); el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" }); }, []);
+  // Mensaje nuevo (enviado o recibido): siempre al final.
+  useEffect(() => { toEnd(); }, [p.messages.length, toEnd]);
+  // Mientras escribe: seguir el texto sin animación (en teléfonos la animación por cada palabra se ve a saltos).
+  useEffect(() => { if (stick.current) { const el = logRef.current; if (el) el.scrollTop = el.scrollHeight; } }, [p.streaming]);
+  useEffect(() => { stick.current = true; setAwayFromEnd(false); const el = logRef.current; if (el) el.scrollTop = el.scrollHeight; }, [p.chatId]);
 
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const [judgeQ, setJudgeQ] = useState("");
@@ -385,7 +399,7 @@ export default function ChatView(p: Props) {
   </section>;
 
   return <section className="chat-view">
-    <div className="messages" role="log" aria-live="polite">
+    <div className="messages" role="log" aria-live="polite" ref={logRef} onScroll={onLogScroll}>
       {p.messages.map(m => <div key={m.id} className={`message ${m.role}`}>
         {m.role === "assistant" && <div className="avatar">{m.human ? <UserRound size={17}/> : <img src="/brand/mon-ia-mark.webp" alt="" width={30} height={30}/>}</div>}
         <div className="msg-col"><div className="bubble">
@@ -437,7 +451,7 @@ export default function ChatView(p: Props) {
       <div ref={endRef}/>
     </div>
     {panelExt && <ExtensionPanel ext={panelExt} onClose={() => setPanelExt(null)}/>}
-    <div className="dock">{notices}{composer}
+    <div className="dock">{awayFromEnd && p.messages.length > 0 && <button className="to-end" onClick={() => toEnd()} aria-label="Ir al último mensaje" title="Ir al último mensaje"><ArrowDown size={17}/>{p.sending ? <span>Mon está escribiendo</span> : null}</button>}{notices}{composer}
       <small className="disclaimer">Mon IA puede cometer errores. Verifica la información importante.<span className="hide-sm"> El equipo de Mon IA puede revisar y atender conversaciones.</span></small></div>
   </section>;
 }

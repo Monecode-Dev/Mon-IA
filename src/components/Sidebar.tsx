@@ -26,8 +26,8 @@ export default function Sidebar(p: Props) {
   const [q, setQ] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const shown = useMemo(() => p.chats.filter(c => c.title.toLowerCase().includes(q.trim().toLowerCase())), [p.chats, q]);
-  const nav = (t: Tab, icon: React.ReactNode, label: string) =>
-    <button className={p.tab === t ? "nav active" : "nav"} onClick={() => { p.setTab(t); p.close(); }}>{icon}<span>{label}</span></button>;
+  const nav = (t: Tab, icon: React.ReactNode, label: string, extra = "") =>
+    <button className={`${p.tab === t ? "nav active" : "nav"}${extra ? ` ${extra}` : ""}`} onClick={() => { p.setTab(t); p.close(); }}>{icon}<span>{label}</span></button>;
 
   return <>
     {p.open && <div className="scrim" onClick={p.close}/>}
@@ -45,7 +45,7 @@ export default function Sidebar(p: Props) {
         {p.onDuet && !p.localMode && <button className={p.duetActive && p.tab === "chat" ? "nav duet active" : "nav duet"} onClick={() => { p.onDuet!(); p.close(); }} title="Tu asistente personal"><Mascot kind="duet" size={20} still/><span>Mon Duet</span>{p.duetLocked && <span className="nav-pro">Pro</span>}</button>}
         {nav("pics", <Mascot kind="pics" size={20} still/>, "Mon Pics")}
         {nav("code", <Mascot kind="code" size={20} still/>, "Mon Code")}
-        {nav("terminal", <Terminal size={17}/>, "Terminal local")}
+        {nav("terminal", <Terminal size={17}/>, "Terminal local", "hide-touch")}
         {nav("stickys", <Mascot kind="stickys" size={20} still/>, "Mon Stickys")}
         {STUDIO_ON && nav("videos", <Mascot kind="video" size={20} still/>, "Mon Videos")}
         {STUDIO_ON && nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}

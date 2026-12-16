@@ -65,9 +65,8 @@ export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
 function useTheme(): [ThemeMode, (t: ThemeMode) => void, "dark" | "light"] {
   const [mode, set] = useState<ThemeMode>(() => { const v = localStorage.getItem("mon-theme"); return v === "dark" || v === "light" ? v : "system"; });
-  const mq = window.matchMedia("(prefers-color-scheme: light)");
-  const [sysLight, setSysLight] = useState(mq.matches);
-  useEffect(() => { const f = () => setSysLight(mq.matches); mq.addEventListener("change", f); return () => mq.removeEventListener("change", f); }, [mq]);
+  const [sysLight, setSysLight] = useState(() => window.matchMedia("(prefers-color-scheme: light)").matches);
+  useEffect(() => { const mq = window.matchMedia("(prefers-color-scheme: light)"); const f = () => setSysLight(mq.matches); mq.addEventListener("change", f); return () => mq.removeEventListener("change", f); }, []);
   const resolved = mode === "system" ? (sysLight ? "light" : "dark") : mode;
   useEffect(() => {
     document.documentElement.dataset.theme = resolved; localStorage.setItem("mon-theme", mode);
@@ -270,15 +269,15 @@ export default function App() {
       onRename={(id, t) => void chats.rename(id, t)} onDelete={id => void chats.remove(id)} onLogin={() => void doLogin()} onLogout={() => void logout()}
       onDuet={openDuet} duetLocked={duetLocked} duetActive={chatAgent?.id === MON_DUET_ID} onLeaveDuet={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }}
       extra={{ flow: can("flow") || can("graph"), spaces: can("spaces"), store: can("extensions"), pulse: can("pulse"), lab: can("openLab"), monGames: can("games") }} workingIds={chats.working.map(c => c.id)}/>
-    <main className="main">
+    <main className={`main on-${tab}`}>
       <header className="topbar">
         <button className="ghost menu-btn" onClick={() => setDrawer(true)} aria-label="Abrir menú"><Menu size={20}/></button>
-        <div className="top-title"><span className={`status-dot${online ? "" : " off"}`}/> <b className="pixel">Mon IA</b> <span className="muted">/ {TITLES[tab]}</span></div>
+        <div className="top-title"><span className={`status-dot${online ? "" : " off"}`}/> <b className="pixel top-brand">Mon IA</b> <span className="muted top-tab"><span className="top-sep">/ </span>{TITLES[tab]}</span></div>
         <div className="top-actions">{!online && <span className="offline"><WifiOff size={14}/> Sin conexión</span>}
           {chats.working.length > 0 && !(tab === "chat" && chats.working.some(c => c.id === chats.activeId)) && <button className="bg-chip" onClick={() => { chats.setActiveId(chats.working[0].id); setTab("chat"); }} title="Mon sigue respondiendo aunque cambies de apartado">
             <span className="spin-dot"/>{chats.working.length === 1 ? "1 respuesta en segundo plano" : `${chats.working.length} respuestas en segundo plano`}</button>}
-          <button className="ghost small" onClick={() => setTab("terminal")} aria-label="Abrir Terminal local" title="Terminal local (MonLocal)"><Terminal size={16}/></button>
-          {cloud && <button className="ghost small" onClick={() => setPaletteOpen(true)} aria-label="Comandos (Ctrl+K)" title="Comandos (Ctrl+K)"><Command size={16}/></button>}
+          <button className="ghost small hide-touch" onClick={() => setTab("terminal")} aria-label="Abrir Terminal local" title="Terminal local (MonLocal)"><Terminal size={16}/></button>
+          {cloud && <button className="ghost small hide-touch" onClick={() => setPaletteOpen(true)} aria-label="Comandos (Ctrl+K)" title="Comandos (Ctrl+K)"><Command size={16}/></button>}
           {demoGuest && <span className="demo-chip" title="Estás probando Mon IA sin cuenta">Demostración</span>}
           {actor && <UsageOrb usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }} onClick={openUsage}/>}
           <NotificationBell notices={notices.notices} onOpenTab={openTab}/>
@@ -292,7 +291,7 @@ export default function App() {
         <button className="ghost small" onClick={() => { localStorage.setItem("mon-hide-note", pub.announcement.text); setHiddenNote(pub.announcement.text); }} aria-label="Cerrar aviso">✕</button></div>}
       <NoticeBanners notices={notices.notices}/>
       {pres.active && pres.showBand && <PresentationBand p={pres} onOpen={() => setPresOpen(true)} onTry={demo && !rawUser ? () => void startDemo() : undefined}/>}
-      {demo && !rawUser && ready && firebaseConfigured && <div className="demo-banner" role="status"><Sparkles size={15}/><span>Modo demostración: puedes probar todo Mon IA sin crear una cuenta.</span><button className="primary small" onClick={() => void startDemo()}>Probar sin cuenta</button></div>}
+      {demo && !rawUser && ready && firebaseConfigured && !(pres.active && pres.showBand) && <div className="demo-banner" role="status"><Sparkles size={15}/><span>Modo demostración: puedes probar todo Mon IA sin crear una cuenta.</span><button className="primary small" onClick={() => void startDemo()}>Probar sin cuenta</button></div>}
       {authError ? <div className="top-error"><ErrorCard error={authError} onClose={() => setAuthError(null)} onLogin={() => void doLogin()}/></div> : null}
       {ready && KEEP.filter(k => visited.has(k)).map(k => <div key={`keep-${k}`} hidden={tab !== k} className={`view-anim keep-tab${k === "code" ? " code-workspace-view" : ""}`}>
         <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}>
