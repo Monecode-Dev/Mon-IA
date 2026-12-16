@@ -33,7 +33,7 @@ describe("Mon Sources / Mon Pulse search", () => {
 
   it("retries the fallback model after a retired/unavailable model response", async () => {
     const urls: string[] = [];
-    const fetcher = (async (input: RequestInfo | URL) => {
+    const fetcher = (async (input: string | URL | Request) => {
       const url = String(input); urls.push(url);
       if (url.includes("gemini-3.8-flash")) return new Response(JSON.stringify({ error: { status: "NOT_FOUND", message: "Model not found" } }), { status: 404 });
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Novedades recientes" }] }, groundingMetadata: { groundingChunks: [{ web: { uri: "https://example.com/news", title: "Example" } }] } }] }), { status: 200 });

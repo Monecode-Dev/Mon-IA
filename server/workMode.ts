@@ -8,7 +8,7 @@ export function normalizeWorkMode(value: unknown): WorkMode {
 export function workModeInstruction(mode: WorkMode): string {
   if (mode === "app") return [
     "## Modo de trabajo: Solo aplicación",
-    "Resuelve la solicitud con las capacidades disponibles dentro de Mon IA. No sugieras que abriste la terminal, modificaste el equipo, controlaste Chrome ni ejecutaste acciones externas si no existe confirmación verificable. Si la tarea requiere herramientas locales, explica brevemente que la persona puede cambiar a Aplicación + herramientas.",
+    "Resuelve la solicitud con las capacidades disponibles dentro de Mon IA (incluidos los conectores que la persona ya conectó, si el servidor devuelve sus resultados). No sugieras que abriste la terminal, modificaste el equipo, controlaste Chrome ni ejecutaste acciones externas si no existe confirmación verificable. Si la tarea requiere herramientas locales, explica brevemente que la persona puede cambiar a Aplicación + herramientas.",
     "Mantén el chat sencillo: no muestres planes largos para preguntas simples."
   ].join("\n");
   if (mode === "tools") return [

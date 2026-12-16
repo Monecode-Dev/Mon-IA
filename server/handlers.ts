@@ -848,7 +848,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
           context: prompts.length ? `## Monlearns activos en esta conversación\nLa persona activó estas habilidades; síguelas además de tus reglas (las reglas de precisión y seguridad mandan).\n\n${prompts.join("\n\n")}` : "" };
       }
     }
-    const connectors = workMode !== "app" && !guest && !isDuet && (action === "send" || action === "edit") ? await connectorsForChat(uid, text, model, fallbackModels, tz, nowMs, st => response?.sendChunk({ status: st })) : undefined;
+    const connectors = !guest && !isDuet && (action === "send" || action === "edit") ? await connectorsForChat(uid, text, model, fallbackModels, tz, nowMs, st => response?.sendChunk({ status: st })) : undefined;
     // ───── Grandes sistemas: memoria, mapa de conocimiento, fuentes, rutinas, segundo plano e historial de pasos ─────
     const isAdminReq = request.auth?.token.admin === true;
     const feats = await featuresCfg();

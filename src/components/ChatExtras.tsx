@@ -71,8 +71,8 @@ export function WorkModeMenu({ value, onChange, disabled = false }: { value: Wor
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
   }, [open]);
   const options: { id: WorkMode; name: string; desc: string }[] = [
-    { id: "app", name: "Solo aplicación", desc: "Resuelve dentro de Mon IA, sin herramientas locales." },
-    { id: "tools", name: "Aplicación + herramientas", desc: "Usa conectores y Monlearns disponibles. Para operar en tu PC o navegador, activa MonLocal o Mon Chrome." },
+    { id: "app", name: "Solo aplicación", desc: "Resuelve dentro de Mon IA con tus conectores (clima, correo, GitHub…), sin herramientas de tu PC ni del navegador." },
+    { id: "tools", name: "Aplicación + herramientas", desc: "Además usa los Monlearns disponibles y puede preparar pasos para tu PC o navegador con MonLocal o Mon Chrome." },
     { id: "auto", name: "Automático", desc: "Mon elige entre las herramientas conectadas a este chat. Las acciones en tu PC o navegador requieren activar su módulo y aprobarlas." }
   ];
   const selected = options.find(x => x.id === value) ?? options[0];
