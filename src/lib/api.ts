@@ -169,6 +169,9 @@ export const call = {
   /** Modelo de la IA de un proyecto de Mon Code (lo que usa window.MonIA en la vista previa y al publicar). */
   codeAiModel: (projectId: string, model?: string) => post<{ model: string }>("codeAiModel", model === undefined ? { projectId } : { projectId, action: "set", model }),
   unpublishApp: (id: string) => post<{ ok: true }>("unpublishApp", { id }),
+  /** Ejecuta un proyecto que no es web (o simula una placa) en el servidor de pruebas. No gasta mensajes del plan. */
+  codeRun: (d: { lang: string; main: string; files: { path: string; content: string }[]; stdin: string }, signal?: AbortSignal) =>
+    post<{ ok: boolean; stage: "compile" | "run"; exitCode: number | null; signal: string; timedOut: boolean; compileOutput: string; stdout: string; stderr: string; truncated: boolean; compiler: string; simulated: boolean }>("codeRun", d, signal),
   getPicsUsage: async () => (await fn<Record<string, never>, { perDay: number; used: number; enabled: boolean }>("getPicsUsage")({})).data,
   unlockAdmin: (phrase: string) => fn<{ phrase: string }, { ok: true }>("unlockAdmin")({ phrase }),
   seedProviders: () => fn<Record<string, never>, { ok: true }>("adminSeedProviders")({}),

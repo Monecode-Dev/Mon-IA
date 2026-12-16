@@ -1654,3 +1654,22 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .mc-side-tabs button svg{flex-shrink:0}
 /* En los apartados de trabajo (Mon Code, Pics, terminal, Flow…) la franja de presentación no les quita espacio. */
 .main:is(.on-code,.on-pics,.on-terminal,.on-flow,.on-stickys,.on-videos,.on-music,.on-model3d,.on-spaces,.on-lab,.on-monGames,.on-sandbox,.on-arduino) :is(.pres-band,.demo-banner){display:none}
+
+/* Mon Code: proyectos que no son web (ejecución, simulador de placas, monitor serial) */
+.link-btn{background:none;border:0;padding:4px 0;color:var(--text);display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-weight:600}
+.mc-run .mc-bar{gap:6px;flex-wrap:wrap}
+.mc-run .mc-bar .mini-select{max-width:220px}
+.mc-run-body{flex:1;overflow:auto;padding:8px 12px;display:flex;flex-direction:column;gap:6px;min-height:0}
+.mc-stdin{width:100%;font:12.5px/1.45 ui-monospace,Consolas,monospace;background:var(--code);color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:6px 8px;resize:vertical}
+.mc-run-wait{display:flex;align-items:center;gap:6px;font-size:13px}
+.mc-run-out pre,.mc-howto pre,.mc-board-out{margin:4px 0;background:var(--code);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:12.5px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:46vh;overflow:auto}
+.mc-run-out pre.err{color:#ef4444}.mc-run-out pre.warn{color:#d97706}
+.mc-run-sum{font-weight:600}.mc-run-sum.ok{color:#16a34a}.mc-run-sum.bad{color:#ef4444}
+.mc-board,.mc-serial{border-top:1px dashed var(--line);padding-top:6px}
+.mc-board-body{display:flex;flex-direction:column;gap:6px;padding:4px 0 6px}
+.mc-board .row.wrap,.mc-serial .row.wrap{flex-wrap:wrap;gap:6px;align-items:center}
+.mc-serial input{width:100%;margin-top:4px}
+.mc-templates{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.mc-templates button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px;border:1px solid var(--line2);border-radius:12px;background:transparent;color:var(--text);cursor:pointer}
+.mc-templates button.on{border-color:#2a8cff;box-shadow:0 0 0 2px rgba(42,140,255,.25)}
+.mc-run-turn pre{margin:4px 0 0;max-height:220px;overflow:auto;background:var(--code);border-radius:8px;padding:6px 8px;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap}

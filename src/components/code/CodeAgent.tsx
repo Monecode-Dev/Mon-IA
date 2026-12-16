@@ -10,6 +10,8 @@ import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } f
 import { runCheck } from "../../lib/codeCheck";
 import { duplicateGlobals, lintProject, parseRequirements, reviewClean, syntaxProblems } from "../../lib/codeLint";
 import { wantsAppAi } from "../../lib/appAi";
+import { langById, langFromInstruction, mainFile } from "../../lib/codeLangs";
+import { runCheck, runRemote, runSummary, type RunView } from "../../lib/codeRunner";
 import { FileCards, bundleHtml } from "../FileCards";
 import { notify } from "../../lib/notify";
 import type { ProjectFile } from "../../lib/files";
@@ -21,7 +23,8 @@ import VoiceButton from "../VoiceButton";
 type Mode = "automatico" | "crear" | "corregir" | "explicar" | "optimizar";
 interface Shot { src: string; caption: string }
 interface Turn {
-  role: "user" | "assistant" | "shots" | "plan"; text: string;
+  role: "user" | "assistant" | "shots" | "plan" | "run"; text: string;
+  /** salida de una ejecución (proyectos que no son web) */ run?: RunView;
   /** archivos que propuso la IA (modo revisar: artefactos antes de aplicar) */ files?: ProjectFile[]; project?: ProjectFile[];
   /** cambios aplicados en modo «trabajar solo» */ changed?: { path: string; kind: string; added: number; removed: number }[];
   shots?: Shot[]; problems?: number; steps?: string[]; reqs?: string[]; undo?: Record<string, string>;
@@ -29,6 +32,20 @@ interface Turn {
 interface Build { steps: string[]; done: number; current: number; label: string }
 interface Log { type: "error" | "warn" | "log"; msg: string }
 const AUTO_KEY = "mon-code-auto";
+/** Ideas para empezar según el lenguaje del proyecto. */
+const STARTER_CHIPS: Record<string, string[]> = {
+  web: ["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Una página para mi canal con mis juegos y un formulario de contacto", "Un programa en Python que adivine números", "Un semáforo con Arduino y un botón"],
+  python: ["Un juego de adivinar el número con intentos y récord", "Un gestor de tareas en la terminal que guarde en un archivo JSON", "Añade pruebas con unittest"],
+  rust: ["Una calculadora de la terminal que lea operaciones", "Un juego del ahorcado en la terminal", "Añade manejo de errores con Result"],
+  arduino: ["Un semáforo con 3 LED y un botón para peatones", "Un medidor de distancia con HC-SR04 que muestre en el monitor serial", "Un servo que se mueva según un potenciómetro"],
+  esp32: ["Conectar al WiFi y mostrar la IP por Serial", "Un LED que parpadea más rápido según un sensor de luz"],
+  raspberrypi: ["Un LED que parpadea y un botón que lo apaga", "Una alarma con sensor de movimiento y zumbador", "Un semáforo con 3 LED usando gpiozero"],
+  micropython: ["El LED de la Pico parpadea en código Morse", "Leer el sensor de temperatura interno de la Pico cada segundo"],
+  cpp: ["Un juego de piedra, papel o tijera contra la computadora", "Una agenda de contactos con clases y vector"],
+  c: ["Una calculadora de promedios que lea números", "El juego del gato (tres en raya) para dos personas"],
+  java: ["Un sistema de inventario con clases", "El juego del ahorcado"], go: ["Un contador de palabras de un texto", "Un juego de adivinar números"],
+  node: ["Un bot de preguntas y respuestas en la terminal", "Un conversor de monedas"]
+};
 
 /** Lo que va diciendo la IA mientras escribe, con los bloques de código resumidos («📄 juego.js»). */
 export function narrate(acc: string): { text: string; writing: string } {
@@ -44,8 +61,10 @@ export function narrate(acc: string): { text: string; writing: string } {
 }
 const fenceName = (info: string) => (info.includes(":") ? info.slice(info.indexOf(":") + 1).trim() : info.trim()) || "código";
 
-export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel, aiChoices, onAiModel, github, onGithubPush }: {
+export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLang, onRun, onApply, aiModel, aiChoices, onAiModel, github, onGithubPush }: {
   plan: string; files: Record<string, string>; logs: Log[]; mobile: boolean;
+  /** Lenguaje del proyecto (web, python, rust, arduino…), la entrada para ejecutarlo y cómo avisar de un cambio de lenguaje o de una ejecución. */
+  lang: string; stdin: string; onLang: (l: string | null) => void; onRun: (r: RunView | null) => void;
   /** Repositorio vinculado (para que la IA sepa dónde está) y cómo abrir «Subir a GitHub» cuando lo pide. */
   github?: { repo: string; branch: string }; onGithubPush?: (instruction: string) => void;
   /** IA dentro del proyecto (window.MonIA): modelo elegido, modelos del plan y cómo cambiarlo. */
@@ -65,6 +84,10 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   const [resume, setResume] = useState<{ instruction: string; steps: string[]; reqs: string[]; next: number; report: string; shot: string; start: Record<string, string> } | null>(null);
   const abort = useRef<AbortController | null>(null); const logRef = useRef<HTMLDivElement>(null);
   const filesNow = useRef(files); filesNow.current = files; const lastReport = useRef("");
+  /** Lenguaje de este trabajo (puede cambiar al empezar si pides otro lenguaje en un proyecto vacío). */
+  const langNow = useRef(lang); const stdinNow = useRef(stdin); stdinNow.current = stdin;
+  useEffect(() => { if (!busy) langNow.current = lang; }, [lang, busy]);
+  const isWebNow = () => langById(langNow.current).runner === "web";
   /** Pedido que lleva IA dentro y espera a que se elija su modelo; aiNow: el modelo de ese trabajo ("none" = sin IA). */
   const [askAi, setAskAi] = useState<string | null>(null); const aiNow = useRef("");
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, build, askAi]);
@@ -76,7 +99,8 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review" | "audit"; focus?: "bugs" | "requisitos" | "movil"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }, quiet = false) {
     let acc = "";
     const list = Object.entries(current).map(([path, content]) => ({ path, content }));
-    const r = await streamCall<{ text: string; githubPush?: boolean }>("monCode", { instruction, files: list, model, effort, mode, ...(github ? { github } : {}), ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
+    const codeLang = langNow.current; const main = codeLang === "web" ? "" : mainFile(codeLang, current) ?? langById(codeLang).main;
+    const r = await streamCall<{ text: string; githubPush?: boolean }>("monCode", { instruction, files: list, model, effort, mode, lang: codeLang, ...(main ? { main } : {}), ...(github ? { github } : {}), ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
       acc += d; if (quiet) return;
       const n = narrate(acc); setLive(n.text); if (n.writing) setStatus(n.writing);
       else if (extra.phase === "plan") setStatus("Planeando los pasos");
@@ -86,6 +110,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   }
   /** Ejecuta el proyecto en un navegador oculto, lo prueba y saca capturas. */
   async function check(current: Record<string, string>): Promise<CheckReport | null> {
+    if (!isWebNow()) return runProject(current);
     const entry = "index.html" in current ? "index.html" : Object.keys(current).find(p => /\.html?$/.test(p));
     if (!entry) return null;
     // Antes de ejecutar: si el código ni siquiera se puede leer (sintaxis, variables repetidas), no hace falta abrirlo.
@@ -101,6 +126,24 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     const lint = lintProject(current);
     return lint.length ? { ...r, lint } : r;
   }
+  /** Proyectos que no son web: compila y ejecuta (o simula la placa) y deja la salida en el registro. */
+  async function runProject(current: Record<string, string>): Promise<CheckReport | null> {
+    const l = langNow.current; const info = langById(l);
+    if (info.runner === "none") return null;
+    const main = mainFile(l, current);
+    if (!main) return { logs: [], shots: [], timedOut: false, lint: [`Falta el archivo principal del proyecto (${info.main}): créalo.`], precheck: true };
+    setStatus(info.runner === "board" ? "Probando: simulo la placa y miro los pines" : `Probando: compilo y ejecuto ${main}`);
+    try {
+      const v = await runRemote(l, current, stdinNow.current, abort.current?.signal, main);
+      if (!v) return null;
+      onRun(v); add({ role: "run", text: runSummary(v), run: v });
+      return runCheck(v);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") throw e;
+      add({ role: "assistant", text: `⚠️ No pude ejecutarlo ahora (${(e as Error).message || "el servidor de pruebas no respondió"}). Revisé el código, pero sin ejecutarlo; puedes pulsar Ejecutar más tarde.` });
+      return null;
+    }
+  }
   const errorsOf = (r: CheckReport | null) => (r ? [...new Set(r.logs.filter(l => l.type === "error").map(l => l.msg))] : []);
   const lastShot = (r: CheckReport | null) => r?.shots[r.shots.length - 1]?.src ?? "";
 
@@ -109,6 +152,11 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     // Si el pedido lleva IA dentro (un NPC que habla, un chatbot…), primero se elige el modelo entre los del plan.
     if (!fix && !ai && wantsAppAi(instruction) && aiChoices.length) { setText(""); setAskAi(instruction); return; }
     setAskAi(null); aiNow.current = ai;
+    // Proyecto vacío o de ejemplo y pides otro lenguaje («hazme en Rust…»): el trabajo y el proyecto pasan a ese lenguaje.
+    const asked = fix ? null : langFromInstruction(instruction);
+    const blank = Object.keys(filesNow.current).length === 0 || Object.keys(filesNow.current).every(p => STARTER[p] === filesNow.current[p] || /^readme\.md$/i.test(p));
+    if (asked && asked !== lang && (blank || lang === "web" && !Object.keys(filesNow.current).some(p => /\.html?$/i.test(p) && STARTER[p] !== filesNow.current[p]))) { langNow.current = asked; onLang(asked); }
+    else langNow.current = lang;
     setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setResume(null); setPushAsk(null); setStatus("Leyendo tu proyecto");
     add({ role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction });
     abort.current = new AbortController();
@@ -185,7 +233,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     const reviews = effort === "maximo" ? 2 : effort === "alto" || (effort === "medio" && steps.length > 0) ? 1 : 0;
     // Varios auditores a la vez (Alto: 2, Máximo: 3). Solo informan, no escriben: así no se pisan. El revisor recibe sus hallazgos.
     let auditNotes = ""; let auditsAnswered = false;
-    const focuses = (effort === "maximo" ? ["bugs", "requisitos", "movil"] : effort === "alto" ? ["bugs", "requisitos"] : []) as ("bugs" | "requisitos" | "movil")[];
+    const focuses = (effort === "maximo" ? (isWebNow() ? ["bugs", "requisitos", "movil"] : ["bugs", "requisitos"]) : effort === "alto" ? ["bugs", "requisitos"] : []) as ("bugs" | "requisitos" | "movil")[];
     if (focuses.length && JSON.stringify(start) !== JSON.stringify(cur)) {
       setStatus(`${focuses.length} auditores revisan el código a la vez`);
       const found = await Promise.all(focuses.map(async focus => {
@@ -249,7 +297,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
     setBuild(null);
     const errs = errorsOf(lastCheck);
     const ok = !lastCheck || !checkFailed(lastCheck);
-    setStatus(ok ? `Trabajo terminado ✓ ${lastCheck ? "probado sin errores" : "(sin index.html para probar)"}` : `Terminé, pero la prueba aún muestra ${errs.length ? `${errs.length} error(es)` : "problemas"}. Puedes pedirme que lo revise otra vez.`);
+    setStatus(ok ? `Trabajo terminado ✓ ${lastCheck ? (isWebNow() ? "probado sin errores" : lastCheck.run?.simulated ? "simulado sin errores" : "compilado y ejecutado sin errores") : isWebNow() ? "(sin index.html para probar)" : "(no se pudo ejecutar aquí)"}` : `Terminé, pero la prueba aún muestra ${errs.length ? `${errs.length} error(es)` : "problemas"}. Puedes pedirme que lo revise otra vez.`);
     if (JSON.stringify(start) !== JSON.stringify(cur)) add({ role: "assistant", text: "", undo: start });
     notify({ kind: "code", title: ok ? "Mon Code terminó tu código" : "Mon Code terminó, con algo por revisar", body: instruction.slice(0, 100), tab: "code" });
   }
@@ -280,7 +328,7 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
       const r = await check(next);
       const errs = errorsOf(r); if (r) lastReport.current = describeCheck(r);
       if (r?.shots.length) add({ role: "shots", text: "Así quedó", shots: r.shots, problems: errs.length });
-      if (!r || !checkFailed(r)) { setStatus("Trabajo terminado ✓ probado sin errores"); return; }
+      if (!r || !checkFailed(r)) { setStatus(r?.run ? `Trabajo terminado ✓ ${r.run.simulated ? "simulado" : "ejecutado"} sin errores` : r ? "Trabajo terminado ✓ probado sin errores" : "Cambios aplicados"); return; }
       setStatus(`La prueba encontró ${errs.length ? `${errs.length} error(es)` : r.lint?.some(i => !i.startsWith("Aviso:")) ? `${r.lint.filter(i => !i.startsWith("Aviso:")).length} problema(s) en el código` : "la pantalla vacía"}`);
       if (autoFix && !wasFix) { setBusy(false); void send("Corrige los problemas que encontró la prueba sin cambiar lo que ya funciona.", describeCheck(r), true); }
     } finally { setBusy(false); }
@@ -297,10 +345,14 @@ export default function CodeAgent({ plan, files, logs, mobile, onApply, aiModel,
   const badState = /encontró|aún muestra/.test(status);
   return <div className="mc-agent">
     <div className="mc-agent-log" ref={logRef}>
-      {!turns.length && !busy && <div className="code-empty"><p>Pídele al agente que cree o cambie tu proyecto. Planea por pasos, escribe los archivos, los prueba en la vista previa y te manda capturas de cómo va.</p>
-        <div className="chips">{["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Una página para mi canal con mis juegos y un formulario de contacto", "Añade sonidos y controles táctiles"].map(s => <button key={s} className="chip" onClick={() => void send(s)}>{s}</button>)}</div></div>}
+      {!turns.length && !busy && <div className="code-empty"><p>{lang === "web" ? "Pídele al agente que cree o cambie tu proyecto. Planea por pasos, escribe los archivos, los prueba en la vista previa y te manda capturas de cómo va."
+          : `Proyecto de ${langById(lang).name}. El agente planea, escribe los archivos, ${langById(lang).runner === "board" ? "lo prueba en el simulador de la placa" : langById(lang).runner === "cloud" ? "lo compila y ejecuta" : "revisa el código"} y corrige los errores solo.`}
+          {" "}Programa en casi cualquier lenguaje: Python, Rust, C, C++, Java, Go, Node.js, C#, Arduino, ESP32, Raspberry Pi, Pico y más.</p>
+        <div className="chips">{(STARTER_CHIPS[lang] ?? STARTER_CHIPS.web).map(s => <button key={s} className="chip" onClick={() => void send(s)}>{s}</button>)}</div></div>}
       {turns.map((t, i) => t.role === "plan" ? <div key={i} className="code-turn assistant mc-plan"><b>Mi plan</b>{t.text && <p className="tiny">{t.text}</p>}<ol>{t.steps!.map(s => <li key={s}>{s}</li>)}</ol>
             {t.reqs && t.reqs.length > 0 && <><b className="tiny">Lo que voy a comprobar al final</b><ul className="tiny">{t.reqs.map(r => <li key={r}>{r}</li>)}</ul></>}</div>
+        : t.role === "run" && t.run ? <div key={i} className="code-turn assistant mc-run-turn"><div className="tiny"><b className={t.run.ok && t.run.stage === "run" && !t.run.timedOut ? "ok" : "bad"}>{t.text}</b> <small className="muted">· {t.run.main}</small></div>
+            <pre>{[t.run.stage === "compile" ? t.run.compileOutput : "", t.run.stdout, t.run.stderr].filter(x => x.trim()).join("\n").slice(-2500) || "(sin salida)"}</pre></div>
         : t.role === "shots" ? <div key={i} className="mc-shots"><div className="tiny"><Camera size={12}/> <b>{t.text}</b>{t.problems ? <span className="bad"> · {t.problems} error(es)</span> : <span className="ok"> · sin errores</span>}</div>
             <div className="mc-shots-row">{t.shots!.map((s, k) => <button key={k} onClick={() => setZoom(s)} title="Ver grande"><img src={s.src} alt={`Captura: ${s.caption}`}/><small>{s.caption}</small></button>)}</div></div>
         : t.undo ? <div key={i} className="mc-undo"><button className="ghost small" disabled={busy} onClick={() => { if (confirm("¿Volver el proyecto a como estaba antes de este trabajo? La versión actual se guarda en el historial.")) onApply(t.undo!, "Antes de deshacer el trabajo del agente", true); }}><RotateCcw size={13}/> Deshacer todo este trabajo</button></div>

@@ -7,7 +7,11 @@ export interface ProjectFile { path: string; content: string; lang: string }
 
 const ALLOWED = new Set(["html", "htm", "css", "js", "mjs", "cjs", "jsx", "ts", "tsx", "json", "md", "txt", "csv", "tsv", "xml", "svg", "yml", "yaml", "toml",
   "py", "java", "c", "cpp", "h", "hpp", "cs", "go", "rs", "rb", "php", "lua", "sh", "bat", "ps1", "sql", "ini", "env.example", "gitignore", "vue", "svelte", "kt", "swift", "dart", "gd", "glsl", "wgsl",
-  "pdf", "docx", "pptx", "xlsx", "mp3", "wav", "rtf", "ics", "vcf", "srt", "log"]);
+  "pdf", "docx", "pptx", "xlsx", "mp3", "wav", "rtf", "ics", "vcf", "srt", "log",
+  // Más lenguajes y placas (Mon Code): Arduino, C/C++, Go, Haskell, Kotlin Script, configuración de proyectos y servicios de Raspberry Pi.
+  "ino", "cc", "cxx", "hh", "mod", "hs", "kts", "cfg", "conf", "gradle", "properties", "lock", "service", "cmake", "zig", "nim", "jl", "r", "pl", "scala", "ex", "exs", "ml", "cr", "pas", "makefile", "dockerfile"]);
+/** Archivos sin extensión que sí se aceptan (por su nombre). */
+const NAMED: Record<string, string> = { makefile: "makefile", dockerfile: "dockerfile", ".gitignore": "gitignore", ".env.example": "env.example" };
 /** Archivos que la IA escribe como texto (Markdown, tabla o guion) y la app convierte en el archivo real al descargarlo. */
 export const CONVERTED = new Set(["pdf", "docx", "pptx", "xlsx", "mp3", "wav"]);
 export const MAX_FILE_CHARS = 400_000;
@@ -19,7 +23,7 @@ export function safePath(raw: string): string | null {
   const parts = p.split("/");
   if (parts.length > 8 || parts.some(s => !s || s === "." || s === ".." || s.startsWith(".") && s !== ".gitignore" && s !== ".env.example")) return null;
   const name = parts[parts.length - 1].toLowerCase();
-  const ext = name === ".gitignore" ? "gitignore" : name === ".env.example" ? "env.example" : name.includes(".") ? name.split(".").pop()! : "";
+  const ext = NAMED[name] ?? (name.includes(".") ? name.split(".").pop()! : "");
   return ALLOWED.has(ext) ? parts.join("/") : null;
 }
 export const extOf = (path: string) => (path.includes(".") ? path.split(".").pop()!.toLowerCase() : "");

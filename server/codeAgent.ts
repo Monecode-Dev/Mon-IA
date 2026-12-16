@@ -119,3 +119,62 @@ export function codeTaskText(task: CodeTask, instruction: string): string {
 
 /** Tokens de salida: el plan es corto; construir necesita espacio. */
 export const codeMaxTokens = (task: CodeTask, effortTokens: number) => (task.phase === "plan" ? 1600 : task.phase === "audit" ? 1200 : Math.max(effortTokens, 4096));
+
+// ───────────── Lenguaje del proyecto (Python, Rust, Arduino, Raspberry Pi…) ─────────────
+export const CODE_LANGS = ["web", "python", "rust", "c", "cpp", "java", "go", "node", "typescript", "csharp", "ruby", "php", "lua", "bash", "swift", "haskell",
+  "kotlin", "dart", "arduino", "esp32", "raspberrypi", "micropython"] as const;
+export type CodeLang = (typeof CODE_LANGS)[number];
+export const readCodeLang = (v: unknown): CodeLang => ((CODE_LANGS as readonly string[]).includes(v as string) ? (v as CodeLang) : "web");
+
+const RUNS_HERE = `- Mon Code prueba el proyecto en un servidor aislado: compila y ejecuta el archivo principal (unos 10 segundos como máximo), SIN internet, SIN instalar paquetes y con la «Entrada» que escriba la persona como entrada estándar. Para que la prueba sirva:
+  · Usa la biblioteca estándar para todo lo que se pueda. Si de verdad necesitas una biblioteca externa, decláralo en su archivo (requirements.txt, Cargo.toml…) y avisa que la prueba aquí fallará por eso y que se ejecuta en su computadora.
+  · El programa debe TERMINAR solo. Si lee datos, maneja que la entrada se acabe (EOF) sin romperse, y si es interactivo, que con la entrada vacía muestre un ejemplo o un menú y termine.
+  · Muestra en la salida lo que hace (mensajes claros en español) para que la prueba se pueda comprobar.
+- Incluye un README.md corto: qué hace, qué hay que instalar y los comandos exactos para ejecutarlo en su computadora.
+- Cuando te pasen un «Informe de la ejecución», léelo como lo haría un programador: primero los errores de compilación (archivo:línea), luego los errores al ejecutar y por último si la salida es la esperada.`;
+
+const BOARD = `- No puedes subir el programa a la placa desde aquí. Mon Code lo prueba con un SIMULADOR (reloj acelerado: delay/sleep no esperan de verdad; corta a los 12 s simulados) que registra los pines con líneas «⚡». Las entradas se simulan: un botón o sensor digital se activa de 2,0 a 2,4 s cada 5 s, las lecturas analógicas oscilan y la «Entrada» llega por Serial/input(). Usa esos registros para comprobar la lógica.
+- Al principio del archivo principal, en un comentario, pon la conexión de cada pin (pin → componente, con resistencias) y en el README la lista de materiales, el diagrama de conexiones en texto y cómo subirlo a la placa paso a paso.
+- Seguridad eléctrica: resistencia en serie para cada LED (220–330 Ω), nunca alimentes motores o servos grandes desde un pin (usa driver y fuente externa con GND común), 3,3 V en ESP32/Pico/Raspberry Pi (no les metas 5 V a los pines).`;
+
+const GUIDES: Record<CodeLang, string> = {
+  web: "",
+  python: `Python 3. Archivo principal: main.py (con if __name__ == "__main__": main()). Módulos propios en la misma carpeta (import utils). Tipos (type hints) y funciones pequeñas. input() dentro de try/except EOFError.\n${RUNS_HERE}`,
+  rust: `Rust (edición 2021) como proyecto de Cargo: Cargo.toml y src/main.rs; módulos en src/nombre.rs con «mod nombre;». Maneja errores con Result y ?, sin unwrap() donde el usuario pueda causar el fallo. Añade pruebas con #[cfg(test)] cuando ayuden (se ejecutan con cargo test en su compu). Para la prueba de aquí, solo la biblioteca estándar.\n${RUNS_HERE}`,
+  c: `C (C17). Archivo principal: main.c; otras partes en archivo.c + archivo.h en la misma carpeta. Comprueba el resultado de scanf/malloc, libera la memoria y no uses gets ni conio.h/windows.h (debe compilar con gcc en Linux, Mac y Windows).\n${RUNS_HERE}`,
+  cpp: `C++ (C++20). Archivo principal: main.cpp; clases en archivo.hpp + archivo.cpp en la misma carpeta. Usa la biblioteca estándar (vector, string, unique_ptr, algoritmos), RAII y const; sin conio.h ni windows.h (debe compilar con g++ en Linux, Mac y Windows). Si el proyecto crece, añade un CMakeLists.txt.\n${RUNS_HERE}`,
+  java: `Java 17+. Archivo principal: Main.java con «public class Main» y su main. Las demás clases van en su propio archivo .java en la MISMA carpeta y SIN «package» (así compila con javac *.java).\n${RUNS_HERE}`,
+  go: `Go. go.mod (module con nombre corto) y main.go con «package main»; otros archivos del mismo paquete en la misma carpeta. Maneja cada error (if err != nil). Solo la biblioteca estándar para la prueba.\n${RUNS_HERE}`,
+  node: `JavaScript con Node.js (sin navegador: no hay document ni window). Archivo principal: index.js; módulos propios con require/module.exports (o import/export con "type": "module" en package.json). Solo módulos incluidos en Node (node:fs, node:readline…) para la prueba.\n${RUNS_HERE}`,
+  typescript: `TypeScript para Node.js. Archivo principal: main.ts, con tipos estrictos. Sin paquetes de npm para la prueba (solo los módulos de Node).\n${RUNS_HERE}`,
+  csharp: `C# (.NET 8). Archivo principal: Program.cs (instrucciones de nivel superior o una clase con Main). Otras clases en sus propios archivos.\n${RUNS_HERE}`,
+  ruby: `Ruby 3. Archivo principal: main.rb; otros archivos con require_relative.\n${RUNS_HERE}`,
+  php: `PHP 8 en la línea de comandos (sin servidor web). Archivo principal: index.php; otros con require_once __DIR__ . '/archivo.php'.\n${RUNS_HERE}`,
+  lua: `Lua 5.4. Archivo principal: main.lua; módulos con require("modulo").\n${RUNS_HERE}`,
+  bash: `Bash. Archivo principal: script.sh con #!/usr/bin/env bash y set -euo pipefail. Nada que borre o cambie archivos fuera de la carpeta del proyecto.\n${RUNS_HERE}`,
+  swift: `Swift 5+. Archivo principal: main.swift.\n${RUNS_HERE}`,
+  haskell: `Haskell (GHC). Archivo principal: Main.hs con module Main where y main :: IO ().\n${RUNS_HERE}`,
+  kotlin: `Kotlin. Archivo principal: Main.kt con fun main(). Este lenguaje NO se puede ejecutar en Mon Code: revisa el código con mucho cuidado (tipos, nulos, imports) y explica en el README cómo compilarlo y ejecutarlo en su computadora.`,
+  dart: `Dart / Flutter. Archivo principal: lib/main.dart (y pubspec.yaml). Este lenguaje NO se puede ejecutar en Mon Code: revisa el código con mucho cuidado y explica en el README cómo ejecutarlo (dart run o flutter run).`,
+  arduino: `Arduino (C++ de Arduino) para placas como UNO R3, Nano o Mega. El sketch va en una carpeta con su mismo nombre (sketch/sketch.ino); otras pestañas .ino, .h o .cpp en esa carpeta. setup() y loop(); para que responda a botones y sensores usa millis() en vez de delay() largos. Serial.begin(9600) con mensajes claros para el monitor serial. Recuerda los límites del UNO (2 KB de RAM: usa F("texto") en Serial.print de textos largos y evita String enormes).
+Librerías: el simulador incluye Servo, Wire, SPI, EEPROM, LiquidCrystal, LiquidCrystal_I2C y DHT; cualquier otra no compila en la simulación (avísalo y di en el README cuál instalar en el Arduino IDE).
+${BOARD}`,
+  esp32: `ESP32 / ESP8266 con el núcleo de Arduino (C++). El sketch va en sketch/sketch.ino. Pines por número de GPIO; 3,3 V. WiFi con WiFi.h: el nombre y la contraseña de la red como constantes al principio con valores de ejemplo ("TU_RED", "TU_CLAVE"), nunca datos reales. Evita bloquear loop(): usa millis().
+Librerías: el simulador incluye WiFi (simulado), Servo, Wire, SPI, EEPROM, LiquidCrystal_I2C y DHT; cualquier otra no compila en la simulación (avísalo y di en el README cuál instalar).
+${BOARD}`,
+  raspberrypi: `Raspberry Pi con Python 3. Archivo principal: main.py. Prefiere gpiozero (numeración BCM: LED(17), Button(2)…); RPi.GPIO también vale (GPIO.setmode(GPIO.BCM) y GPIO.cleanup() al terminar, con try/finally). Para esperar eventos usa signal.pause() o un bucle con sleep. Si usa cámara (picamera2), I2C u otros módulos, explícalo en el README (no se simulan).
+${BOARD}
+${RUNS_HERE}`,
+  micropython: `MicroPython para Raspberry Pi Pico / Pico W o ESP32. Archivo principal: main.py (se ejecuta solo al encender la placa). Usa machine (Pin, PWM, ADC, I2C), time.sleep / time.sleep_ms y, en la Pico, Pin("LED", Pin.OUT) para el LED integrado. En el README explica cómo copiarlo con Thonny.
+${BOARD}
+${RUNS_HERE}`
+};
+
+/** Sección «Lenguaje del proyecto» del mensaje del sistema. Vacía para webs (el resto del mensaje ya habla de webs). */
+export function langGuide(lang: CodeLang, main = ""): string {
+  if (lang === "web") return "";
+  const m = main && /^[\w./-]{1,120}$/.test(main) ? ` Archivo principal actual: ${main}.` : "";
+  return `## Lenguaje del proyecto\nEste proyecto NO es una página web: no hay vista previa ni navegador (ignora lo de index.html, iframe, controles táctiles y celular de las otras secciones).${m}\n${GUIDES[lang]}`;
+}
+/** Nota para la fase de planificación en proyectos que no son web. */
+export const langPlanNote = (lang: CodeLang) => (lang === "web" ? "" : "\nEn este proyecto «funcionando» significa que compila y se ejecuta mostrando su salida (en placas: que el simulador muestra lo que harían los pines). Los pasos y requisitos deben poder comprobarse con esa salida.");

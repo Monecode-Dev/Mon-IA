@@ -19,6 +19,9 @@ import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import PublishDialog from "./PublishDialog";
 import { publishActiveProject } from "../lib/workMode";
+import { TEMPLATES, detectLang, langById, mainFile } from "../lib/codeLangs";
+import type { RunView } from "../lib/codeRunner";
+import RunPanel from "./code/RunPanel";
 
 type Pos = "right" | "left" | "bottom" | "hidden";
 interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; side: boolean; /** ancho del panel de archivos/agente (px) */ sideW: number; /** panel a la derecha */ sideRight: boolean }
@@ -54,6 +57,10 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const nameRef = useRef(""); nameRef.current = name;
   const aiChoices = useMemo(() => appAiModels(modelsForPlan(plan)), [plan, ALL_MODELS.length]);
   const frame = useRef<HTMLIFrameElement>(null); const zipIn = useRef<HTMLInputElement>(null); const mainRef = useRef<HTMLDivElement>(null);
+  // Lenguaje del proyecto: se detecta por los archivos; la persona (o el agente) puede fijarlo para este proyecto.
+  const [langPick, setLangPick] = useState<string | null>(null);
+  const [runReq, setRunReq] = useState(0); const [runView, setRunView] = useState<RunView | null>(null); const [stdin, setStdin] = useState("");
+  const [newOpen, setNewOpen] = useState(false);
 
   useEffect(() => {
     if (!db) return;
@@ -73,10 +80,19 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     setName(current.name); setFiles(current.files ?? {}); setSaved(current.files ?? {}); setFolders(current.folders ?? []);
     const first = "index.html" in (current.files ?? {}) ? "index.html" : Object.keys(current.files ?? {})[0] ?? "";
     setTabs(first ? [first] : []); setActive(first); setLogs([]); setRunKey(k => k + 1);
+    try { setLangPick(localStorage.getItem(`mon-code-lang:${current.id}`)); } catch { setLangPick(null); }
+    setRunView(null); setStdin("");
     setAiModelState(""); const pid = current.id;
     void call.codeAiModel(pid).then(r => { if (loadedId.current === pid) setAiModelState(r.model); }).catch(() => undefined);
   }, [current]);
   const currentId2 = current?.id;
+  const autoLang = useMemo(() => detectLang(files), [files]);
+  const lang = langPick ?? autoLang; const langInfo = langById(lang); const isWeb = langInfo.runner === "web";
+  const mainPath = useMemo(() => (isWeb ? null : mainFile(lang, files)), [isWeb, lang, files]);
+  const pickLang = useCallback((l: string | null) => {
+    setLangPick(l); setRunView(null);
+    try { if (currentId2) { if (l) localStorage.setItem(`mon-code-lang:${currentId2}`, l); else localStorage.removeItem(`mon-code-lang:${currentId2}`); } } catch { /* nada */ }
+  }, [currentId2]);
   const setAiModel = useCallback((m: string) => {
     if (!currentId2) return; setAiModelState(m);
     void call.codeAiModel(currentId2, m).catch(e => setError(e));
@@ -87,10 +103,10 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     if (!current || (!dirty.length && name === current.name && JSON.stringify(folders) === JSON.stringify(current.folders ?? []))) return;
     const t = setTimeout(() => {
       setSaveState("saving");
-      saveProject(uid, { id: current.id, name, files, folders, kind: "web" }).then(() => { setSaved(files); setSaveState("ok"); }).catch(e => { setSaveState("error"); setError(e); });
+      saveProject(uid, { id: current.id, name, files, folders, kind: isWeb ? "web" : "general" }).then(() => { setSaved(files); setSaveState("ok"); }).catch(e => { setSaveState("error"); setError(e); });
     }, 1200);
     return () => clearTimeout(t);
-  }, [files, folders, name, dirty.length, current, uid]);
+  }, [files, folders, name, dirty.length, current, uid, isWeb]);
 
   // El chat normal recibe el contexto del proyecto activo sin abrir otra sección de agente.
   useEffect(() => { if (current) publishActiveProject({ id: current.id, name: name || current.name }, uid); }, [current?.id, name]);
@@ -118,7 +134,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     onEvent: (ev: { kind: string; message?: string }) => { if (ev.kind === "error" && ev.message) setLogs(l => [...l.slice(-199), { type: "warn", msg: `IA: ${ev.message}`, at: Date.now() }]); } }), []);
   useEffect(() => attachMonIA(window, () => frame.current?.contentWindow, bridgeOpts), [bridgeOpts]);
   const projectUsesAi = useMemo(() => Object.values(files).some(usesMonIA), [files]);
-  const run = useCallback(() => { setLogs([]); setRunKey(k => k + 1); }, []);
+  const run = useCallback(() => { if (!isWeb) { setRunReq(n => n + 1); if (layout.pos === "hidden") setLayout({ pos: "right" }); return; } setLogs([]); setRunKey(k => k + 1); }, [isWeb, layout.pos]); // eslint-disable-line react-hooks/exhaustive-deps
   function openTab() {
     const w = window.open("", "_blank"); if (!w) { setError("Tu navegador bloqueó la pestaña nueva. Permite ventanas emergentes."); return; }
     w.opener = null;
@@ -156,7 +172,14 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   function paste(dir: string) { if (!clip || !(clip in files)) return; const base = clip.split("/").pop()!; let n = dir ? `${dir}/${base}` : base; if (n in files) { const d = n.lastIndexOf("."); n = `${n.slice(0, d)}-copia${n.slice(d)}`; } setFile(n, files[clip]); openFile(n); }
 
   // Proyectos
-  async function newProject() { const n = prompt("Nombre del proyecto", "Proyecto nuevo"); if (!n) return; try { const id = await createProject(uid, n); loadedId.current = ""; setCurrentId(id); } catch (e) { setError(e); } }
+  async function newProject(n: string, template: string) {
+    const t = TEMPLATES.find(x => x.id === template);
+    try {
+      const id = await createProject(uid, n || "Proyecto nuevo", t ? t.files : undefined, [], undefined, t ? "general" : "web");
+      try { if (t) localStorage.setItem(`mon-code-lang:${id}`, t.lang); } catch { /* nada */ }
+      loadedId.current = ""; setCurrentId(id); setNewOpen(false);
+    } catch (e) { setError(e); }
+  }
   async function dupProject() { if (!current) return; try { const id = await createProject(uid, `${name} (copia)`, files, folders); loadedId.current = ""; setCurrentId(id); } catch (e) { setError(e); } }
   async function delProject() {
     if (!current || !confirm(`¿Eliminar el proyecto «${name}»? No se puede deshacer. Descarga un ZIP antes si quieres conservarlo.`)) return;
@@ -198,7 +221,8 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   }
   const errorsNow = logs.filter(l => l.type === "error");
   const showPreview = layout.pos !== "hidden" || layout.max;
-  const previewPane = <div className={`mc-preview${layout.device === "mobile" ? " mobile" : ""}`}>
+  const previewPane = !isWeb ? <RunPanel lang={lang} autoLang={autoLang} onLang={pickLang} files={files} main={mainPath} runReq={runReq} result={runView} onResult={setRunView} stdin={stdin} onStdin={setStdin}/>
+    : <div className={`mc-preview${layout.device === "mobile" ? " mobile" : ""}`}>
     <div className="mc-bar">
       <b className="tiny">Vista previa</b><span className="spacer"/>
       {(projectUsesAi || aiModel) && <select className="mini-select" value={aiModel} onChange={e => setAiModel(e.target.value)} aria-label="IA del proyecto"
@@ -241,7 +265,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
       <select className="mc-project" value={current.id} onChange={e => { loadedId.current = ""; setCurrentId(e.target.value); }} aria-label="Proyecto">
         {projects.map(p => <option key={p.id} value={p.id}>{p.id === current.id ? name : p.name}</option>)}</select>
       <button className="ghost small" title="Renombrar proyecto" onClick={() => { const n = prompt("Nombre del proyecto", name); if (n?.trim()) setName(n.trim().slice(0, 60)); }}><Pencil size={14}/></button>
-      <button className="ghost small" title="Proyecto nuevo" onClick={() => void newProject()}><Plus size={15}/></button>
+      <button className="ghost small" title="Proyecto nuevo (web, Python, Rust, Arduino, Raspberry Pi…)" onClick={() => setNewOpen(true)}><Plus size={15}/></button>
       <button className="ghost small" title="Duplicar proyecto" onClick={() => void dupProject()}><Copy size={14}/></button>
       <button className="ghost small" title="Historial de versiones" onClick={() => void listHistory(uid, current.id).then(setHistory).catch(setError)}><History size={14}/></button>
       <button className="ghost small" title="Importar ZIP" onClick={() => zipIn.current?.click()}><Upload size={14}/></button>
@@ -256,8 +280,8 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
         <button className={layout.pos === "right" ? "on" : ""} title="Vista previa a la derecha" onClick={() => setLayout({ pos: "right", max: false })}><PanelRight size={14}/></button>
         <button className={layout.pos === "hidden" ? "on" : ""} title={layout.pos === "hidden" ? "Mostrar vista previa" : "Ocultar vista previa"} onClick={() => setLayout({ pos: layout.pos === "hidden" ? "right" : "hidden", max: false })}>{layout.pos === "hidden" ? <Eye size={14}/> : <EyeOff size={14}/>}</button>
       </div>
-      <button className="secondary small" onClick={() => (entry ? setPublishing(true) : setError("Crea un index.html para publicar la app."))} title="Publicar e instalar como app"><Rocket size={14}/> Publicar</button>
-      <button className="primary small" onClick={run}><Play size={14}/> Ejecutar</button>
+      {isWeb && <button className="secondary small" onClick={() => (entry ? setPublishing(true) : setError("Crea un index.html para publicar la app."))} title="Publicar e instalar como app"><Rocket size={14}/> Publicar</button>}
+      <button className="primary small" onClick={run} title={isWeb ? "Ejecutar de nuevo la vista previa" : langInfo.runner === "board" ? "Simular la placa" : `Ejecutar (${langInfo.name})`}><Play size={14}/> {langInfo.runner === "board" ? "Simular" : "Ejecutar"}</button>
     </div>
     <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans}/>
     <div ref={bodyRef} className={`mc-body${layout.side ? "" : " no-side"}${layout.sideRight ? " side-right" : ""}`} style={{ ["--side" as string]: `${layout.sideW}px` }}>
@@ -267,7 +291,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
           <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
         {side === "tools" ? <CodeTools files={files} saved={saved} onOpen={p => openFile(p)} onReplace={(next, note) => { void snapshot(uid, current.id, files, note).catch(() => undefined); setFiles(next); setRunKey(k => k + 1); }}/>
           : side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
-          : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel}
+          : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} lang={lang} stdin={stdin} onLang={pickLang} onRun={setRunView} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel}
               github={current.github ? { repo: current.github.repo, branch: current.github.branch } : undefined} onGithubPush={t => { setPushNote(t); setGithub(true); }} onApply={(next, note, snap) => {
               if (snap) void snapshot(uid, current.id, files, note).catch(() => undefined);
               setFiles(next); const changed = Object.keys(next).filter(p => next[p] !== files[p]); if (changed[0]) openFile(changed[0]); setLogs([]); setRunKey(k => k + 1);
@@ -287,6 +311,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     {publishing && entry && <PublishDialog html={bundleHtml({ path: entry, content: files[entry] }, Object.entries(files).map(([path, content]) => ({ path, content })))} files={files} name={name} source={current.id}
       aiModel={aiModel} aiChoices={aiChoices} usesAi={projectUsesAi} onAiModel={setAiModel} onClose={() => setPublishing(false)} onPlans={onPlans}/>}
     {github && <GithubPanel uid={uid} project={current} name={name} files={files} suggest={pushNote} onOpened={id => { loadedId.current = ""; setCurrentId(id); }} onClose={() => { setGithub(false); setPushNote(undefined); }}/>}
+    {newOpen && <NewProject onCreate={(n, t) => void newProject(n, t)} onClose={() => setNewOpen(false)}/>}
     {history && <div className="modal-wrap" onClick={() => setHistory(null)}><div className="modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="Historial">
       <div className="modal-head"><h2>Historial de «{name}»</h2><button className="ghost" onClick={() => setHistory(null)} aria-label="Cerrar"><X size={18}/></button></div>
       <div className="modal-body">{!history.length ? <p className="muted">Todavía no hay versiones guardadas. Se guarda una antes de cada cambio de la IA y cuando pulsas «Guardar versión».</p>
@@ -295,6 +320,19 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
         <div className="row"><button className="secondary small" onClick={() => { void snapshot(uid, current.id, files, prompt("Nombre de la versión", "Versión manual") || "Versión manual").then(() => listHistory(uid, current.id)).then(setHistory).catch(setError); }}>Guardar versión ahora</button></div>
       </div></div></div>}
   </section>;
+}
+/** Proyecto nuevo: nombre y plantilla (web, Python, Rust, Arduino, Raspberry Pi, Pico, C++, Java, Go…). */
+function NewProject({ onCreate, onClose }: { onCreate: (name: string, template: string) => void; onClose: () => void }) {
+  const [name, setName] = useState("Proyecto nuevo"); const [t, setT] = useState("web");
+  const list = [{ id: "web", name: "Web", desc: "Página, app o juego en el navegador" }, ...TEMPLATES];
+  return <div className="modal-wrap" onClick={onClose}><div className="modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="Proyecto nuevo">
+    <div className="modal-head"><h2>Proyecto nuevo</h2><button className="ghost" onClick={onClose} aria-label="Cerrar"><X size={18}/></button></div>
+    <div className="modal-body">
+      <label className="field"><span>Nombre</span><input value={name} maxLength={60} onChange={e => setName(e.target.value)} autoFocus/></label>
+      <p className="tiny muted">¿En qué lo vas a hacer? También puedes empezar en blanco y pedirle al agente «hazme en Rust…»: detecta el lenguaje solo.</p>
+      <div className="mc-templates">{list.map(x => <button key={x.id} className={t === x.id ? "on" : ""} onClick={() => setT(x.id)}><b>{x.name}</b><small className="muted">{x.desc}</small></button>)}</div>
+      <div className="row"><button className="primary small" onClick={() => onCreate(name.trim().slice(0, 60), t)}><Plus size={14}/> Crear</button><button className="ghost small" onClick={onClose}>Cancelar</button></div>
+    </div></div></div>;
 }
 const slug = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "proyecto";
 

@@ -109,10 +109,41 @@ export interface CheckReport {
   lint?: string[];
   /** true: no se ejecutó porque la revisión de antes de ejecutar ya encontró errores que el navegador no puede leer. */
   precheck?: boolean;
+  /** Proyectos que no son web: resultado de compilar y ejecutar (o simular la placa) en el servidor de pruebas. */
+  run?: RunInfo;
 }
+/** Resultado de ejecutar un proyecto que no es web (Python, Rust, Arduino simulado…). */
+export interface RunInfo {
+  lang: string; main: string; ok: boolean; stage: "compile" | "run"; exitCode: number | null; signal: string; timedOut: boolean;
+  compileOutput: string; stdout: string; stderr: string; simulated: boolean; stdin?: string;
+}
+const tail = (s: string, n: number) => (s.length > n ? `… ${s.slice(-n)}` : s);
+const head = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)} …` : s);
+/** Informe de la ejecución en texto para la IA. */
+export function describeRun(r: RunInfo): string {
+  const where = r.simulated ? "con el simulador de placas (no es la placa real; reloj acelerado)" : "en el servidor de pruebas";
+  if (r.stage === "compile") return [
+    `Informe de la ejecución (${r.main}): NO COMPILÓ ${where}. Errores del compilador (archivo:línea):`,
+    head(r.compileOutput.trim(), 2400),
+    /No such file or directory|fatal error: .*\.h/i.test(r.compileOutput) && r.simulated ? "Si el error es una librería que falta: el simulador solo trae las librerías comunes; si la librería es necesaria, déjala y avisa que se prueba en la placa real. Si no es necesaria, quítala." : ""
+  ].filter(Boolean).join("\n").slice(0, 3500);
+  return [
+    `Informe de la ejecución (${r.main}) ${where}:`,
+    r.stdin ? `- Entrada que recibió: «${head(r.stdin.trim(), 200)}»` : "- Sin datos de entrada (la entrada estándar estaba vacía).",
+    r.timedOut ? "- SE CORTÓ POR TIEMPO: el programa no terminó (bucle infinito, espera de algo que no llega o un servidor que se queda escuchando). Haz que termine solo." : "",
+    r.exitCode !== null && r.exitCode !== 0 ? `- Terminó con ERROR (código ${r.exitCode}${r.signal ? `, señal ${r.signal}` : ""}).` : r.timedOut ? "" : "- Terminó bien (código 0).",
+    r.compileOutput.trim() ? `- Avisos del compilador:\n${head(r.compileOutput.trim(), 600)}` : "",
+    r.stderr.trim() ? `- Errores (salida de error):\n${tail(r.stderr.trim(), 1400)}` : "",
+    r.stdout.trim() ? `- Salida:\n${head(r.stdout.trim(), 1600)}` : "- No mostró nada en la salida.",
+    "Comprueba que la salida es la que pidió la persona; si hay errores, arregla la causa."
+  ].filter(Boolean).join("\n").slice(0, 3500);
+}
+/** ¿La ejecución encontró algo que corregir? */
+export const runFailed = (r: RunInfo) => r.stage === "compile" || r.timedOut || (r.exitCode !== null && r.exitCode !== 0) || !!r.signal;
 
 /** Resume la prueba automática en texto para la IA (corto: cuida la cuota del plan gratis). */
 export function describeCheck(r: CheckReport): string {
+  if (r.run) return describeRun(r.run);
   const errs = [...new Set(r.logs.filter(l => l.type === "error").map(l => l.msg))];
   const warns = [...new Set(r.logs.filter(l => l.type === "warn").map(l => l.msg))];
   const probe = (p?: Probe) => !p ? "no respondió (¿la página se colgó o tardó demasiado?)"
@@ -134,4 +165,4 @@ export function describeCheck(r: CheckReport): string {
   ].filter(Boolean).join("\n").slice(0, 3500);
 }
 /** ¿La prueba encontró algo que corregir? */
-export const checkFailed = (r: CheckReport) => r.timedOut || r.logs.some(l => l.type === "error") || !!r.open?.blank && !!r.after?.blank || !!r.lint?.some(i => !i.startsWith("Aviso:"));
+export const checkFailed = (r: CheckReport) => (r.run ? runFailed(r.run) : false) || r.timedOut || r.logs.some(l => l.type === "error") || !!r.open?.blank && !!r.after?.blank || !!r.lint?.some(i => !i.startsWith("Aviso:"));

@@ -48,3 +48,13 @@ export function readLocalAlias(): string { try { return localStorage.getItem(LOC
 export function saveLocalModel(model: string, config?: Partial<LocalModelConfig>, alias?: string) {
   try { localStorage.setItem(LOCAL_MODEL_KEY, model.slice(0, 160)); if (config) localStorage.setItem(LOCAL_MODEL_CONFIG_KEY, JSON.stringify(config)); if (alias !== undefined) localStorage.setItem(LOCAL_ALIAS_KEY, alias.slice(0, 80)); } catch { /* almacenamiento deshabilitado */ }
 }
+
+/** Placas que MonLocal acepta para compilar y subir (las mismas que permite su lista de seguridad). */
+export const ARDUINO_BOARDS: { label: string; fqbn: string; core: string; coreLabel: string }[] = [
+  { label: "Arduino UNO R3", fqbn: "arduino:avr:uno", core: "arduino:avr", coreLabel: "Arduino AVR" },
+  { label: "Arduino Mega 2560", fqbn: "arduino:avr:mega", core: "arduino:avr", coreLabel: "Arduino AVR" },
+  { label: "Arduino Nano (ATmega328P)", fqbn: "arduino:avr:nano", core: "arduino:avr", coreLabel: "Arduino AVR" },
+  { label: "Arduino Nano (Old Bootloader)", fqbn: "arduino:avr:nano:cpu=atmega328old", core: "arduino:avr", coreLabel: "Arduino AVR" },
+  { label: "Arduino UNO R4 WiFi", fqbn: "arduino:renesas_uno:unor4wifi", core: "arduino:renesas_uno", coreLabel: "Arduino UNO R4" },
+  { label: "Arduino UNO R4 Minima", fqbn: "arduino:renesas_uno:unor4minima", core: "arduino:renesas_uno", coreLabel: "Arduino UNO R4" },
+];

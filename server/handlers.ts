@@ -26,7 +26,8 @@ import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
-import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
+import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, readCodeLang, readCodeTask } from "./codeAgent.js";
+import { canRun, runAllowed, runProject } from "./codeRun.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, parseGeminiModels, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
@@ -2133,14 +2134,14 @@ export const adminReply = onCall(async request => {
 
 // ───────────────────────── Mon Code ─────────────────────────
 const CODE_SYSTEM = `Eres Mon Code, el agente de programación de Mon IA (Clan Peluche X Monecode).
-Trabajas sobre PROYECTOS de varios archivos que se ejecutan en el navegador (HTML, CSS, JavaScript/TypeScript, juegos 2D con Canvas y 3D con WebGL, etc.).
+Trabajas sobre PROYECTOS de varios archivos en casi cualquier lenguaje y plataforma: webs y juegos que se ejecutan en el navegador (HTML, CSS, JavaScript/TypeScript, Canvas, WebGL), programas en Python, Rust, C, C++, Java, Go, Node.js, C#, Ruby, PHP, Lua, Swift, Haskell y Bash, y placas como Arduino, ESP32, Raspberry Pi y Raspberry Pi Pico (MicroPython). La sección «Lenguaje del proyecto» dice cuál es este y cómo se prueba.
 Formato de respuesta OBLIGATORIO:
 1. «## Plan»: de 2 a 6 pasos cortos de lo que vas a hacer.
 2. Cada archivo nuevo COMPLETO en su propio bloque \`\`\`lenguaje:ruta/archivo.ext (por ejemplo \`\`\`html:index.html, \`\`\`js:src/juego.js). Un archivo que ya existe se entrega completo o con bloques \`\`\`editar:ruta (ver «Cómo trabajas»). Nunca entregues fragmentos sueltos sin uno de esos dos formatos.
 3. Para borrar un archivo, escribe una línea «ELIMINAR: ruta/archivo.ext».
 4. «## Cambios»: una lista corta de lo que cambió y cómo probarlo.
 Si piden una PWA o app instalable, NO crees manifest.webmanifest ni service worker: el botón «Publicar» de Mon Code ya genera la PWA con íconos propios (descargable o publicada); concéntrate en la app.
-Reglas: no reescribas archivos que no necesitan cambios; usa rutas relativas (el archivo principal es index.html); sin dependencias externas salvo que las pidan (si hace falta una, cárgala desde un CDN conocido con <script src="https://…">); nada de servidores, claves ni datos privados (para IA usa window.MonIA, nunca APIs externas); código claro, moderno, accesible, con controles táctiles cuando sea un juego; comentarios en español solo donde ayuden. Si te pasan errores de la consola, corrígelos explicando la causa.`;
+Reglas: no reescribas archivos que no necesitan cambios; usa rutas relativas (en proyectos web el archivo principal es index.html; en los demás, el que indica «Lenguaje del proyecto»); sin dependencias externas salvo que las pidan (si hace falta una, cárgala desde un CDN conocido con <script src="https://…">); nada de servidores, claves ni datos privados (para IA usa window.MonIA, nunca APIs externas); código claro, moderno, accesible, con controles táctiles cuando sea un juego; comentarios en español solo donde ayuden. Si te pasan errores de la consola, corrígelos explicando la causa.`;
 const MAX_CODE_CHARS = 60_000;
 
 /** Servicios conectados que Mon Code puede usar en el código (MonBase, Firebase, GitHub…). Se guarda 2 min por persona. */
@@ -2219,7 +2220,8 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
   const githubRepo = ghRaw && REPO_RE.test(str(ghRaw.repo, 140)) && BRANCH_RE.test(str(ghRaw.branch, 100)) ? { repo: str(ghRaw.repo, 140), branch: str(ghRaw.branch, 100) } : undefined;
   const services: CodeServices = demo || isGuest(request) ? { connected: [] } : { ...(await codeServicesFor(uid).catch(() => ({ connected: [] }))), githubRepo };
   const servicesNote = codeServicesNote(services);
-  const system = [CODE_SYSTEM, aiNote, servicesNote, CODE_WORKFLOW, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort), task.phase === "plan" ? CODE_PLAN_PHASE : task.phase === "review" ? CODE_REVIEW_PHASE : task.phase === "audit" ? codeAuditPhase(task.focus ?? "bugs") : ""].filter(Boolean).join("\n\n");
+  const codeLang = readCodeLang(request.data?.lang);
+  const system = [CODE_SYSTEM, langGuide(codeLang, str(request.data?.main, 120)), aiNote, servicesNote, CODE_WORKFLOW, taskInstruction[taskMode], (await appConfig()).code.instructions, effortInstruction(effort), task.phase === "plan" ? CODE_PLAN_PHASE + langPlanNote(codeLang) : task.phase === "review" ? CODE_REVIEW_PHASE : task.phase === "audit" ? codeAuditPhase(task.focus ?? "bugs") : ""].filter(Boolean).join("\n\n");
   const textOnly: ChatMsg[] = [{ role: "system", content: system }, { role: "user", content: userText }];
   response?.sendChunk({ status: task.phase === "plan" ? "Planeando los pasos" : task.phase === "step" ? `Paso ${task.step} de ${task.total}` : task.phase === "review" ? "Revisando el código" : task.phase === "audit" ? "Auditando el código" : "Analizando proyecto" });
   try {
@@ -2237,6 +2239,35 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
     if (demo) await refundDemoGlobal(nowMs).catch(() => undefined);
     if (e instanceof PartialAnswer) throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Vuelve a intentarlo.", { kind: "partial" });
     throw e;
+  }
+});
+
+// Ejecutar proyectos que no son web (Python, Rust, C, C++, Java, Go…) y simular placas (Arduino, ESP32, Raspberry Pi, Pico).
+// No usa IA ni gasta mensajes del plan; tiene su propio tope por persona.
+export const codeRun = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 90 }, async request => {
+  const uid = requireAuth(request);
+  const demo = await demoFor(request);
+  if (isGuest(request) && !demo) throw new HttpsError("unauthenticated", "Inicia sesión para ejecutar código en Mon Code.", { kind: "login_required" });
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const plan = demo ? (await demoAccess(demo)).plan : userPlanOf(u, Date.now());
+  if (!hasMonCode(plan) && request.auth?.token.admin !== true && u.unlimited !== true) throw new HttpsError("permission-denied", "Mon Code está incluido en los planes Coding y Max.", { kind: "plan_required" });
+  if (!(await appConfig()).code.agent && request.auth?.token.admin !== true) throw featureOff("El agente de Mon Code");
+  const lang = str(request.data?.lang, 20);
+  if (!canRun(lang)) throw new HttpsError("invalid-argument", "Este lenguaje todavía no se puede ejecutar en Mon Code. Pruébalo en tu computadora con las instrucciones del proyecto.", { kind: "lang_unsupported" });
+  const files = (Array.isArray(request.data?.files) ? request.data.files : []).slice(0, 80)
+    .map((f: { path?: unknown; content?: unknown }) => ({ path: str(f?.path, 120), content: typeof f?.content === "string" ? f.content : "" }))
+    .filter((f: { path: string }) => f.path && !f.path.includes("..") && !f.path.startsWith("/"));
+  if (files.reduce((n: number, f: { content: string }) => n + f.content.length, 0) > 200_000) throw new HttpsError("invalid-argument", "El proyecto es demasiado grande para ejecutarlo aquí (máximo 200 000 caracteres).");
+  const main = str(request.data?.main, 120);
+  if (!files.some((f: { path: string }) => f.path === main)) throw new HttpsError("invalid-argument", "No encuentro el archivo principal del proyecto.");
+  if (!runAllowed(uid)) throw new HttpsError("resource-exhausted", "Ejecutaste muchas veces seguidas. Espera un minuto y vuelve a intentarlo.", { kind: "run_limit" });
+  const stdin = typeof request.data?.stdin === "string" ? request.data.stdin.slice(0, 20_000) : "";
+  try {
+    return await runProject(lang, files, main, stdin);
+  } catch (e) {
+    console.error("codeRun", lang, (e as Error).message);
+    throw new HttpsError("unavailable", "El servidor de pruebas no respondió ahora. Inténtalo de nuevo en un momento o ejecútalo en tu computadora.", { kind: "run_unavailable" });
   }
 });
 

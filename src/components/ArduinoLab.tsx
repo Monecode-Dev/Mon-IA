@@ -1,20 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Cpu, Download, ExternalLink, FilePlus2, FolderOpen, RefreshCw, Usb, Upload, Play, Square, Terminal } from "lucide-react";
-import { MON_LOCAL_URL, type AiMode } from "../lib/monLocal";
+import { ARDUINO_BOARDS, MON_LOCAL_URL, type AiMode } from "../lib/monLocal";
 import { streamChat } from "../lib/api";
 import CodeEditor from "./code/CodeEditor";
 import VoiceButton from "./VoiceButton";
 
 type Board = { label: string; fqbn: string; core: string; coreLabel: string };
 type Port = { address?: string; protocol?: string; protocolLabel?: string; boards?: { name?: string; fqbn?: string }[] };
-const BOARDS: Board[] = [
-  { label: "Arduino UNO R3", fqbn: "arduino:avr:uno", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino Mega 2560", fqbn: "arduino:avr:mega", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino Nano (ATmega328P)", fqbn: "arduino:avr:nano", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino Nano (Old Bootloader)", fqbn: "arduino:avr:nano:cpu=atmega328old", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino UNO R4 WiFi", fqbn: "arduino:renesas_uno:unor4wifi", core: "arduino:renesas_uno", coreLabel: "Arduino UNO R4" },
-  { label: "Arduino UNO R4 Minima", fqbn: "arduino:renesas_uno:unor4minima", core: "arduino:renesas_uno", coreLabel: "Arduino UNO R4" },
-];
+const BOARDS: Board[] = ARDUINO_BOARDS;
 type Sketch = { id: string; title: string; description: string; materials: string; connections: string; code: string };
 const SKETCHES: Sketch[] = [
   { id: "blink", title: "1. LED integrado (Blink)", description: "Hace parpadear el LED integrado de la placa.", materials: "Arduino UNO R3 y cable USB de datos.", connections: "No requiere componentes externos. Usa LED_BUILTIN, normalmente asociado al LED marcado L.", code: `// Mon IA · Arduino Local · Blink\nvoid setup() {\n  pinMode(LED_BUILTIN, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(LED_BUILTIN, HIGH);\n  delay(1000);\n  digitalWrite(LED_BUILTIN, LOW);\n  delay(1000);\n}` },

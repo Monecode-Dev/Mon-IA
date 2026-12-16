@@ -33,9 +33,9 @@ export const STARTER: Record<string, string> = {
 };
 
 const col = (uid: string) => collection(db!, "users", uid, "codeProjects");
-export async function createProject(uid: string, name: string, files: Record<string, string> = STARTER, folders: string[] = [], github?: GithubLink): Promise<string> {
+export async function createProject(uid: string, name: string, files: Record<string, string> = STARTER, folders: string[] = [], github?: GithubLink, kind: CodeProject["kind"] = "web"): Promise<string> {
   const ref = doc(col(uid));
-  await setDoc(ref, { name: name.slice(0, 60) || "Proyecto", files, folders, kind: "web", ...(github ? { github } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  await setDoc(ref, { name: name.slice(0, 60) || "Proyecto", files, folders, kind, ...(github ? { github } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   return ref.id;
 }
 export async function saveProject(uid: string, p: Pick<CodeProject, "id" | "name" | "files" | "folders" | "kind">) {
