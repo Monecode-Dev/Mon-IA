@@ -13,6 +13,8 @@ export const COMMANDS: CommandDef[] = [
   { name: "investigar", argHint: "tema", desc: "Busca en internet, contrasta fuentes y hace un informe con citas (gasta 3 mensajes)", group: "Chat" },
   { name: "judge", argHint: "tu idea", desc: "5 Mons opinan y un juez da el veredicto (gasta 6 mensajes)", group: "Chat" },
   { name: "uso", desc: "Muestra cuántos mensajes te quedan", group: "Chat" },
+  { name: "secreto", desc: "Guarda un secreto con contraseña (no pasa por la IA)", group: "Chat" },
+  { name: "secretos", desc: "Abre tus secretos guardados (pide la contraseña)", group: "Chat" },
   { name: "tema", args: ["claro", "oscuro", "auto"], desc: "Modo claro, oscuro o automático", group: "Ajustes" },
   { name: "color", args: ["mon", "cian", "violeta", "verde", "rosa", "naranja"], desc: "Color de la app", group: "Ajustes" },
   { name: "pelaje", args: ["blanco", "beige", "chocolate"], desc: "Pelaje de los conejitos", group: "Ajustes" },

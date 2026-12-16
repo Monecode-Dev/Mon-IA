@@ -50,7 +50,9 @@ const PulseView = lazy(() => import("./components/Pulse"));
 const OpenLab = lazy(() => import("./components/OpenLab"));
 const MonGames = lazy(() => import("./components/MonGames"));
 const VoiceMode = lazy(() => import("./components/VoiceMode"));
+const SecretVault = lazy(() => import("./components/SecretVault"));
 import CommandPalette from "./components/CommandPalette";
+import { detectSecretIntent, matchSecret, vault as secretVault, type SecretIntent } from "./lib/secretVault";
 import { featureOn, sys, useFeatures, useLite, type FeatureId } from "./lib/systems";
 import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
@@ -186,6 +188,19 @@ export default function App() {
   }, [user?.uid]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  // Mon Secretos: si escribes «guárdame un secreto» o «dime mi secreto», se abre el cuadro seguro y el mensaje NO va a la IA.
+  const [secretBox, setSecretBox] = useState<{ intent: SecretIntent | null; fromVoice?: boolean } | null>(null);
+  async function catchSecret(t: string, img?: string, fromVoice = false): Promise<boolean> {
+    if (img) return false;
+    const intent = detectSecretIntent(t);
+    if (!intent) return false;
+    // «dime el secreto de la felicidad» solo se queda aquí si tienes un secreto guardado con ese nombre.
+    if (intent.kind === "open" && intent.onlyIfSaved) {
+      if (!actor || guest) return false;
+      try { if (!matchSecret((await secretVault.list()).items, intent.hint)) return false; } catch { return false; }
+    }
+    setSecretBox({ intent, fromVoice }); return true;
+  }
   const chats = useChats(rawUser?.uid, activeModel, ensureUser, effort, agent?.id, aiMode, { lite, sources: sourcesOn, emojis: prefs.emojis !== false, workMode, projectId: user?.uid ? projectContext?.id : undefined });
   const activeChat = chats.chats.find(c => c.id === chats.activeId);
   const chatAgent = activeChat?.agentId ? { id: activeChat.agentId, name: activeChat.agentName ?? "IA personalizada", emoji: activeChat.agentEmoji ?? "🤖", color: "", description: "", starters: [] } : chats.activeId ? null : agent;
@@ -222,6 +237,8 @@ export default function App() {
     switch (name) {
       case "nuevo": chats.setActiveId(null); setAgent(null); setTab("chat"); return "Conversación nueva.";
       case "sandbox": setTab("sandbox"); return "";
+      case "secreto": setSecretBox({ intent: { kind: "save", text: "", name: arg.trim().slice(0, 60) } }); return "";
+      case "secretos": setSecretBox({ intent: arg.trim() ? { kind: "open", hint: arg.trim(), onlyIfSaved: false } : null }); return "";
       case "modelo": {
         const m = allowed.find(x => x.toLowerCase() === a) ?? allowed.find(x => x.toLowerCase().startsWith(a));
         if (!a || !m) throw new Error(`Modelos disponibles en tu plan: ${allowed.join(", ")}.`);
@@ -310,7 +327,7 @@ export default function App() {
         </Suspense></div>)}
       {!ready ? <div className="content-view"><p className="muted">Cargando…</p></div> : !KEEP.includes(tab) && <div className="view-anim" key={tab}>
         {tab === "chat" && <ChatView uid={actor?.uid ?? null} workMode={workMode} setWorkMode={setWorkMode} projectContext={user?.uid ? projectContext : null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); void loadUsage(); notify({ kind: "pics", title: "Tu imagen está lista", body: prompt.slice(0, 90), tab: "chat", onlyWhenHidden: true }); return true; } catch (e) { chats.setError(e); return false; } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { publishActiveProject({ id, name: name || "Artefacto" }, actor.uid); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }}         onOpenUsage={openUsage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
-          sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={async (t, f, img) => { const ok = await chats.send(t, f, img); if (ok && sourcesOn) setSourcesOn(false); return ok; }} onRegenerate={() => void chats.regenerate()}
+          sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={async (t, f, img) => { if (await catchSecret(t, img)) return true; const ok = await chats.send(t, f, img); if (ok && sourcesOn) setSourcesOn(false); return ok; }} onRegenerate={() => void chats.regenerate()}
           onEdit={(id, t) => void chats.edit(id, t)} onContinue={() => void chats.cont()} onFix={(aiMode === "computer" || aiMode === "phone") ? undefined : (id, t) => void chats.fix(id, t)} chatLearns={chats.chats.find(c => c.id === chats.activeId)?.learns} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
           initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`} modsUid={actor && !guest ? actor.uid : null}
           features={features} working={activeChat?.working} onStopBackground={() => chats.stopBackground()} sourcesOn={sourcesOn} setSourcesOn={setSourcesOn} lite={lite} onOpenTab={openTab}
@@ -340,7 +357,8 @@ export default function App() {
       onTab={t => openTab(t)} onNew={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }} onPrompt={t => { setTab("chat"); void chats.startNew(t); }}
       lite={lite} setLite={setLite} theme={resolvedTheme} toggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")} onDuet={openDuet} onVoice={cloud ? () => setVoiceOpen(true) : undefined}
       onAdmin={isAdmin ? () => setGate(adminRemembered(user?.uid) ? "panel" : "phrase") : undefined}/>}
-    {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={(t, img) => chats.send(t, false, img)} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}/></Suspense>}
+    {secretBox && <Suspense fallback={null}><SecretVault intent={secretBox.intent} fromVoice={secretBox.fromVoice} signedIn={!!actor && !guest} onLogin={() => { setSecretBox(null); loginOrDemo(); }} onClose={() => setSecretBox(null)}/></Suspense>}
+    {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={async (t, img) => { if (await catchSecret(t, img, true)) { setVoiceOpen(false); return true; } return chats.send(t, false, img); }} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}/></Suspense>}
     <ModsLayer uid={actor && !guest ? actor.uid : null}/>
     {pres.active && pres.showQrButton && !pres.showBand && !presOpen && <button className="pres-fab" onClick={() => setPresOpen(true)} aria-label="Mostrar el código QR para probar Mon IA"><QrCode size={18}/> Pruébalo</button>}
     {pres.active && presOpen && <PresentationScreen p={pres} onClose={() => setPresOpen(false)}/>}

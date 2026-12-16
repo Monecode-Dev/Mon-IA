@@ -46,6 +46,7 @@ import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, no
 import { ROUTINES_MAX, ROUTINES_PROMPT, ROUTINE_TAG, afterRun, cleanTime, dueRoutines, firstRun, normalizeRoutines, parseRoutineTag, routineId, stripRoutineTags, type Routine } from "./routines.js";
 import { DEFAULT_SEARCH_MODEL, requestSearchFromGemini, SearchNoResultsError, SearchProviderError, sourcesContext, type SearchResult } from "./search.js";
 import { parseGameMove } from "./monGames.js";
+import { SECRET_MAX_ITEMS, SecretError, normalizeSecret, parseNewSecret, summarize, tryUnlock } from "./secrets.js";
 import { normalizeWorkMode, workModeInstruction, cleanProjectMemoryText, projectMemoryTextAllowed, normalizeProjectMemory, PROJECT_MEMORY_MAX_ITEMS, type ProjectMemoryItem, type WorkMode } from "./workMode.js";
 import { SPACES_PER_USER, SPACE_MAX_MEMBERS, SPACE_MSG_MAX, callsMon, fillTemplate, inviteCode, normalizeExtensions, spaceSystem, validCode, type Extension, type SpaceMember } from "./ecosystem.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
@@ -4418,6 +4419,51 @@ export const monMemory = onCall(async request => {
     out = st;
   });
   return out;
+});
+
+// ───────── Mon Secretos ─────────
+// Caja de secretos con contraseña (ver server/secrets.ts). El navegador cifra; aquí solo se guarda lo cifrado,
+// se comprueba el verificador y se cuentan los intentos. Nada de esto pasa por la IA ni se guarda en el chat.
+const vaultCol = (uid: string) => db.collection(`users/${uid}/vault`);
+const asHttps = (e: unknown) => e instanceof SecretError ? new HttpsError(e.code, e.message, e.details) : e;
+export const monSecrets = onCall(async request => {
+  const w = await who(request);
+  const op = str(request.data?.op, 20);
+  const id = str(request.data?.id, 40);
+  if (id && !/^[A-Za-z0-9]{10,30}$/.test(id)) throw new HttpsError("invalid-argument", "Secreto inválido.");
+  try {
+    if (op === "list") {
+      const snap = await vaultCol(w.uid).orderBy("createdMs", "desc").limit(SECRET_MAX_ITEMS).get();
+      return { items: snap.docs.flatMap(d => { const r = normalizeSecret(d.data()); return r ? [summarize(d.id, r, w.nowMs)] : []; }) };
+    }
+    if (op === "create") {
+      const rec = parseNewSecret(request.data as Record<string, unknown>, w.nowMs);
+      const count = (await vaultCol(w.uid).count().get()).data().count;
+      if (count >= SECRET_MAX_ITEMS) throw new HttpsError("resource-exhausted", `Puedes guardar hasta ${SECRET_MAX_ITEMS} secretos. Borra alguno primero.`);
+      const ref = await vaultCol(w.uid).add(rec);
+      return { item: summarize(ref.id, rec, w.nowMs) };
+    }
+    if (op === "unlock") {
+      if (!id) throw new HttpsError("invalid-argument", "Secreto inválido.");
+      const ref = vaultCol(w.uid).doc(id);
+      const out = await db.runTransaction(async tx => {
+        const r = normalizeSecret((await tx.get(ref)).data());
+        if (!r) throw new HttpsError("not-found", "Ese secreto ya no existe.");
+        const res = tryUnlock(r, request.data?.verifier, Date.now());
+        if (res.record !== r) tx.update(ref, { fails: res.record.fails, lockouts: res.record.lockouts, lockUntilMs: res.record.lockUntilMs, ...(res.ok ? { lastOpenMs: res.record.lastOpenMs } : {}) });
+        return res.ok ? { ok: true as const, iv: r.iv, ct: r.ct } : { ok: false as const, error: res.error! };
+      });
+      // El fallo se guarda primero (la transacción termina) y después se avisa: así cada intento cuenta.
+      if (!out.ok) throw out.error;
+      return { iv: out.iv, ct: out.ct };
+    }
+    if (op === "delete") {
+      if (!id) throw new HttpsError("invalid-argument", "Secreto inválido.");
+      await vaultCol(w.uid).doc(id).delete();
+      return { ok: true };
+    }
+    throw new HttpsError("invalid-argument", "Operación inválida.");
+  } catch (e) { throw asHttps(e); }
 });
 
 // ───────── Mon Background ─────────
