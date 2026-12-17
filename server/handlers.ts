@@ -8,7 +8,7 @@ import {
   allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  cooldownKey, cooldownMsFor, NON_CHAT_MODEL, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  busyWaitMs, cooldownKey, cooldownMsFor, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
   type ProviderConfig, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
@@ -203,30 +203,40 @@ async function refundUserMessage(uid: string, nowMs: number, usageUid = uid) {
 
 const modelKey = (providerId: string, modelId: string) => `${providerId}__${modelId.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
 
-/** Reserva una solicitud al proveedor SOLO si la cuota gratuita declarada lo permite. */
+/**
+ * Reserva una solicitud al proveedor SOLO si la cuota gratuita declarada lo permite.
+ * Sin transacción: con muchas personas a la vez, todas escriben el mismo contador del minuto y una transacción
+ * choca y falla («demasiada contención»). Leer y sumar con increment nunca choca; el conteo puede pasarse por
+ * 1 o 2 en ráfagas, y si el proveedor responde 429 su modelo se pausa y responde el respaldo.
+ * Si Firestore falla al contar, no se bloquea el chat: se deja pasar y se avisa en el registro.
+ */
 async function reserveProvider(p: ProviderConfig, route: Route, nowMs: number): Promise<{ ok: boolean; reason?: string; retryAtMs?: number }> {
   const key = modelKey(route.providerId, route.modelId);
   const day = dayKey(nowMs); const minute = minuteKey(nowMs);
   const dRef = db.doc(`providerUsage/${key}__d${day}`);
   const mRef = db.doc(`providerUsage/${key}__m${minute}`);
-  return db.runTransaction(async tx => {
-    const [d, m] = await Promise.all([tx.get(dRef), tx.get(mRef)]);
-    const usage: Usage = {
-      requests: Number(d.data()?.requests ?? 0), tokens: Number(d.data()?.tokens ?? 0), minuteRequests: Number(m.data()?.requests ?? 0)
-    };
-    const decision = evaluateRoute(p, route, usage, nowMs);
-    if (!decision.ok) return { ok: false, reason: decision.reason, retryAtMs: decision.retryAtMs };
-    tx.set(dRef, { providerId: route.providerId, modelId: route.modelId, day, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    tx.set(mRef, { providerId: route.providerId, modelId: route.modelId, minute, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    return { ok: true };
-  });
+  let usage: Usage = { requests: 0, tokens: 0, minuteRequests: 0 };
+  try {
+    const [d, m] = await db.getAll(dRef, mRef);
+    usage = { requests: Number(d.data()?.requests ?? 0), tokens: Number(d.data()?.tokens ?? 0), minuteRequests: Number(m.data()?.requests ?? 0) };
+  } catch (e) { console.warn("Conteo de uso no disponible", route.providerId, (e as Error).message); }
+  const decision = evaluateRoute(p, route, usage, nowMs);
+  if (!decision.ok) return { ok: false, reason: decision.reason, retryAtMs: decision.retryAtMs };
+  const batch = db.batch();
+  batch.set(dRef, { providerId: route.providerId, modelId: route.modelId, day, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  batch.set(mRef, { providerId: route.providerId, modelId: route.modelId, minute, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await batch.commit().catch(e => console.warn("No se guardó el conteo de uso", route.providerId, (e as Error).message));
+  return { ok: true };
 }
+/** Huella corta de una clave (nunca la clave): sirve para saber si la cambiaron después de un 402. */
+const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${key}`).digest("hex").slice(0, 16);
 
 function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): ProviderConfig {
   return {
     id, enabled: d.enabled === true, freeTierConfirmed: d.freeTierConfirmed === true, requiresBilling: d.requiresBilling === true,
     limits: d.limits ?? {}, status: d.status ?? "ok", cooldownUntilMs: typeof d.cooldownUntilMs === "number" ? d.cooldownUntilMs : null,
-    modelCooldowns: d.modelCooldowns && typeof d.modelCooldowns === "object" ? d.modelCooldowns as Record<string, number> : null, baseUrl: d.baseUrl
+    modelCooldowns: d.modelCooldowns && typeof d.modelCooldowns === "object" ? d.modelCooldowns as Record<string, number> : null, baseUrl: d.baseUrl,
+    billingKeyFp: typeof d.billingKeyFp === "string" ? d.billingKeyFp : null, billingCheckAtMs: typeof d.billingCheckAtMs === "number" ? d.billingCheckAtMs : null
   };
 }
 
@@ -265,14 +275,15 @@ async function reserveGuestMessage(uid: string, ip: string, nowMs: number): Prom
   const { guests } = await appConfig(); const GUEST_MAX = guests.messages, GUEST_IP_PER_DAY = guests.ipPerDay;
   const gRef = db.doc(`userUsage/${uid}_guest`);
   const iRef = db.doc(`guestIp/${ipHash(ip || "?")}_d${dayKey(nowMs)}`);
-  return db.runTransaction(async tx => {
-    const [g, i] = await Promise.all([tx.get(gRef), tx.get(iRef)]);
-    const used = Number(g.data()?.messages ?? 0); const ipUsed = Number(i.data()?.messages ?? 0);
-    if (used >= GUEST_MAX || ipUsed >= GUEST_IP_PER_DAY) return { ok: false, left: 0 };
-    tx.set(gRef, { uid, guest: true, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    tx.set(iRef, { day: dayKey(nowMs), messages: FieldValue.increment(1) }, { merge: true });
-    return { ok: true, left: GUEST_MAX - used - 1 };
-  });
+  // Sin transacción: en una escuela o evento muchos invitados comparten la misma red y escriben el mismo contador a la vez.
+  const [g, i] = await db.getAll(gRef, iRef);
+  const used = Number(g.data()?.messages ?? 0); const ipUsed = Number(i.data()?.messages ?? 0);
+  if (used >= GUEST_MAX || ipUsed >= GUEST_IP_PER_DAY) return { ok: false, left: 0 };
+  const batch = db.batch();
+  batch.set(gRef, { uid, guest: true, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  batch.set(iRef, { day: dayKey(nowMs), messages: FieldValue.increment(1) }, { merge: true });
+  await batch.commit();
+  return { ok: true, left: GUEST_MAX - used - 1 };
 }
 async function refundGuestMessage(uid: string, ip: string, nowMs: number) {
   await Promise.all([
@@ -297,12 +308,11 @@ async function demoAccess(demo: Demo): Promise<{ plan: PlanId; unlimited: boolea
 /** Tope diario entre TODOS los invitados de la demostración (cuida la cuota gratuita de los proveedores). */
 async function reserveDemoGlobal(demo: Demo, nowMs: number): Promise<boolean> {
   const ref = db.doc(`demoUsage/d${dayKey(nowMs)}`);
-  return db.runTransaction(async tx => {
-    const used = Number((await tx.get(ref)).data()?.messages ?? 0);
-    if (used >= demo.perDay) return false;
-    tx.set(ref, { day: dayKey(nowMs), messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    return true;
-  });
+  // Sin transacción: en una presentación TODOS los invitados suman al mismo contador al mismo tiempo.
+  const used = Number((await ref.get()).data()?.messages ?? 0);
+  if (used >= demo.perDay) return false;
+  await ref.set({ day: dayKey(nowMs), messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return true;
 }
 const refundDemoGlobal = (nowMs: number) => db.doc(`demoUsage/d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true });
 /** Cuenta un mensaje de un invitado en demostración (cupo propio + tope global). */
@@ -381,7 +391,21 @@ class PartialAnswer extends Error { constructor(public answer: string, public pr
  * Recorre SOLO proveedores gratuitos confirmados para un modelo Mon y transmite la respuesta.
  * Si un proveedor falla antes de escribir, prueba el siguiente; si falla a la mitad, lanza PartialAnswer.
  */
-async function runRoutes(opts: { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number }): Promise<{ answer: string; provider: string; modelId: string; monModel: string }> {
+type RunOpts = { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number };
+type RunResult = { answer: string; provider: string; modelId: string; monModel: string };
+/** Si todos los modelos están ocupados por un momento (p. ej. el límite por minuto), espera unos segundos y reintenta una vez. */
+async function runRoutes(opts: RunOpts): Promise<RunResult> {
+  try { return await runRoutesOnce(opts); }
+  catch (e) {
+    const d = e instanceof HttpsError ? e.details as { kind?: string; retryAtMs?: number | null } | undefined : undefined;
+    const wait = e instanceof HttpsError && e.code === "resource-exhausted" && d?.kind === "providers" ? busyWaitMs(d.retryAtMs, Date.now()) : null;
+    if (wait === null) throw e;
+    console.warn("Todos ocupados: se espera", wait, "ms y se reintenta", opts.model);
+    await new Promise(r => setTimeout(r, wait));
+    return runRoutesOnce(opts);
+  }
+}
+async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
   const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
   // Respaldo automático: si el modelo elegido no puede responder, se prueban los demás modelos Mon que la persona tiene en su plan.
   const plan: { mon: string; route: Route }[] = [];
@@ -413,9 +437,16 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
     const routeMessages = canSee ? opts.messages : opts.textOnlyMessages!;
     const pSnap = await db.doc(`aiProviders/${route.providerId}`).get();
     if (!pSnap.exists) { skipped.push(`${tag}: no existe`); broken++; continue; }
-    const cfg = toProviderConfig(route.providerId, pSnap.data()!);
+    let cfg = toProviderConfig(route.providerId, pSnap.data()!);
     const apiKey = await apiKeyFor(route.providerId);
     if (!apiKey) { skipped.push(`${tag}: sin clave`); broken++; continue; }
+    // Bloqueado por cobro (402): se vuelve a probar al cambiar la clave o cada 30 min. Si responde, vuelve solo.
+    let billingProbe = false;
+    if (cfg.status === "disabled_billing" && shouldRecheckBilling(cfg, keyFingerprint(apiKey), Date.now())) {
+      billingProbe = true;
+      await pSnap.ref.set({ billingCheckAtMs: Date.now() }, { merge: true }).catch(() => undefined); // las demás personas no prueban a la vez
+      cfg = { ...cfg, status: "ok", enabled: true };
+    }
     const slot = await reserveProvider(cfg, route, Date.now());
     if (!slot.ok) {
       skipped.push(`${tag}: ${slot.reason}`);
@@ -433,9 +464,9 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
     } catch (e) {
       if (e instanceof ProviderError) {
         if (e.cls === "billing") {
-          // 402: el proveedor pide pago. Se bloquea para siempre hasta revisión manual.
-          await db.doc(`aiProviders/${route.providerId}`).update({ status: "disabled_billing", enabled: false });
-          await audit("provider_auto_disabled_billing", "system", { providerId: route.providerId });
+          // 402: el proveedor pide pago. Se bloquea; se vuelve a probar al cambiar la clave o cada 30 minutos (un 402 no cobra).
+          await db.doc(`aiProviders/${route.providerId}`).set({ status: "disabled_billing", enabled: false, billingKeyFp: keyFingerprint(apiKey), billingCheckAtMs: Date.now() }, { merge: true }).catch(() => undefined);
+          if (!billingProbe) await audit("provider_auto_disabled_billing", "system", { providerId: route.providerId }).catch(() => undefined);
         }
       }
       // Saturado (429, 503, sin respuesta a tiempo…): se pausa SOLO este modelo, no todo el proveedor,
@@ -458,7 +489,13 @@ async function runRoutes(opts: { model: string; maxTokens: number; messages: Cha
       continue;
     }
     const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
-    await db.doc(`providerUsage/${modelKey(route.providerId, route.modelId)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true });
+    // Nunca se pierde una respuesta ya escrita porque falle un contador.
+    await db.doc(`providerUsage/${modelKey(route.providerId, route.modelId)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true }).catch(e => console.warn("No se guardaron los tokens", (e as Error).message));
+    if (billingProbe) {
+      await db.doc(`aiProviders/${route.providerId}`).set({ status: "ok", enabled: true, billingKeyFp: FieldValue.delete(), billingCheckAtMs: FieldValue.delete(), lastError: FieldValue.delete() }, { merge: true }).catch(() => undefined);
+      await audit("provider_billing_recovered", "system", { providerId: route.providerId }).catch(() => undefined);
+      console.warn("Proveedor desbloqueado: volvió a responder", route.providerId);
+    }
     if (!keepForeign && hasForeignScript(answer)) {
       console.warn("Respuesta con otro idioma", `${route.providerId}/${route.modelId}`);
       const clean = { answer: stripForeignScript(answer), provider: route.providerId, modelId: route.modelId, monModel: mon };
@@ -931,7 +968,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model, workMode, projectId: projectId || FieldValue.delete() };
     if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${duetChannelName ? `#${duetChannelName} · ` : ""}${text.slice(0, 48) || (image ? "Imagen" : "Nueva conversación")}`;
     if (guest) patch.guest = true;
-    await chatRef.update(patch);
+    await chatRef.update(patch).catch(e => console.warn("No se actualizó la conversación", (e as Error).message)); // la respuesta ya está guardada
     return { chatId: chatRef.id, ...reply, ...(guest ? { guestLeft } : {}), ...(usage ? { usage } : {}) };
   } catch (e) {
     await (demo ? Promise.all([refundUserMessage(uid, nowMs), refundDemoGlobal(nowMs)]) : guest ? refundGuestMessage(uid, request.ip ?? "", nowMs) : refundUserMessage(uid, nowMs, usageUid)).catch(() => undefined);
@@ -1885,9 +1922,10 @@ export const adminVerifyProvider = onCall({ secrets: ALL_SECRETS }, async reques
   try {
     let models = await listModels(String(snap.data()!.baseUrl), key);
     if (id === "openrouter") models = models.filter(m => m.endsWith(":free"));
-    await snap.ref.update({ models, lastModelCheckAt: FieldValue.serverTimestamp() });
+    const blocked = snap.data()!.status === "disabled_billing";
+    await snap.ref.update({ models, lastModelCheckAt: FieldValue.serverTimestamp(), ...(blocked ? { billingCheckAtMs: 0 } : {}) });
     await audit("verify_provider", uid, { id, count: models.length });
-    return { models };
+    return { models, billingRecheck: blocked };
   } catch (e) {
     if (e instanceof ProviderError) throw new HttpsError("unavailable", `${e.message} Revisa la URL base y la clave.`);
     throw new HttpsError("unavailable", "No se pudo contactar con el proveedor.");
@@ -3275,6 +3313,12 @@ export const adminSetSecret = onCall(async request => {
     if (!isPanelSecret(name)) throw new HttpsError("invalid-argument", "Esa clave no se puede guardar desde el panel.");
     if (value.length > 4000 || /\s/.test(value)) throw new HttpsError("invalid-argument", "La clave no es válida (no debe tener espacios).");
     await ref.set({ [name]: value ? value : FieldValue.delete() }, { merge: true });
+    // Clave nueva de un proveedor bloqueado por cobro: se vuelve a probar con el siguiente mensaje.
+    const prov = PROVIDER_DEFS.find(d => secretNameFor(d.id) === name);
+    if (prov && value) {
+      const pRef = db.doc(`aiProviders/${prov.id}`);
+      if ((await pRef.get()).get("status") === "disabled_billing") await pRef.set({ billingCheckAtMs: 0 }, { merge: true });
+    }
   }
   configCache.delete("panelSecrets");
   await audit(value ? "secret_set" : "secret_delete", uid, { name }); // nunca se guarda el valor en la auditoría

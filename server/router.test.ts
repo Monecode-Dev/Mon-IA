@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  classifyHttpError, cooldownKey, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
+  busyWaitMs, classifyHttpError, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
   type ProviderConfig, type Usage
 } from "./router.js";
 import { effectivePlan, hasMonCode, modelsForPlan } from "./plans.js";
@@ -127,4 +127,27 @@ describe("respaldo: pausa por modelo", () => {
       .toEqual({ error: { status: 503, message: "The model is overloaded. Please try again later." } });
     expect(parseSseLine('data: [{"error":{"code":429,"message":"Resource exhausted"}}]')).toEqual({ error: { status: 429, message: "Resource exhausted" } });
   });
+});
+
+describe("proveedor bloqueado por cobro (402): vuelve solo", () => {
+  const blocked: ProviderConfig = { ...ok, enabled: false, status: "disabled_billing" };
+  it("sin datos del bloqueo (bloqueos viejos) se prueba de inmediato", () => expect(shouldRecheckBilling(blocked, "fp1", NOW)).toBe(true));
+  it("con la misma clave espera 30 minutos", () => {
+    const b = { ...blocked, billingKeyFp: "fp1", billingCheckAtMs: NOW - 60_000 };
+    expect(shouldRecheckBilling(b, "fp1", NOW)).toBe(false);
+    expect(shouldRecheckBilling(b, "fp1", NOW - 60_000 + BILLING_RECHECK_MS)).toBe(true);
+  });
+  it("si la clave cambió (otra cuenta) se prueba de inmediato", () => expect(shouldRecheckBilling({ ...blocked, billingKeyFp: "fp1", billingCheckAtMs: NOW }, "fp2", NOW)).toBe(true));
+  it("nunca si el administrador marcó que exige facturación o no confirmó el nivel gratuito", () => {
+    expect(shouldRecheckBilling({ ...blocked, requiresBilling: true }, "fp2", NOW)).toBe(false);
+    expect(shouldRecheckBilling({ ...blocked, freeTierConfirmed: false }, "fp2", NOW)).toBe(false);
+    expect(shouldRecheckBilling({ ...blocked, limits: {} }, "fp2", NOW)).toBe(false);
+  });
+  it("un proveedor normal no se toca", () => expect(shouldRecheckBilling(ok, "fp2", NOW)).toBe(false));
+});
+
+describe("espera corta cuando todos están ocupados", () => {
+  it("espera si se libera pronto", () => expect(busyWaitMs(NOW + 3000, NOW)).toBe(3250));
+  it("espera al menos medio segundo", () => expect(busyWaitMs(NOW - 100, NOW)).toBe(500));
+  it("no espera si falta mucho o no se sabe", () => { expect(busyWaitMs(NOW + 60_000, NOW)).toBeNull(); expect(busyWaitMs(null, NOW)).toBeNull(); });
 });

@@ -110,11 +110,12 @@ function ProviderCard({ p }: { p: ProviderDoc }) {
   }
   async function verify() {
     setBusy(true); setMsg("");
-    try { const m = await call.verifyProvider(p.id); setMsg(`Clave válida. ${m.length} modelo(s) disponibles.`); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
+    try { const r = await call.verifyProvider(p.id); setMsg(`Clave válida. ${r.models.length} modelo(s) disponibles.${r.billingRecheck ? " Mon IA lo volverá a probar con el siguiente mensaje: si responde, se activa solo." : ""}`); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
   }
   return <div className="panel provider">
     <div className="row between"><h3>{p.name} <span className={`badge ${p.status === "ok" ? "" : "bad"}`}>{p.status === "ok" ? (p.enabled ? "activo" : "inactivo") : "bloqueado por cobro"}</span></h3>
       <small className="muted">Modelos verificados: {p.models.length}{p.lastModelCheckAt ? ` · ${p.lastModelCheckAt.toDate().toLocaleDateString("es-GT")}` : ""}</small></div>
+    {p.status === "disabled_billing" && <div className="notice"><div className="tiny">Este proveedor pidió pago (HTTP 402). Mon IA lo vuelve a probar sola cada 30 minutos y en cuanto guardas una clave nueva; si responde, se activa de nuevo sin que hagas nada. Si nunca quieres usarlo, marca «exige activar facturación».</div></div>}
     {p.lastError && <div className="notice"><div className="tiny">Último error ({new Date(p.lastError.atMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}): {p.lastError.status ? `HTTP ${p.lastError.status}` : "sin conexión"} con <code>{p.lastError.modelId}</code> — {p.lastError.status === 401 || p.lastError.status === 403 ? "la clave no es válida o no tiene permiso." : p.lastError.status === 404 ? "ese modelo ya no existe en el proveedor: vuelve a «Verificar» y cambia la asignación." : p.lastError.status === 429 ? "límite gratuito alcanzado; se reintenta solo." : p.lastError.status >= 500 ? "el proveedor tuvo una falla temporal." : p.lastError.message}</div></div>}
     <label className="field">URL base (https)<input value={f.baseUrl} onChange={e => setF({ ...f, baseUrl: e.target.value })}/></label>
     <div className="grid3">

@@ -20,6 +20,34 @@ export interface ProviderConfig {
   /** Pausa por MODELO (clave: cooldownKey(modelId)). Un modelo saturado no frena a los demás del mismo proveedor. */
   modelCooldowns?: Record<string, number> | null;
   baseUrl?: string;
+  /** Huella (SHA-256 corto) de la clave que recibió el 402. Si la clave cambia, se vuelve a probar de inmediato. */
+  billingKeyFp?: string | null;
+  /** Última vez que se probó un proveedor bloqueado por cobro. */
+  billingCheckAtMs?: number | null;
+}
+
+/** Cada cuánto se vuelve a probar un proveedor bloqueado por cobro (402), por si ya se pagó o se cambió la clave. */
+export const BILLING_RECHECK_MS = 30 * 60_000;
+
+/**
+ * ¿Toca volver a probar un proveedor bloqueado por cobro? Sí cuando la clave cambió (otra cuenta) o pasaron 30 minutos.
+ * Nunca si el administrador marcó que exige facturación, no confirmó el nivel gratuito o no declaró límites.
+ * Un 402 no cobra nada: probar de nuevo es gratis y, si responde, el proveedor vuelve solo.
+ */
+export function shouldRecheckBilling(p: ProviderConfig, keyFp: string, nowMs: number): boolean {
+  if (p.status !== "disabled_billing") return false;
+  if (p.requiresBilling || !p.freeTierConfirmed || !hasAnyLimit(p.limits)) return false;
+  if (p.billingKeyFp && keyFp && p.billingKeyFp !== keyFp) return true;
+  return (p.billingCheckAtMs ?? 0) + BILLING_RECHECK_MS <= nowMs;
+}
+
+/** Si TODOS los modelos están ocupados y uno se libera en ≤ 10 s, conviene esperar y reintentar en vez de dar error. */
+export const BUSY_WAIT_MAX_MS = 10_000;
+export function busyWaitMs(retryAtMs: number | null | undefined, nowMs: number): number | null {
+  if (typeof retryAtMs !== "number" || !Number.isFinite(retryAtMs)) return null;
+  const wait = retryAtMs - nowMs;
+  if (wait > BUSY_WAIT_MAX_MS) return null;
+  return Math.max(500, wait + 250);
 }
 
 /** Clave segura para guardar la pausa de un modelo dentro del documento del proveedor. */
