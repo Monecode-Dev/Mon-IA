@@ -9,7 +9,14 @@ export class ProviderError extends Error {
   }
 }
 
-export interface StreamEvent { delta?: string; usage?: { input: number; output: number }; error?: { status: number; message: string } }
+export interface StreamEvent {
+  delta?: string; usage?: { input: number; output: number }; error?: { status: number; message: string };
+  /** El modelo está pensando (manda razonamiento que no se muestra): sigue vivo aunque aún no escriba. */
+  alive?: boolean;
+}
+
+/** Si un modelo que razona ya empezó a pensar, se le da este tiempo extra para escribir la primera palabra. */
+export const THINKING_GRACE_MS = 45_000;
 
 /** Palabras con las que los proveedores avisan que el modelo está saturado o limitado (aunque usen otro código HTTP). */
 const BUSY_TEXT = /overload|unavailable|resource[_ ]exhausted|rate.?limit|too many requests|capacity|try again later|quota/i;
@@ -34,6 +41,7 @@ export async function* streamChat(opts: {
   const onAbort = () => ctrl.abort();
   opts.signal?.addEventListener("abort", onAbort);
   let timedOut = false;
+  let thinking = false;
   let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => { timedOut = true; ctrl.abort(); }, opts.firstTokenMs ?? FIRST_TOKEN_TIMEOUT_MS);
   const stopTimer = () => { if (timer) { clearTimeout(timer); timer = undefined; } };
   const tooSlow = () => new ProviderError(408, "retryable", "El modelo tardó demasiado en empezar a responder.");
@@ -73,6 +81,11 @@ export async function* streamChat(opts: {
         throw new ProviderError(st || 503, cls === "fatal" && BUSY_TEXT.test(ev.error.message) ? "retryable" : cls, `El proveedor avisó un error${st ? ` ${st}` : ""}.`);
       }
       if (ev.delta) stopTimer();
+      else if (ev.alive && timer && !thinking) {
+        // Está pensando: no es saturación. Se le da un margen fijo (una sola vez) para empezar a escribir.
+        thinking = true; clearTimeout(timer);
+        timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, THINKING_GRACE_MS);
+      }
       return ev;
     };
     for (;;) {
@@ -109,14 +122,17 @@ export function parseSseLine(line: string): StreamEvent | "done" | null {
       const code = Number(err.code ?? err.status);
       return { error: { status: Number.isFinite(code) && code >= 100 && code < 600 ? code : 0, message: String(err.message ?? err.status ?? "").slice(0, 300) } };
     }
-    const delta: unknown = json?.choices?.[0]?.delta?.content;
+    const d = json?.choices?.[0]?.delta;
+    const delta: unknown = d?.content;
+    const reasoning: unknown = d?.reasoning_content ?? d?.reasoning;
     const u = json?.usage;
     const ev: StreamEvent = {};
     if (typeof delta === "string" && delta.length) ev.delta = delta;
+    else if (typeof reasoning === "string" && reasoning.length) ev.alive = true;
     if (u && typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number") {
       ev.usage = { input: u.prompt_tokens, output: u.completion_tokens };
     }
-    return ev.delta || ev.usage ? ev : null;
+    return ev.delta || ev.usage || ev.alive ? ev : null;
   } catch {
     return null;
   }

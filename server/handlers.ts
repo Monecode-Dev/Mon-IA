@@ -12,6 +12,7 @@ import {
   type ProviderConfig, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
+import { LocalPauses, isTooLarge, routeKey } from "./routeMemory.js";
 import { CHAT_TEMPERATURE, CODE_TEMPERATURE, hasForeignScript, stripForeignScript, userUsesForeignScript } from "./language.js";
 import { ALL_SECRETS, PROVIDER_DEFS, defaultProviderDoc, getApiKey, secretNameFor } from "./providers.js";
 import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig } from "./settings.js";
@@ -234,6 +235,16 @@ async function reserveProvider(p: ProviderConfig, route: Route, nowMs: number): 
 /** Huella corta de una clave (nunca la clave): sirve para saber si la cambiaron después de un 402. */
 const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${key}`).digest("hex").slice(0, 16);
 
+/** Pausas de modelos que recuerda este servidor (ver routeMemory.ts). */
+const localPauses = new LocalPauses();
+/** Datos del proveedor con caché de 5 s: con mucha gente a la vez, cada mensaje ya no lee el mismo documento varias veces. */
+const PROVIDER_CACHE_MS = 5_000;
+async function providerData(id: string): Promise<FirebaseFirestore.DocumentData | null> {
+  return cached(`provider:${id}`, PROVIDER_CACHE_MS, async () => { const s = await db.doc(`aiProviders/${id}`).get(); return s.exists ? s.data()! : null; });
+}
+/** Tras escribir en el proveedor, la siguiente lectura trae lo nuevo. */
+function forgetProvider(id: string): void { configCache.delete(`provider:${id}`); }
+
 function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): ProviderConfig {
   return {
     id, enabled: d.enabled === true, freeTierConfirmed: d.freeTierConfirmed === true, requiresBilling: d.requiresBilling === true,
@@ -438,16 +449,25 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
     const canSee = routeSupportsVision(route, requiresVision);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
     const routeMessages = canSee ? opts.messages : opts.textOnlyMessages!;
-    const pSnap = await db.doc(`aiProviders/${route.providerId}`).get();
-    if (!pSnap.exists) { skipped.push(`${tag}: no existe`); broken++; continue; }
-    let cfg = toProviderConfig(route.providerId, pSnap.data()!);
+    // Pausa recordada en este servidor: se salta al instante, sin leer Firestore ni esperar otra vez el fallo.
+    const rKey = routeKey(route.providerId, route.modelId);
+    const local = localPauses.get(rKey, Date.now());
+    if (local) {
+      skipped.push(`${tag}: pausa local`);
+      if (local.busy) { busy++; retryAtMs = retryAtMs === null ? local.untilMs : Math.min(retryAtMs, local.untilMs); } else broken++;
+      continue;
+    }
+    const pData = await providerData(route.providerId);
+    if (!pData) { skipped.push(`${tag}: no existe`); broken++; continue; }
+    let cfg = toProviderConfig(route.providerId, pData);
     const apiKey = await apiKeyFor(route.providerId);
     if (!apiKey) { skipped.push(`${tag}: sin clave`); broken++; continue; }
     // Bloqueado por cobro (402): se vuelve a probar al cambiar la clave o cada 30 min. Si responde, vuelve solo.
     let billingProbe = false;
     if (cfg.status === "disabled_billing" && shouldRecheckBilling(cfg, keyFingerprint(apiKey), Date.now())) {
       billingProbe = true;
-      await pSnap.ref.set({ billingCheckAtMs: Date.now() }, { merge: true }).catch(() => undefined); // las demás personas no prueban a la vez
+      await db.doc(`aiProviders/${route.providerId}`).set({ billingCheckAtMs: Date.now() }, { merge: true }).catch(() => undefined); // las demás personas no prueban a la vez
+      forgetProvider(route.providerId);
       cfg = { ...cfg, status: "ok", enabled: true };
     }
     const slot = await reserveProvider(cfg, route, Date.now());
@@ -465,12 +485,13 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
       }
       if (!answer) throw new ProviderError(502, "retryable", "Respuesta vacía.");
     } catch (e) {
-      if (e instanceof ProviderError) {
-        if (e.cls === "billing") {
-          // 402: el proveedor pide pago. Se bloquea; se vuelve a probar al cambiar la clave o cada 30 minutos (un 402 no cobra).
-          await db.doc(`aiProviders/${route.providerId}`).set({ status: "disabled_billing", enabled: false, billingKeyFp: keyFingerprint(apiKey), billingCheckAtMs: Date.now() }, { merge: true }).catch(() => undefined);
-          if (!billingProbe) await audit("provider_auto_disabled_billing", "system", { providerId: route.providerId }).catch(() => undefined);
-        }
+      const status = e instanceof ProviderError ? e.status : 0;
+      // Todo lo que se anota del fallo va en UNA sola escritura (antes eran hasta tres por modelo fallido).
+      const update: Record<string, unknown> = { lastError: { status, modelId: route.modelId, atMs: Date.now(), message: (e instanceof Error ? e.message : "error").slice(0, 200) } };
+      if (e instanceof ProviderError && e.cls === "billing") {
+        // 402: el proveedor pide pago. Se bloquea; se vuelve a probar al cambiar la clave o cada 30 minutos (un 402 no cobra).
+        Object.assign(update, { status: "disabled_billing", enabled: false, billingKeyFp: keyFingerprint(apiKey), billingCheckAtMs: Date.now() });
+        if (!billingProbe) await audit("provider_auto_disabled_billing", "system", { providerId: route.providerId }).catch(() => undefined);
       }
       // Saturado (429, 503, sin respuesta a tiempo…): se pausa SOLO este modelo, no todo el proveedor,
       // para que su respaldo (aunque sea del mismo proveedor, p. ej. otro Gemini) responda de inmediato.
@@ -478,16 +499,19 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
         const pauseMs = e instanceof ProviderError ? cooldownMsFor(e.cls, e.status, e.retryAfterSec) : cooldownMsFor("retryable", 0);
         if (pauseMs > 0) {
           const until = Date.now() + pauseMs;
-          await db.doc(`aiProviders/${route.providerId}`).set({ modelCooldowns: { [cooldownKey(route.modelId)]: until } }, { merge: true }).catch(() => undefined);
+          update.modelCooldowns = { [cooldownKey(route.modelId)]: until };
+          const isBusy = !(e instanceof ProviderError) || e.cls === "quota" || e.cls === "retryable";
+          localPauses.pause(rKey, Math.min(until, Date.now() + 10 * 60_000), isBusy); // en memoria como mucho 10 min: luego manda lo que diga el panel
           if (e instanceof ProviderError && e.cls === "quota") retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);
         }
       }
-      const status = e instanceof ProviderError ? e.status : 0;
       console.error("Fallo de proveedor", route.providerId, route.modelId, status || "red");
       // Se guarda el último error para verlo en el panel (Proveedores IA).
-      await db.doc(`aiProviders/${route.providerId}`).set({ lastError: { status, modelId: route.modelId, atMs: Date.now(), message: (e instanceof Error ? e.message : "error").slice(0, 200) } }, { merge: true }).catch(() => undefined);
+      await db.doc(`aiProviders/${route.providerId}`).set(update, { merge: true }).catch(() => undefined);
+      forgetProvider(route.providerId);
       if (started) throw new PartialAnswer(answer, route.providerId, route.modelId); // no se puede cambiar de proveedor sin duplicar
-      if (e instanceof ProviderError && (e.cls === "fatal" || e.cls === "billing") && status !== 408) broken++; else busy++;
+      // 413 = el pedido era muy largo para ese modelo: no es mala configuración.
+      if (e instanceof ProviderError && (e.cls === "fatal" || e.cls === "billing") && status !== 408 && !isTooLarge(status)) broken++; else busy++;
       skipped.push(`${tag}: ${e instanceof ProviderError ? `HTTP ${status}` : "error de red"}`);
       continue;
     }
@@ -496,6 +520,7 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
     await db.doc(`providerUsage/${modelKey(route.providerId, route.modelId)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true }).catch(e => console.warn("No se guardaron los tokens", (e as Error).message));
     if (billingProbe) {
       await db.doc(`aiProviders/${route.providerId}`).set({ status: "ok", enabled: true, billingKeyFp: FieldValue.delete(), billingCheckAtMs: FieldValue.delete(), lastError: FieldValue.delete() }, { merge: true }).catch(() => undefined);
+      forgetProvider(route.providerId);
       await audit("provider_billing_recovered", "system", { providerId: route.providerId }).catch(() => undefined);
       console.warn("Proveedor desbloqueado: volvió a responder", route.providerId);
     }

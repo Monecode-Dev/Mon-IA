@@ -84,6 +84,10 @@ describe("parseo de streaming SSE", () => {
     expect(parseSseLine("data: [DONE]")).toBe("done");
     expect(parseSseLine(": keep-alive")).toBeNull();
     expect(parseSseLine("data: {roto")).toBeNull();
+    // Modelos que razonan: el razonamiento no se muestra, pero cuenta como señal de vida.
+    expect(parseSseLine('data: {"choices":[{"delta":{"reasoning_content":"Pienso..."}}]}')).toEqual({ alive: true });
+    expect(parseSseLine('data: {"choices":[{"delta":{"reasoning":"Pienso..."}}]}')).toEqual({ alive: true });
+    expect(parseSseLine('data: {"choices":[{"delta":{"content":"Hola","reasoning":"x"}}]}')).toEqual({ delta: "Hola" });
   });
 });
 
