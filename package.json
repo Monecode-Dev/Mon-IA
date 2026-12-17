@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:api": "tsx server/dev-server.ts",
-    "build": "tsc -b && tsc -p tsconfig.server.json && vite build",
+    "build": "node scripts/pack-monchrome.mjs && tsc -b && tsc -p tsconfig.server.json && vite build",
     "preview": "vite preview",
     "test:server": "vitest run --dir server && vitest run tests/phoneLocal.test.ts tests/codeEdits.test.ts tests/codeLangs.test.ts tests/projectFiles.test.ts tests/codeLint.test.ts tests/codeTools.test.ts tests/codePreflight.test.ts tests/actionSteps.test.ts tests/visualSpec.test.ts tests/mods.test.ts tests/autoSetup.test.ts tests/divePointer.test.ts tests/monlocalControl.test.ts tests/secretVault.test.ts",
     "test:rules": "firebase emulators:exec --project mon-ia-rules-test --only firestore \"vitest run -c vitest.rules.config.ts tests/rules.test.ts\"",

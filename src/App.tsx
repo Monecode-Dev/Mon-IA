@@ -50,6 +50,7 @@ const PulseView = lazy(() => import("./components/Pulse"));
 const OpenLab = lazy(() => import("./components/OpenLab"));
 const MonGames = lazy(() => import("./components/MonGames"));
 const VoiceMode = lazy(() => import("./components/VoiceMode"));
+const MonDiveView = lazy(() => import("./components/MonDiveView"));
 const SecretVault = lazy(() => import("./components/SecretVault"));
 import CommandPalette from "./components/CommandPalette";
 import { detectSecretIntent, matchSecret, vault as secretVault, type SecretIntent } from "./lib/secretVault";
@@ -58,7 +59,7 @@ import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", arduino: "Arduino Local", terminal: "Terminal local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", dive: "Mon Dive y Mon Chrome", arduino: "Arduino Local", terminal: "Terminal local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 /** Apartados que se quedan abiertos al cambiar de pestaña: lo que estaban haciendo no se interrumpe (Mon Background). */
 const KEEP: Tab[] = ["terminal", "code", "pics", "stickys", "videos", "music", "model3d", "flow", "spaces", "lab", "monGames"];
@@ -335,6 +336,7 @@ export default function App() {
         {tab === "sandbox" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Sandbox uid={actor?.uid ?? null} plan={plan} onLogin={loginOrDemo}
           onUse={a => { setAgent(a); if (modelsForPlan(plan).includes(a.model)) setModel(a.model); if (effortsForPlan(plan).includes(a.effort as EffortId)) setEffort(a.effort as EffortId); chats.setActiveId(null); setTab("chat"); }}/></Suspense>}
         {tab === "arduino" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando laboratorio Arduino…</p></div>}><ArduinoLab dark={resolvedTheme === "dark"} aiMode={aiMode} model={activeModel} effort={effort}/></Suspense>}
+        {tab === "dive" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonDiveView onVoice={cloud && (features.rules.voice.on || isAdmin) ? () => setVoiceOpen(true) : undefined}/></Suspense>}
         {tab === "pubs" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><PublicationsView signedIn={!!actor} isAdmin={isAdmin} onLogin={loginOrDemo}/></Suspense>}
         {tab === "games" && <GamesView signedIn={!!user} onLogin={() => void doLogin()}
           onAsk={prompt => { setTab("chat"); void chats.startNew(prompt); }}/>}
