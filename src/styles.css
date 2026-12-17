@@ -1863,3 +1863,19 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .auto-config{border:1px solid color-mix(in srgb,var(--accent,#8b5cf6) 35%,transparent)}
 .auto-config b svg{vertical-align:-2px;margin-right:4px}
 .auto-config-lines{margin:6px 0 0;padding-left:18px;display:grid;gap:3px}
+/* ── Mon Dive y Mon Chrome (apartado del menú) ── */
+.mon-dive-view .dive-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:6px}
+.mon-dive-view .dive-card{display:flex;flex-direction:column;gap:8px;margin:0}
+.mon-dive-view .dive-card h3{display:flex;align-items:center;gap:8px}
+.mon-dive-view .dive-card h3 small{font-weight:500;font-size:11px}
+.mon-dive-view .dive-card .primary,.mon-dive-view .dive-card .button-link{align-self:flex-start}
+.dive-steps{margin:2px 0 4px;padding-left:20px;font-size:13px;line-height:1.55}
+.dive-steps li{margin:2px 0}
+.dive-steps code{font-size:12px}
+.dive-phone{display:flex;gap:12px;align-items:flex-start;border-color:var(--accent,#2a8cff)}
+.dive-phone p{margin:4px 0 0}
+.dive-status{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0}
+.dive-status.ready{color:var(--ok,#2fbf71)}
+.dive-status.missing{color:var(--muted,#9aa6bf)}
+.chrome-install{display:flex;flex-direction:column;gap:6px;margin:8px 0;text-align:left}
+.chrome-install .button-link{align-self:flex-start}

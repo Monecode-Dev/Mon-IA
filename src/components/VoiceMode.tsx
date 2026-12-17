@@ -1,7 +1,7 @@
 // Modo voz: hablar con Mon IA como en una llamada. Escucha por el micrófono, deja de grabar sola cuando te callas,
 // responde en el chat (queda guardado) y lee la respuesta en voz alta mientras se escribe.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Captions, Check, Globe, MonitorUp, Mic, MicOff, MousePointer2, RefreshCw, SendHorizontal, Settings2, X } from "lucide-react";
+import { Camera, Captions, Check, Download, Globe, MonitorUp, Mic, MicOff, MousePointer2, RefreshCw, SendHorizontal, Settings2, X } from "lucide-react";
 import type { ChatMessage } from "../lib/types";
 import { micError, startDictation, voiceSupported, type DictationSession } from "../lib/voice";
 import { CAMERA_LABEL, cameraError, canShareScreen, canUseCamera, screenError, startCamera, startScreen, type ScreenSession } from "../lib/screenShare";
@@ -9,6 +9,7 @@ import { cloudAudio, readVoice, sentences, speakable, spanishVoices, type VoiceS
 import VoiceSettings from "./VoiceSettings";
 import { chromeRiskOf, describeAction, describeChromeAction, parseActions, parseChromeActions, parseConfirm, parsePointers, riskOf, type ChromeDiveAction, type DiveAction } from "../lib/divePointer";
 import { controlAct, controlMarks, controlShot, controlStatus, startControl, stopControl, type ControlSession } from "../lib/monControl";
+import { MON_CHROME_ZIP, MonChromeSteps } from "./MonDiveView";
 import { monChromeAct, monChromeCapture, monChromePing, monChromeStart, monChromeStatus, monChromeStop, monChromeTabs, type MonChromePage, type MonChromeSession, type MonChromeTab } from "../lib/monChrome";
 
 /** Vista previa de lo que Mon IA ve, con las marcas con las que señala dónde tocar. */
@@ -292,8 +293,8 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
       setChromeSelectedTab(current => current && result.tabs.some(tab => tab.id === current) ? current : (result.tabs.find(tab => tab.active)?.id ?? result.tabs[0]?.id ?? null));
       setChromeOpen(true);
     } catch (e) {
-      setError(`${(e as Error).message} Instala Mon Chrome; luego abre el icono de la extensión desde la pestaña de Mon IA y pulsa “Conectar este sitio”.`);
-      setChromeOpen(true);
+      setError(`${(e as Error).message} Descarga Mon Chrome con el botón de abajo; luego abre el icono de la extensión desde la pestaña de Mon IA y pulsa «Conectar este sitio».`);
+      setChromeTabs([]); setChromeOpen(true);
     } finally { setChromeBusy(false); }
   }
   async function toggleChrome() {
@@ -439,6 +440,7 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
           {!chromePending && <p className="tiny muted">{chromeBusy ? "Mon está trabajando en la página…" : chromeAuto ? "Modo autónomo activo. Puedes pausarlo o detener Mon Chrome en cualquier momento." : "Dile a Mon qué hacer. Cada paso te pedirá aprobación."}</p>}
           {chromeAuto && !chromePending && <div className="row" style={{ justifyContent: "center" }}><button className="ghost small" onClick={() => { setChromeAuto(false); chromeAutoCount.current = 0; }}>Pausar autónomo</button></div>}
         </> : <>
+          {!chromeTabs.length && <div className="chrome-install"><a className="primary small button-link" href={MON_CHROME_ZIP} download="mon-chrome.zip"><Download size={15}/> Descargar Mon Chrome (.zip)</a><MonChromeSteps/></div>}
           <p className="tiny muted">Selecciona una página web abierta en esta misma ventana. Mon Chrome cambiará a ella brevemente para leerla y volverá a Mon IA.</p>
           <div className="chrome-tab-row">
             <select value={chromeSelectedTab ?? ""} onChange={e => setChromeSelectedTab(e.target.value ? Number(e.target.value) : null)} aria-label="Pestaña que controlará Mon Chrome">
