@@ -13,7 +13,8 @@ let n = 0; const newChatId = () => `chatResp${Date.now()}${n++}`.slice(0, 30);
 afterEach(async () => {
   vi.unstubAllGlobals();
   // Cada prueba empieza sin pausas de modelos que dejó la anterior.
-  await Promise.all(["groq", "cerebras", "gemini"].map(id => db.doc(`aiProviders/${id}`).update({ modelCooldowns: {} })));
+  await Promise.all(["groq", "cerebras", "gemini"].map(id => db.doc(`aiProviders/${id}`).update({ modelCooldowns: {}, modelFails: {} })));
+  h.resetRouteMemory(); // y sin lo que este servidor recordaba en memoria
 });
 
 beforeAll(async () => {
@@ -101,6 +102,22 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     const hits2 = gem(() => sse("no debería"));
     const r2 = await send("gem2");
     expect(hits2).toEqual([BACKUP]); expect(r2.model).toBe(BACKUP);
+  });
+  it("si el mismo modelo vuelve a fallar sin responder bien, su pausa crece; al responder bien se borra la racha", async () => {
+    const r429 = () => new Response('{"error":{"code":429}}', { status: 429, headers: { "retry-after": "40" } });
+    gem(r429); await send("gemx1");
+    const first = (await db.doc("aiProviders/gemini").get()).data()!.modelCooldowns["gemini-3_5-flash-lite"] - Date.now();
+    // Otra persona en otro servidor (sin la memoria local) después de que venció la pausa: vuelve a fallar.
+    await db.doc("aiProviders/gemini").update({ modelCooldowns: {} }); h.resetRouteMemory();
+    gem(r429); await send("gemx2");
+    const g = (await db.doc("aiProviders/gemini").get()).data()!;
+    expect(g.modelFails["gemini-3_5-flash-lite"].n).toBe(2);
+    expect(g.modelCooldowns["gemini-3_5-flash-lite"] - Date.now()).toBeGreaterThan(first + 20_000);
+    // Responde bien: la racha se borra.
+    await db.doc("aiProviders/gemini").update({ modelCooldowns: {} }); h.resetRouteMemory();
+    const hits = gem(() => sse("Hola del principal"));
+    expect((await send("gemx3")).model).toBe(MAIN); expect(hits).toEqual([MAIN]);
+    expect((await db.doc("aiProviders/gemini").get()).data()!.modelFails?.["gemini-3_5-flash-lite"]).toBeUndefined();
   });
   it("503 «overloaded» pasa al respaldo", async () => {
     const hits = gem(() => new Response('{"error":{"code":503,"message":"The model is overloaded."}}', { status: 503 }));
