@@ -3,13 +3,13 @@ import type { Plan } from "./types";
 // Nombres y precios acordados con el creador. El backend aplica las mismas reglas de acceso.
 export const PLANS: Plan[] = [
   { id: "free", name: "Gratis", monthlyPriceQ: 0, models: ["Mon-5.5", "Mon-5.3-flash", "Mon-6.3-smart"],
-    features: ["Chat con texto; imágenes según compatibilidad de la ruta configurada", "80 mensajes al día", "Esfuerzo bajo y medio", "5 imágenes al día en Mon Pics", "Historial sincronizado"] },
+    features: ["Chat con texto y archivos", "80 mensajes al día", "Esfuerzo bajo y medio", "5 imágenes al día en Mon Pics", "Historial sincronizado"] },
   { id: "pro", name: "Pro", monthlyPriceQ: 12, models: ["Mon-7.5", "Mon-2.4-Picture"],
-    features: ["Incluye todo lo de Gratis", "500 mensajes al día", "Mon-2.4-Picture: alias que requiere una ruta multimodal verificada", "40 imágenes al día en Mon Pics", "Esfuerzo alto", "Mensajes y respuestas más largos"] },
+    features: ["Incluye todo lo de Gratis", "500 mensajes al día", "Mon-2.4-Picture: mira tus fotos y te ayuda con imágenes", "40 imágenes al día en Mon Pics", "Esfuerzo alto", "Mensajes y respuestas más largos"] },
   { id: "coding", name: "Coding", monthlyPriceQ: 17, models: ["Mon-7.7", "Mon-6.8-Code"],
-    features: ["Incluye todo lo de Pro", "Mon Code: crea páginas, apps y juegos", "Alias configurables para tareas de programación", "900 mensajes al día"] },
+    features: ["Incluye todo lo de Pro", "Mon Code: crea páginas, apps y juegos", "Modelos especiales para programar", "900 mensajes al día"] },
   { id: "max", name: "Max", monthlyPriceQ: 23, models: ["Mon-10.2-Thinking", "Mon-9.8-code"],
-    features: ["Incluye todo lo anterior", "Mensajes ilimitados", "Esfuerzo máximo", "100 imágenes al día en Mon Pics", "Alias adicionales; capacidades según el modelo real asignado"] }
+    features: ["Incluye todo lo anterior", "Mensajes ilimitados", "Esfuerzo máximo", "100 imágenes al día en Mon Pics", "Todos los modelos de Mon, incluido el que razona a fondo"] }
 ];
 export const ORDER = ["free", "pro", "coding", "max"] as const;
 export const ALL_MODELS = PLANS.flatMap(p => p.models);
@@ -45,15 +45,15 @@ export function planOfModel(model: string): Plan | undefined { return PLANS.find
 export const DEFAULT_MODEL = "Mon-5.5";
 /** Descripción corta de cada modelo (se muestra en el selector). */
 export const MODEL_INFO: Record<string, string> = {
-  "Mon-5.5": "Alias comercial; modelo real definido por administración",
-  "Mon-5.3-flash": "Alias comercial; modelo real definido por administración",
-  "Mon-6.3-smart": "Alias comercial; modelo real definido por administración",
-  "Mon-7.5": "Alias comercial; modelo real definido por administración",
-  "Mon-2.4-Picture": "Alias comercial; requiere una ruta multimodal verificada",
-  "Mon-7.7": "Alias comercial; modelo real definido por administración",
-  "Mon-6.8-Code": "Alias comercial; modelo real definido por administración",
-  "Mon-10.2-Thinking": "Alias comercial; modelo real definido por administración",
-  "Mon-9.8-code": "Alias comercial; modelo real definido por administración"
+  "Mon-5.5": "Rápido y equilibrado para el día a día",
+  "Mon-5.3-flash": "El más veloz, para respuestas cortas",
+  "Mon-6.3-smart": "Piensa mejor las preguntas difíciles",
+  "Mon-7.5": "Más capaz para tareas largas y detalladas",
+  "Mon-2.4-Picture": "Mira tus fotos y te ayuda con imágenes",
+  "Mon-7.7": "Fuerte para programar y explicar código",
+  "Mon-6.8-Code": "Especialista en código para Mon Code",
+  "Mon-10.2-Thinking": "Razona a fondo los problemas difíciles",
+  "Mon-9.8-code": "El más fuerte de Mon para proyectos de código grandes"
 };
 
 export interface PlanLimits { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages: boolean; imagesPerDay: number }
