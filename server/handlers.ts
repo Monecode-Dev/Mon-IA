@@ -238,7 +238,12 @@ const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${k
 /** Pausas de modelos que recuerda este servidor (ver routeMemory.ts). */
 const localPauses = new LocalPauses();
 /** Datos del proveedor con caché de 5 s: con mucha gente a la vez, cada mensaje ya no lee el mismo documento varias veces. */
-const PROVIDER_CACHE_MS = 5_000;
+const PROVIDER_CACHE_MS = Number(process.env.MON_PROVIDER_CACHE_MS ?? 5_000);
+/** Para pruebas: olvida pausas locales y datos de proveedores guardados en memoria. */
+export function resetRouteMemory(): void {
+  localPauses.clearAll();
+  for (const k of [...configCache.keys()]) if (k.startsWith("provider:")) configCache.delete(k);
+}
 async function providerData(id: string): Promise<FirebaseFirestore.DocumentData | null> {
   return cached(`provider:${id}`, PROVIDER_CACHE_MS, async () => { const s = await db.doc(`aiProviders/${id}`).get(); return s.exists ? s.data()! : null; });
 }

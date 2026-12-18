@@ -28,6 +28,7 @@ export class LocalPauses {
     return p;
   }
   clear(key: string): void { this.map.delete(key); }
+  clearAll(): void { this.map.clear(); }
   get size(): number { return this.map.size; }
 }
 
