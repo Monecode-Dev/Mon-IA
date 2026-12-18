@@ -181,6 +181,8 @@ export default function App() {
   const features = useFeatures();
   const [lite, setLite] = useLite();
   const [sourcesOn, setSourcesOn] = useState(false);
+  // Chat temporal (como en Gemini): la próxima conversación no se guarda en el historial ni usa la memoria.
+  const [tempChat, setTempChat] = useState(false);
   const [workMode, setWorkModeState] = useState<WorkMode>(() => readWorkMode());
   const [projectContext, setProjectContext] = useState<ActiveProjectContext | null>(() => readActiveProject(user?.uid));
   const setWorkMode = (mode: WorkMode) => { saveWorkMode(mode); setWorkModeState(mode); };
@@ -203,7 +205,7 @@ export default function App() {
     }
     setSecretBox({ intent, fromVoice }); return true;
   }
-  const chats = useChats(rawUser?.uid, activeModel, ensureUser, effort, agent?.id, aiMode, { lite, sources: sourcesOn, emojis: prefs.emojis !== false, workMode, projectId: user?.uid ? projectContext?.id : undefined });
+  const chats = useChats(rawUser?.uid, activeModel, ensureUser, effort, agent?.id, aiMode, { lite, sources: sourcesOn, emojis: prefs.emojis !== false, workMode, projectId: user?.uid ? projectContext?.id : undefined, temporary: tempChat });
   const activeChat = chats.chats.find(c => c.id === chats.activeId);
   const chatAgent = activeChat?.agentId ? { id: activeChat.agentId, name: activeChat.agentName ?? "IA personalizada", emoji: activeChat.agentEmoji ?? "🤖", color: "", description: "", starters: [] } : chats.activeId ? null : agent;
   // Uso de mensajes: se carga al entrar para avisar antes de llegar al límite.
@@ -286,7 +288,7 @@ export default function App() {
 
   return <div className="app-shell">
     <Sidebar user={user} localMode={(aiMode === "computer" || aiMode === "phone")} tab={tab} setTab={setTab} open={drawer} close={() => setDrawer(false)}
-      chats={chats.chats} activeId={chats.activeId} onSelect={chats.setActiveId} onNew={() => chats.setActiveId(null)}
+      chats={chats.chats.filter(c => !c.temporary)} activeId={chats.activeId} onSelect={id => { setTempChat(false); chats.setActiveId(id); }} onNew={() => { setTempChat(false); chats.setActiveId(null); }}
       onRename={(id, t) => void chats.rename(id, t)} onDelete={id => void chats.remove(id)} onLogin={() => void doLogin()} onLogout={() => void logout()}
       onDuet={openDuet} duetLocked={duetLocked} duetActive={chatAgent?.id === MON_DUET_ID} onLeaveDuet={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }}
       extra={{ flow: can("flow") || can("graph"), spaces: can("spaces"), store: can("extensions"), pulse: can("pulse"), lab: can("openLab"), monGames: can("games") }} workingIds={chats.working.map(c => c.id)}/>
@@ -334,6 +336,7 @@ export default function App() {
           onEdit={(id, t) => void chats.edit(id, t)} onContinue={() => void chats.cont()} onFix={(aiMode === "computer" || aiMode === "phone") ? undefined : (id, t) => void chats.fix(id, t)} chatLearns={chats.chats.find(c => c.id === chats.activeId)?.learns} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
           initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`} modsUid={actor && !guest ? actor.uid : null}
           features={features} working={activeChat?.working} onStopBackground={() => chats.stopBackground()} sourcesOn={sourcesOn} setSourcesOn={setSourcesOn} lite={lite} onOpenTab={openTab}
+          tempOn={tempChat || activeChat?.temporary === true} setTempOn={on => { setTempChat(on); if (on && chats.activeId) chats.setActiveId(null); }}
           onVoice={cloud && (features.rules.voice.on || isAdmin) ? () => setVoiceOpen(true) : undefined}/>}
         {tab === "sandbox" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Sandbox uid={actor?.uid ?? null} plan={plan} onLogin={loginOrDemo}
           onUse={a => { setAgent(a); if (modelsForPlan(plan).includes(a.model)) setModel(a.model); if (effortsForPlan(plan).includes(a.effort as EffortId)) setEffort(a.effort as EffortId); chats.setActiveId(null); setTab("chat"); }}/></Suspense>}

@@ -68,6 +68,7 @@ export async function post<O>(name: string, data: unknown, signal?: AbortSignal)
   return body.result as O;
 }
 /** Compatibilidad con el código anterior: fn(name)(data) devuelve { data }. */
+export type AutoZone = "providers" | "models" | "platform";
 function fn<I, O>(name: string) {
   return async (data: I) => ({ data: await post<O>(name, data) });
 }
@@ -176,6 +177,8 @@ export const call = {
   getPicsUsage: async () => (await fn<Record<string, never>, { perDay: number; used: number; enabled: boolean }>("getPicsUsage")({})).data,
   unlockAdmin: (phrase: string) => fn<{ phrase: string }, { ok: true }>("unlockAdmin")({ phrase }),
   seedProviders: () => fn<Record<string, never>, { ok: true }>("adminSeedProviders")({}),
+  /** «Configurar todo por mí» del panel. undo vuelve a lo que había antes (Modelos Mon y Plataforma). */
+  autoConfig: async (zone: AutoZone, undo = false) => (await fn<{ zone: AutoZone; undo: boolean }, { lines: string[] }>("adminAutoConfig")({ zone, undo })).data,
   verifyProvider: async (providerId: string) => (await fn<{ providerId: string }, { models: string[]; billingRecheck?: boolean }>("adminVerifyProvider")({ providerId })).data,
   setUserPlan: (d: { uid: string; plan: string; days: number }) => fn<typeof d, { ok: true }>("adminSetUserPlan")(d),
   setFamilyPlan: (d: { uid: string; plan: string; days: number }) => fn<typeof d, { ok: true }>("adminSetFamilyPlan")(d),
@@ -210,7 +213,7 @@ function duetChannelFor(name: string, req: unknown): { duetChannel?: string } {
 /** Zona horaria del dispositivo (Mon Duet la usa para fechas y recordatorios). */
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Guatemala"; } catch { return "America/Guatemala"; } };
 
-export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[]; /** Mon Sources: buscar en la web con fuentes. */ sources?: boolean; /** Mon Ligero: respuestas cortas. */ lite?: boolean; /** false = sin emojis. */ emojis?: boolean; /** Agente integrado en el chat; no ejecuta herramientas locales por sí mismo. */ workMode?: "app" | "tools" | "auto"; /** Proyecto de Mon Code activo; el servidor verifica propiedad. */ projectId?: string | null; /** Resultado de Mon Navegador que el chat debe usar. */ browseId?: string }
+export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; /** Chat temporal (solo al crearlo). */ temporary?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[]; /** Mon Sources: buscar en la web con fuentes. */ sources?: boolean; /** Mon Ligero: respuestas cortas. */ lite?: boolean; /** false = sin emojis. */ emojis?: boolean; /** Agente integrado en el chat; no ejecuta herramientas locales por sí mismo. */ workMode?: "app" | "tools" | "auto"; /** Proyecto de Mon Code activo; el servidor verifica propiedad. */ projectId?: string | null; /** Resultado de Mon Navegador que el chat debe usar. */ browseId?: string }
 
 /**
  * «Respaldo en la nube» de los modos locales (solo si la persona lo activó en Configuración): cuando ningún motor

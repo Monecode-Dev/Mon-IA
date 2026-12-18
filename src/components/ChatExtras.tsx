@@ -1,7 +1,7 @@
 // Piezas del chat para los grandes sistemas: historial de pasos, fuentes, memoria, rutinas, trabajo en segundo plano
 // y el botón de herramientas (Mon Multiverse).
 import { useEffect, useRef, useState } from "react";
-import { Blocks, Brain, CalendarClock, ChevronDown, Code2, FlaskConical, Globe, Image as ImageIcon, LayoutGrid, Link2, ListChecks, Network, Newspaper, Scale, Search, Sparkles, Square, Users, Workflow, X, Compass } from "lucide-react";
+import { Blocks, Brain, CalendarClock, ChevronDown, Code2, EyeOff, FlaskConical, Globe, Image as ImageIcon, LayoutGrid, Link2, ListChecks, Network, Newspaper, Scale, Search, Sparkles, Square, Users, Workflow, X, Compass } from "lucide-react";
 import Markdown from "./Markdown";
 import Mascot from "./Mascot";
 import type { ChatMessage, ChatMeta } from "../lib/types";
@@ -89,11 +89,11 @@ export function WorkModeMenu({ value, onChange, disabled = false }: { value: Wor
   </div>;
 }
 
-export type ToolId = "image" | "artifact" | "sources" | "browser" | "research" | "judge" | "flow" | "graph" | "spaces" | "pulse" | "lab" | "code" | "store";
+export type ToolId = "image" | "artifact" | "sources" | "browser" | "temporary" | "research" | "judge" | "flow" | "graph" | "spaces" | "pulse" | "lab" | "code" | "store";
 interface Tool { id: ToolId; icon: React.ReactNode; name: string; desc: string; on: boolean }
 /** Mon Multiverse: todas las herramientas de Mon IA en un solo botón dentro del chat. */
-export function ToolsMenu({ available, sourcesOn, browseOn = false, extensions, onPick, onExtension }: {
-  available: Partial<Record<ToolId, boolean>>; sourcesOn: boolean; browseOn?: boolean; extensions: Extension[];
+export function ToolsMenu({ available, sourcesOn, browseOn = false, tempOn = false, canTemp = false, extensions, onPick, onExtension }: {
+  available: Partial<Record<ToolId, boolean>>; sourcesOn: boolean; browseOn?: boolean; tempOn?: boolean; canTemp?: boolean; extensions: Extension[];
   onPick: (id: ToolId) => void; onExtension: (e: Extension) => void;
 }) {
   const [open, setOpen] = useState(false); const ref = useRef<HTMLDivElement>(null);
@@ -108,6 +108,7 @@ export function ToolsMenu({ available, sourcesOn, browseOn = false, extensions, 
     { id: "artifact", icon: <Sparkles size={16}/>, name: "Crear app o juego", desc: "Un artefacto que funciona en el chat", on: !!available.artifact },
     { id: "sources", icon: <Globe size={16}/>, name: sourcesOn ? "Búsqueda con fuentes: activada" : "Buscar con fuentes", desc: "Mon busca en la web y cita sus fuentes", on: !!available.sources },
     { id: "browser", icon: <Compass size={16}/>, name: browseOn ? "Navegador: activado" : "Usar el navegador", desc: "Mon abre páginas, hace clic y te cuenta lo que vio", on: !!available.browser },
+    { id: "temporary", icon: <EyeOff size={16}/>, name: tempOn ? "Chat temporal: activado" : "Chat temporal", desc: "No se guarda en tu historial ni en tu memoria", on: canTemp },
     { id: "research", icon: <Search size={16}/>, name: "Investigar a fondo", desc: "Informe completo sobre un tema", on: true },
     { id: "judge", icon: <Scale size={16}/>, name: "Juez de ideas", desc: "Varios Mons opinan sobre tu idea", on: true },
     { id: "flow", icon: <Workflow size={16}/>, name: "Mon Flow", desc: "Correr o armar un flujo de pasos", on: !!available.flow },
@@ -119,10 +120,10 @@ export function ToolsMenu({ available, sourcesOn, browseOn = false, extensions, 
     { id: "store", icon: <LayoutGrid size={16}/>, name: "Tienda Mon", desc: "Extensiones, Monlearns y mods", on: !!available.store }
   ] as Tool[]).filter(t => t.on);
   return <div className="model-menu tools-menu" ref={ref}>
-    <button className={`tool${sourcesOn || browseOn ? " on" : ""}`} onClick={() => setOpen(o => !o)} aria-haspopup="menu" aria-expanded={open} title="Herramientas" aria-label="Herramientas"><Blocks size={18}/></button>
+    <button className={`tool${sourcesOn || browseOn || tempOn ? " on" : ""}`} onClick={() => setOpen(o => !o)} aria-haspopup="menu" aria-expanded={open} title="Herramientas" aria-label="Herramientas"><Blocks size={18}/></button>
     {open && <div className="model-pop tools-pop" role="menu">
       <div className="model-group-title">Herramientas</div>
-      {tools.map(t => <button key={t.id} role="menuitem" className={`model-opt${(t.id === "sources" && sourcesOn) || (t.id === "browser" && browseOn) ? " on" : ""}`} onClick={() => { onPick(t.id); setOpen(false); }}>
+      {tools.map(t => <button key={t.id} role="menuitem" className={`model-opt${(t.id === "sources" && sourcesOn) || (t.id === "browser" && browseOn) || (t.id === "temporary" && tempOn) ? " on" : ""}`} onClick={() => { onPick(t.id); setOpen(false); }}>
         {t.icon}<span className="mo-text"><b>{t.name}</b><small>{t.desc}</small></span></button>)}
       {extensions.length > 0 && <><div className="model-group-title">Tus extensiones</div>
         {extensions.map(e => <button key={e.id} role="menuitem" className="model-opt" onClick={() => { onExtension(e); setOpen(false); }}>

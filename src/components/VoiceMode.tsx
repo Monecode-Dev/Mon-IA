@@ -1,10 +1,10 @@
 // Modo voz: hablar con Mon IA como en una llamada. Escucha por el micrófono, deja de grabar sola cuando te callas,
 // responde en el chat (queda guardado) y lee la respuesta en voz alta mientras se escribe.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Captions, Check, Globe, MonitorUp, Mic, MicOff, MousePointer2, RefreshCw, SendHorizontal, Settings2, X } from "lucide-react";
+import { Camera, Captions, Check, Globe, MonitorUp, Mic, MicOff, MousePointer2, RefreshCw, SendHorizontal, Settings2, X } from "lucide-react";
 import type { ChatMessage } from "../lib/types";
 import { micError, startDictation, voiceSupported, type DictationSession } from "../lib/voice";
-import { canShareScreen, screenError, startScreen, type ScreenSession } from "../lib/screenShare";
+import { CAMERA_LABEL, cameraError, canShareScreen, canUseCamera, screenError, startCamera, startScreen, type ScreenSession } from "../lib/screenShare";
 import { cloudAudio, readVoice, sentences, speakable, spanishVoices, type VoiceSettings as VS } from "../lib/voiceMode";
 import VoiceSettings from "./VoiceSettings";
 import { chromeRiskOf, describeAction, describeChromeAction, parseActions, parseChromeActions, parseConfirm, parsePointers, riskOf, type ChromeDiveAction, type DiveAction } from "../lib/divePointer";
@@ -167,7 +167,7 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
       const shared = screenRef.current;
       if (shared) {
         const image = await shared.frame().catch(() => null);
-        if (image) return await send(`🖥️ ${text}`, image);
+        if (image) return await send(`${shared.label === CAMERA_LABEL ? "📷" : "🖥️"} ${text}`, image);
       }
       return await send(text);
     } catch (e) {
@@ -384,11 +384,19 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
 
   async function toggleDive() {
     if (chromeRef.current) { setError("Detén Mon Chrome antes de compartir la pantalla completa."); return; }
-    if (screen) { screen.stop(); return; }
+    if (screen) { const wasCam = screen.label === CAMERA_LABEL; screen.stop(); if (!wasCam) return; }
     if (!canShareScreen()) { setDiveHelp(true); return; }
     setDiveHelp(false); setError("");
     try { setScreen(await startScreen(() => setScreen(null))); }
     catch (e) { setError(screenError(e)); }
+  }
+  // Cámara (como Gemini Live): Mon IA ve lo que apuntas cuando le hablas. Usa el mismo lugar que compartir pantalla.
+  async function toggleCamera() {
+    if (chromeRef.current || controlRef.current) { setError("Detén Mon Chrome o el control antes de usar la cámara."); return; }
+    if (screen) { const wasCam = screen.label === CAMERA_LABEL; screen.stop(); if (wasCam) return; }
+    setError("");
+    try { setScreen(await startCamera(() => setScreen(null))); }
+    catch (e) { setError(cameraError(e)); }
   }
   function tapOrb() {
     if (phase === "speaking") { stopSpeaking(); awaiting.current = false; void listen(); return; }
@@ -405,9 +413,10 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
   return <div className="voice-mode" role="dialog" aria-label="Modo voz con Mon IA">
     <div className="vm-top">
       <button className="vm-round" onClick={() => setShowSettings(s => !s)} aria-label="Ajustes de voz"><Settings2 size={20}/></button>
-      <span className="vm-title">{chromeControl ? "Mon Chrome · navegador" : control ? "Mon Dive · con control" : screen ? "Mon Dive · viendo tu pantalla" : "Mon IA · modo voz"}</span>
+      <span className="vm-title">{chromeControl ? "Mon Chrome · navegador" : control ? "Mon Dive · con control" : screen ? (screen.label === CAMERA_LABEL ? "Mon IA · viendo tu cámara" : "Mon Dive · viendo tu pantalla") : "Mon IA · modo voz"}</span>
       <button className={`vm-round${chromeControl || chromeOpen ? " on" : " hide-touch"}`} onClick={() => void toggleChrome()} disabled={chromeBusy && !chromeControl} aria-label={chromeControl ? "Detener Mon Chrome" : "Abrir Mon Chrome"} title={chromeControl ? "Detener el control de la pestaña" : "Mon Chrome: controlar una pestaña web"}><Globe size={20}/></button>
-      {(screen || canShareScreen()) && <button className={`vm-round${screen ? " on" : ""}`} onClick={() => void toggleDive()} aria-label={screen ? "Dejar de compartir pantalla" : "Mon Dive: compartir pantalla"} title={screen ? "Dejar de compartir pantalla" : "Mon Dive: que Mon IA vea tu pantalla"}><MonitorUp size={20}/></button>}
+      {canUseCamera() && <button className={`vm-round${screen?.label === CAMERA_LABEL ? " on" : ""}`} onClick={() => void toggleCamera()} aria-label={screen?.label === CAMERA_LABEL ? "Apagar la cámara" : "Mostrarle a Mon IA con la cámara"} title={screen?.label === CAMERA_LABEL ? "Apagar la cámara" : "Cámara: que Mon IA vea lo que le muestras"}><Camera size={20}/></button>}
+      {(screen || canShareScreen()) && <button className={`vm-round${screen && screen.label !== CAMERA_LABEL ? " on" : ""}`} onClick={() => void toggleDive()} aria-label={screen ? "Dejar de compartir pantalla" : "Mon Dive: compartir pantalla"} title={screen ? "Dejar de compartir pantalla" : "Mon Dive: que Mon IA vea tu pantalla"}><MonitorUp size={20}/></button>}
       <button className={`vm-round${control ? " on" : " hide-touch"}`} onClick={() => void toggleControl()} disabled={ctlBusy && !control} aria-label={control ? "Parar el control del equipo" : "Dar control del ratón y teclado a Mon IA"} title={control ? "Parar el control" : "Mon Dive con control (MonLocal en Windows)"}><MousePointer2 size={20}/></button>
       <button className={`vm-round${settings.subtitles ? " on" : ""}`} aria-label="Subtítulos" onClick={() => { const n = { ...settings, subtitles: !settings.subtitles }; setSettings(n); localStorage.setItem("mon-voice", JSON.stringify(n)); }}><Captions size={20}/></button>
     </div>

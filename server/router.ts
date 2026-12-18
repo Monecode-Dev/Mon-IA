@@ -5,6 +5,17 @@ export interface QuotaLimits {
   rpm?: number | null; // solicitudes por minuto
   rpd?: number | null; // solicitudes por día
   tpd?: number | null; // tokens por día
+  rpmo?: number | null; // solicitudes por mes (planes gratis que se renuevan cada mes)
+}
+
+/**
+ * Margen de seguridad: Mon IA se detiene al 90 % de cada límite declarado (por minuto, día y mes) y pasa al respaldo.
+ * Así el proveedor nunca llega a su tope real y no bloquea la cuenta (lo que pasó con SambaNova y Mistral).
+ */
+export const SAFETY_RATIO = 0.9;
+export function safeCap(limit: number | null | undefined): number | null {
+  if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) return null;
+  return Math.max(1, Math.floor(limit * SAFETY_RATIO));
 }
 
 export interface ProviderConfig {
@@ -24,6 +35,18 @@ export interface ProviderConfig {
   billingKeyFp?: string | null;
   /** Última vez que se probó un proveedor bloqueado por cobro. */
   billingCheckAtMs?: number | null;
+  /** Límites propios de un modelo (clave: cooldownKey(modelId)); si no hay, se usan los del proveedor. */
+  modelLimits?: Record<string, QuotaLimits> | null;
+  /** Solo estos modelos son gratis en este proveedor (p. ej. los «Flash» de Z.ai). Vacío = sin lista. */
+  freeModels?: string[] | null;
+  /** El cupo es de toda la cuenta (todos los modelos juntos), no de cada modelo. */
+  pooledQuota?: boolean;
+}
+
+/** Límites que se aplican a un modelo: los suyos si el administrador (o la autoconfiguración) los puso; si no, los del proveedor. */
+export function limitsFor(p: ProviderConfig, modelId: string): QuotaLimits {
+  const own = p.modelLimits?.[cooldownKey(modelId)];
+  return own && hasAnyLimit(own) ? own : p.limits;
 }
 
 /** Cada cuánto se vuelve a probar un proveedor bloqueado por cobro (402), por si ya se pagó o se cambió la clave. */
@@ -87,11 +110,13 @@ export interface Usage {
   requests: number;
   tokens: number;
   minuteRequests: number;
+  /** Solicitudes de este mes (solo se cuentan si hay límite mensual). */
+  monthRequests?: number;
 }
 
 export type Rejection =
   | "disabled" | "no_confirmado" | "requiere_facturacion" | "bloqueado_facturacion"
-  | "sin_limites" | "cooldown" | "limite_dia_usuario" | "limite_mes_usuario" | "limite_rpm" | "limite_rpd" | "limite_tpd" | "modelo_no_gratuito";
+  | "sin_limites" | "cooldown" | "limite_dia_usuario" | "limite_mes_usuario" | "limite_rpm" | "limite_rpd" | "limite_tpd" | "limite_rpmo" | "modelo_no_gratuito";
 
 export interface Decision {
   ok: boolean;
@@ -100,7 +125,7 @@ export interface Decision {
 }
 
 export function hasAnyLimit(l: QuotaLimits): boolean {
-  return [l.rpm, l.rpd, l.tpd].some(v => typeof v === "number" && v > 0);
+  return [l.rpm, l.rpd, l.tpd, l.rpmo].some(v => typeof v === "number" && v > 0);
 }
 
 /** OpenRouter: solo modelos con sufijo ":free". */
@@ -119,15 +144,19 @@ export function evaluateRoute(p: ProviderConfig, route: Route, usage: Usage, now
   if (p.requiresBilling) return { ok: false, reason: "requiere_facturacion" };
   if (!p.freeTierConfirmed) return { ok: false, reason: "no_confirmado" };
   if (p.id === "openrouter" && !isOpenRouterFreeModel(route.modelId)) return { ok: false, reason: "modelo_no_gratuito" };
+  if (p.freeModels?.length && !p.freeModels.includes(route.modelId)) return { ok: false, reason: "modelo_no_gratuito" };
+  const limits = limitsFor(p, route.modelId);
   // Sin límites declarados no podemos garantizar que respetamos la cuota: no se usa.
-  if (!hasAnyLimit(p.limits)) return { ok: false, reason: "sin_limites" };
+  if (!hasAnyLimit(limits)) return { ok: false, reason: "sin_limites" };
   if (p.cooldownUntilMs && p.cooldownUntilMs > nowMs) return { ok: false, reason: "cooldown", retryAtMs: p.cooldownUntilMs };
   const modelPause = p.modelCooldowns?.[cooldownKey(route.modelId)];
   if (typeof modelPause === "number" && modelPause > nowMs) return { ok: false, reason: "cooldown", retryAtMs: modelPause };
-  const { rpm, rpd, tpd } = p.limits;
+  // Se para al 90 % de cada límite (safeCap): el respaldo responde antes de que el proveedor diga «se acabó».
+  const rpm = safeCap(limits.rpm), rpd = safeCap(limits.rpd), tpd = safeCap(limits.tpd), rpmo = safeCap(limits.rpmo);
   if (rpm && usage.minuteRequests >= rpm) return { ok: false, reason: "limite_rpm", retryAtMs: (Math.floor(nowMs / 60000) + 1) * 60000 };
   if (rpd && usage.requests >= rpd) return { ok: false, reason: "limite_rpd", retryAtMs: nextUtcMidnight(nowMs) };
   if (tpd && usage.tokens >= tpd) return { ok: false, reason: "limite_tpd", retryAtMs: nextUtcMidnight(nowMs) };
+  if (rpmo && (usage.monthRequests ?? 0) >= rpmo) return { ok: false, reason: "limite_rpmo", retryAtMs: nextUtcMonth(nowMs) };
   return { ok: true };
 }
 
@@ -139,6 +168,11 @@ export function classifyHttpError(status: number): ErrorClass {
   if (status === 429) return "quota";
   if (status === 408 || status >= 500) return "retryable";
   return "fatal";
+}
+
+export function nextUtcMonth(nowMs: number): number {
+  const d = new Date(nowMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
 }
 
 export function dayKey(nowMs: number): string {

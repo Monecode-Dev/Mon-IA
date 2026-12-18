@@ -1857,3 +1857,9 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .mb-foot{margin:0}.mb-err{margin:0}.mb-mini-status{padding:6px 12px 8px}
 @media (max-width:700px){.mon-browser{right:8px;left:8px;bottom:calc(8px + env(safe-area-inset-bottom));width:auto;max-height:82dvh}}
 .engine-list{list-style:none;margin:6px 0 8px;padding:0;display:flex;flex-direction:column;gap:4px}.engine-list li{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+/* Configurar todo por mí (panel) */
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.auto-config{border:1px solid color-mix(in srgb,var(--accent,#8b5cf6) 35%,transparent)}
+.auto-config b svg{vertical-align:-2px;margin-right:4px}
+.auto-config-lines{margin:6px 0 0;padding-left:18px;display:grid;gap:3px}

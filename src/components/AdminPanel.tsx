@@ -1,3 +1,4 @@
+import AutoConfigBar from "./admin/AutoConfigBar";
 import { useCallback, useEffect, useState } from "react";
 import { collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, Timestamp } from "firebase/firestore";
 import { Gamepad2, X } from "lucide-react";
@@ -78,6 +79,7 @@ function Providers() {
     finally { setSeeding(false); }
   }
   return <div>
+    <AutoConfigBar zone="providers"/>
     <div className="notice">Regla de oro: Mon IA solo usa un proveedor si <b>tú</b> confirmas que su nivel es gratuito (sin facturación) y declaras sus límites reales, copiados de la consola del proveedor. Sin eso, el enrutador lo ignora. Para Gemini y Mistral, verifica que la clave no active facturación.</div>
     <div className="row"><button className="secondary small" disabled={seeding} onClick={() => void seed()}>{seeding ? "Actualizando…" : "Actualizar catálogo de proveedores"}</button></div>
     {!items.length && <div className="empty-state tiny-pad"><p>No hay proveedores creados todavía.</p></div>}
@@ -90,7 +92,7 @@ function ProviderCard({ p }: { p: ProviderDoc }) {
   const [f, setF] = useState(p); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => setF(p), [p]);
   const num = (v: string) => (v === "" ? undefined : Math.max(0, Number(v) || 0));
-  const hasLimit = Boolean(f.limits.rpm || f.limits.rpd || f.limits.tpd);
+  const hasLimit = Boolean(f.limits.rpm || f.limits.rpd || f.limits.tpd || f.limits.rpmo);
   const canEnable = f.freeTierConfirmed && !f.requiresBilling && hasLimit && f.status !== "disabled_billing";
 
   async function save() {
@@ -118,10 +120,11 @@ function ProviderCard({ p }: { p: ProviderDoc }) {
     {p.status === "disabled_billing" && <div className="notice"><div className="tiny">Este proveedor pidió pago (HTTP 402). Mon IA lo vuelve a probar sola cada 30 minutos y en cuanto guardas una clave nueva; si responde, se activa de nuevo sin que hagas nada. Si nunca quieres usarlo, marca «exige activar facturación».</div></div>}
     {p.lastError && <div className="notice"><div className="tiny">Último error ({new Date(p.lastError.atMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}): {p.lastError.status ? `HTTP ${p.lastError.status}` : "sin conexión"} con <code>{p.lastError.modelId}</code> — {p.lastError.status === 401 || p.lastError.status === 403 ? "la clave no es válida o no tiene permiso." : p.lastError.status === 404 ? "ese modelo ya no existe en el proveedor: vuelve a «Verificar» y cambia la asignación." : p.lastError.status === 429 ? "límite gratuito alcanzado; se reintenta solo." : p.lastError.status >= 500 ? "el proveedor tuvo una falla temporal." : p.lastError.message}</div></div>}
     <label className="field">URL base (https)<input value={f.baseUrl} onChange={e => setF({ ...f, baseUrl: e.target.value })}/></label>
-    <div className="grid3">
-      {(["rpm", "rpd", "tpd"] as const).map(k => <label className="field" key={k}>{k === "rpm" ? "Solicitudes/min" : k === "rpd" ? "Solicitudes/día" : "Tokens/día"}
+    <div className="grid4">
+      {(["rpm", "rpd", "tpd", "rpmo"] as const).map(k => <label className="field" key={k}>{k === "rpm" ? "Solicitudes/min" : k === "rpd" ? "Solicitudes/día" : k === "tpd" ? "Tokens/día" : "Solicitudes/mes"}
         <input type="number" min={0} value={f.limits[k] ?? ""} onChange={e => setF({ ...f, limits: { ...f.limits, [k]: num(e.target.value) } })}/></label>)}
     </div>
+    <small className="muted tiny">Mon IA se detiene al 90 % de cada límite y pasa al respaldo, para no llegar nunca al tope del proveedor.{p.pooledQuota ? " El límite es de toda la cuenta (todos sus modelos juntos)." : " El límite cuenta por cada modelo."}{p.freeModels?.length ? ` Solo usa sus modelos gratis: ${p.freeModels.join(", ")}.` : ""}</small>
     <label className="field">Nota del límite gratuito (de dónde lo sacaste)<textarea rows={2} value={f.freeLimitNote} onChange={e => setF({ ...f, freeLimitNote: e.target.value })}/></label>
     <label className="field">Restricciones (uso comercial, terceros, datos, regiones)<textarea rows={2} value={f.restrictions} onChange={e => setF({ ...f, restrictions: e.target.value })}/></label>
     <label className="check"><input type="checkbox" checked={f.freeTierConfirmed} onChange={e => setF({ ...f, freeTierConfirmed: e.target.checked })}/> Confirmo que este uso es gratuito, sin tarjeta ni facturación, y que sus condiciones permiten ofrecerlo a terceros</label>
@@ -141,6 +144,7 @@ function ModelMap() {
   }
   return <div>
     <CustomModelsAdmin/>
+    <AutoConfigBar zone="models" canUndo/>
     <div className="notice">Cada nombre Mon-* es comercial: aquí lo conectas a modelos reales. Solo puedes elegir identificadores que el proveedor devolvió al «Verificar». Marca «Visión probada» únicamente después de comprobar que ese modelo realmente acepta imágenes; las solicitudes con imágenes solo se envían a rutas marcadas. El orden es el de prioridad: la primera fila es el modelo <b>principal</b> y las siguientes son sus <b>respaldos</b>. Si el principal está saturado, llega a su límite o tarda más de 20 s en empezar, Mon IA pasa solo al respaldo sin mostrar error, y ese modelo queda en pausa unos segundos para que las siguientes personas vayan directo al respaldo.</div>
     {ALL_MODELS.map(m => <div className="panel" key={m}><h3>{m}</h3>
       {(routes[m] ?? []).map((r, i) => <div className="row" key={i}>

@@ -18,8 +18,29 @@ export function screenError(e: unknown): string {
   return (e as Error)?.message || "No se pudo compartir la pantalla.";
 }
 
+/** Cámara (como en Gemini Live): funciona también en el teléfono. Usa la cámara trasera si la hay. */
+export function canUseCamera(): boolean {
+  return typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+}
+export const CAMERA_LABEL = "Cámara";
+export function cameraError(e: unknown): string {
+  const n = (e as { name?: string })?.name ?? "";
+  if (/NotAllowed|Permission/i.test(n)) return "No diste permiso para usar la cámara. Actívalo en el candado de la barra de direcciones y vuelve a pulsar.";
+  if (/NotFound|Overconstrained/i.test(n)) return "No se encontró una cámara en este equipo.";
+  if (/NotReadable/i.test(n)) return "Otra app está usando la cámara. Ciérrala y vuelve a intentarlo.";
+  return (e as Error)?.message || "No se pudo abrir la cámara.";
+}
+export async function startCamera(onEnded: () => void): Promise<ScreenSession> {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  return fromStream(stream, CAMERA_LABEL, onEnded);
+}
+
 export async function startScreen(onEnded: () => void): Promise<ScreenSession> {
   const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
+  return fromStream(stream, "", onEnded);
+}
+
+async function fromStream(stream: MediaStream, fixedLabel: string, onEnded: () => void): Promise<ScreenSession> {
   const track = stream.getVideoTracks()[0];
   const video = document.createElement("video");
   video.muted = true; video.playsInline = true; video.srcObject = stream;
@@ -28,7 +49,7 @@ export async function startScreen(onEnded: () => void): Promise<ScreenSession> {
   const stop = () => { if (ended) return; ended = true; stream.getTracks().forEach(t => t.stop()); video.srcObject = null; onEnded(); };
   track.addEventListener("ended", stop);
   return {
-    label: track.label || "Pantalla", stream,
+    label: fixedLabel || track.label || "Pantalla", stream,
     stop,
     async frame() {
       if (ended || !video.videoWidth) return null;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, EyeOff, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { enterSends } from "../lib/device";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
@@ -94,6 +94,7 @@ interface Props {
   /** Grandes sistemas: permisos, trabajo en segundo plano, búsqueda con fuentes, Mon Ligero y abrir otros apartados. */
   features?: Features; working?: ChatMeta["working"]; onStopBackground?: () => void;
   sourcesOn?: boolean; setSourcesOn?: (on: boolean) => void; lite?: boolean; onOpenTab?: (tab: string) => void;
+  /** Chat temporal: no se guarda en el historial ni en la memoria; se borra al salir. */ tempOn?: boolean; setTempOn?: (on: boolean) => void;
   /** Abre el modo voz (hablar con Mon IA por micrófono). */
   onVoice?: () => void;
   /** Agente central integrado al chat: solo app, herramientas o selección automática. */
@@ -310,6 +311,7 @@ export default function ChatView(p: Props) {
     if (id === "artifact") { setText(t => t || "Crea una app de un solo archivo que "); setTimeout(() => inputRef.current?.focus(), 0); return; }
     if (id === "sources") { if (needLogin()) return; p.setSourcesOn?.(!p.sourcesOn); setToast({ text: p.sourcesOn ? "Búsqueda con fuentes apagada." : "Tu próximo mensaje buscará en la web y citará sus fuentes." }); return; }
     if (id === "browser") { if (needLogin()) return; setBrowseNext(!browser.next); setToast({ text: browser.next ? "Navegador apagado para tu próximo mensaje." : "Tu próximo mensaje usará el navegador de Mon: abrirá páginas y te contará lo que vio." }); return; }
+    if (id === "temporary") { if (needLogin()) return; p.setTempOn?.(!p.tempOn); setToast({ text: p.tempOn ? "Chat temporal apagado: tus próximas conversaciones se guardan." : "Chat temporal: no se guarda en tu historial ni en tu memoria, y se borra al salir." }); return; }
     if (id === "research") { setText("/investigar "); setTimeout(() => inputRef.current?.focus(), 0); return; }
     if (id === "judge") { setText("/judge "); setTimeout(() => inputRef.current?.focus(), 0); return; }
     const tabs: Partial<Record<ToolId, string>> = { flow: "flow", graph: "flow", spaces: "spaces", pulse: "pulse", lab: "lab", code: "code", store: "store" };
@@ -347,9 +349,10 @@ export default function ChatView(p: Props) {
         {!p.localMode && <button className="tool desk-only" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
         {!p.localMode && <WorkModeMenu value={p.workMode} onChange={p.setWorkMode}/>}
         {!p.localMode && p.projectContext && p.signedIn && <button className="tool project-memory-trigger" onClick={() => setProjectMemoryOpen(true)} aria-label={`Memoria del proyecto ${p.projectContext.name}`} title={`Memoria de ${p.projectContext.name}`}><Brain size={17}/></button>}
-        {!p.localMode && can("multiverse") && <ToolsMenu sourcesOn={!!p.sourcesOn} browseOn={browser.next} extensions={can("extensions") ? ext.mine : []}
+        {!p.localMode && can("multiverse") && <ToolsMenu sourcesOn={!!p.sourcesOn} browseOn={browser.next} tempOn={!!p.tempOn} canTemp={!!p.setTempOn && !p.agent} extensions={can("extensions") ? ext.mine : []}
           available={{ artifact: can("artifacts"), sources: can("sources"), browser: p.signedIn && !p.guest, flow: can("flow"), graph: can("graph"), spaces: can("spaces"), pulse: can("pulse"), lab: can("openLab"), store: can("extensions") }}
           onPick={pickTool} onExtension={e => { if (e.kind === "panel") setPanelExt(e); else { setText(`/${e.command} `); setTimeout(() => inputRef.current?.focus(), 0); } }}/>}
+        {p.tempOn && !p.localMode && <span className="sources-on temp-on" title="No se guarda en tu historial ni en tu memoria; se borra al salir"><EyeOff size={11}/> Temporal <button className="ghost small" onClick={() => p.setTempOn?.(false)} aria-label="Salir del chat temporal"><X size={11}/></button></span>}
         {p.sourcesOn && !p.localMode && <span className="sources-on" title="Tu próximo mensaje buscará en la web con fuentes">Con fuentes <button className="ghost small" onClick={() => p.setSourcesOn?.(false)} aria-label="Quitar búsqueda con fuentes"><X size={11}/></button></span>}
         {browser.next && !p.localMode && <span className="sources-on" title="Tu próximo mensaje usará el navegador de Mon">Con navegador <button className="ghost small" onClick={() => setBrowseNext(false)} aria-label="Quitar el navegador"><X size={11}/></button></span>}
         {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}

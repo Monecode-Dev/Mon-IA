@@ -5,6 +5,7 @@ import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { BarChart3, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { db } from "../../lib/firebase";
 import ErrorCard from "../ErrorCard";
+import AutoConfigBar from "./AutoConfigBar";
 import { COSTLY, FEATURE_HELP, FEATURE_IDS, FEATURE_LABEL, mergeFeatures, planLabel, sys, type Extension, type Features, type PlanName, type PlatformStats } from "../../lib/systems";
 
 export default function PlatformAdmin() {
@@ -32,6 +33,7 @@ export default function PlatformAdmin() {
   return <div className="platform-admin">
     <div className="row between"><h3><BarChart3 size={16}/> Plataforma</h3><button className="primary small" disabled={!dirty} onClick={() => void save()}><Save size={14}/> Guardar</button></div>
     <ErrorCard error={error} onClose={() => setError(null)} compact/>
+    <AutoConfigBar zone="platform" canUndo onDone={() => { if (db) void getDoc(doc(db, "config", "public")).then(s => { setF(mergeFeatures(s.data()?.features)); setDirty(false); }).catch(setError); }}/>
     {msg && <p className="muted tiny">{msg}</p>}
     <div className="panel"><div className="row between"><b>Estadísticas</b><button className="ghost small" onClick={loadStats}><RefreshCw size={13}/> Actualizar</button></div>
       {!stats ? <p className="muted">Cargando…</p> : <>

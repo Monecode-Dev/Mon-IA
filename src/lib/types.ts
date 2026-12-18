@@ -16,7 +16,8 @@ export interface Attachment { name: string; url: string; type: string; size: num
 export interface Takeover { by: string; sinceMs: number; heartbeatMs: number }
 export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string; duetChannelId?: string; duetChannelName?: string; /** Monlearns activos en la conversación. */ learns?: string[];
   /** Mon Background: la IA sigue escribiendo en el servidor (aunque se cierre la pestaña). */ working?: { since: number; atMs: number; status: string; text: string }; stopReq?: number;
-  /** Rutina de Mon Duet: hay una respuesta nueva sin leer. */ routineId?: string; routineUnread?: boolean }
+  /** Rutina de Mon Duet: hay una respuesta nueva sin leer. */ routineId?: string; routineUnread?: boolean;
+  /** Chat temporal: no sale en el historial, no usa la memoria y se borra al salir. */ temporary?: boolean }
 export interface ChatMessage {
   id: string; role: "user" | "assistant"; content: string;
   provider?: string; model?: string; partial?: boolean;
@@ -69,7 +70,9 @@ export interface ManualPaymentRequest {
 }
 export interface ProviderDoc {
   id: string; name: string; baseUrl: string; capability: string; enabled: boolean; freeTierConfirmed: boolean;
-  requiresBilling: boolean; limits: { rpm?: number; rpd?: number; tpd?: number }; status: string; models: string[];
+  requiresBilling: boolean; limits: { rpm?: number; rpd?: number; tpd?: number; rpmo?: number }; status: string; models: string[];
+  /** Solo estos modelos son gratis (p. ej. los Flash de Z.ai); el cupo puede ser de toda la cuenta (pooledQuota). */
+  freeModels?: string[]; pooledQuota?: boolean; modelLimits?: Record<string, { rpm?: number; rpd?: number; tpd?: number; rpmo?: number }>;
   restrictions: string; freeLimitNote: string; lastFreeTermsCheckAt?: Timestamp | null; lastModelCheckAt?: Timestamp | null; cooldownUntilMs?: number | null; modelCooldowns?: Record<string, number> | null;
   lastError?: { status: number; modelId: string; atMs: number; message: string } | null;
 }

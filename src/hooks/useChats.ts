@@ -33,7 +33,7 @@ function localAlias(mode: AiMode): string {
   return mode === "phone" ? (phoneModelById(readPhoneModel())?.name ?? "Modelo del teléfono") : (readLocalAlias() || "Modelo local");
 }
 
-export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean; emojis?: boolean; workMode?: "app" | "tools" | "auto"; projectId?: string } = {}) {
+export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean; emojis?: boolean; workMode?: "app" | "tools" | "auto"; projectId?: string; temporary?: boolean } = {}) {
   /** Computadora (Ollama) y teléfono (en el navegador) guardan las conversaciones solo en este dispositivo. */
   const isLocal = aiMode === "computer" || aiMode === "phone";
   const [chats, setChats] = useState<ChatMeta[]>([]);
@@ -77,6 +77,15 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     const q = query(collection(db, "users", uid, "chats"), orderBy("updatedAt", "desc"));
     return onSnapshot(q, s => setChats(s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<ChatMeta, "id">) }))), () => setError("No se pudo cargar el historial."));
   }, [uid, aiMode]);
+
+  // Chat temporal: al salir de él (otra conversación, chat nuevo o cerrar Mon IA) se borra. Los que quedaron de antes se borran al abrir.
+  const tempSeen = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (isLocal || !uid) return;
+    for (const c of chats) if (c.temporary && c.id !== activeId && !tempSeen.current.has(c.id) && c.id !== liveId.current) {
+      tempSeen.current.add(c.id); void call.deleteChat(c.id).catch(() => tempSeen.current.delete(c.id));
+    }
+  }, [chats, activeId, uid, isLocal]);
 
   useEffect(() => {
     if (isLocal) {
@@ -151,7 +160,7 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     }
     if (activeId && !forceNew) return Boolean(await run({ action: "send", chatId: activeId, text, image, model, effort }));
     const id = newId(); setActiveId(id);
-    const ok = await run({ action: "send", chatId: id, newChat: true, text, image, model, effort, agentId });
+    const ok = await run({ action: "send", chatId: id, newChat: true, text, image, model, effort, agentId, ...(extraRef.current.temporary && !agentId ? { temporary: true } : {}) });
     if (!ok) setActiveId(null);
     return Boolean(ok);
   }, [uid, sending, activeId, model, effort, agentId, run, ensureUser, aiMode, localChats, saveLocal]);
