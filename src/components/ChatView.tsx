@@ -22,6 +22,7 @@ import InteractionCard, { findInteractions } from "./InteractionCard";
 import Attachments from "./Attachments";
 import VoiceButton from "./VoiceButton";
 import DuetBoard from "./DuetBoard";
+import { MinimonJobsChip } from "./Minimons";
 import UsageOrb from "./UsageOrb";
 
 /** Pantallas de teléfono: textos de ejemplo más cortos para que no se corten. */
@@ -426,6 +427,7 @@ export default function ChatView(p: Props) {
           {m.role === "assistant" && m.duetChanges && <DuetChanges c={m.duetChanges}/>}
           {m.role === "assistant" && m.memoryChanges && <MemoryChip changes={m.memoryChanges} onUndo={async id => { await sys.memory("delete", { id }); }}/>}
           {m.role === "assistant" && m.routinesAdded?.length ? <RoutinesChip items={m.routinesAdded}/> : null}
+          {m.role === "assistant" && isDuet && m.minimonJobs?.length ? <MinimonJobsChip uid={p.uid} items={m.minimonJobs}/> : null}
           {m.role === "assistant" && m.sources?.length ? <SourcesList sources={m.sources}/> : null}
           {m.role === "assistant" && m.steps?.length ? <StepsTrail steps={m.steps}/> : null}
           {m.role === "assistant" && m.connectorActions?.length && p.chatId ? <ConnectorCards chatId={p.chatId} messageId={m.id} actions={m.connectorActions}/> : null}

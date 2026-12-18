@@ -4,6 +4,7 @@ import { AlarmClock, Brain, Check, CircleAlert, Hash, ListTodo, Pencil, Plus, Re
 import { REPEAT_TEXT, dayLoad, duetAction, fmtDue, isToday, setDuetChannel, tomorrowNine, useDuetChannel, useDuetState } from "../lib/duetBoard";
 import type { DuetChannel, DuetRepeat, DuetTask } from "../lib/types";
 import DuetRoutines from "./DuetRoutines";
+import Minimons from "./Minimons";
 
 const LOAD_TEXT = { libre: "Día libre", ligero: "Día ligero", normal: "Día normal", cargado: "Día cargado" } as const;
 const CHANNEL_EMOJIS = ["💬", "📁", "🎯", "📚", "💼", "🏠", "✈️", "🎨", "💡", "🏛️"];
@@ -87,6 +88,7 @@ export default function DuetBoard({ uid, refreshKey, onSend, disabled }: { uid: 
       <CircleAlert size={16}/><span>{hello.text}</span>
       <button className="primary small" disabled={disabled} onClick={() => onSend(hello.prompt)}>Organizar con Duet</button>
     </div>}
+    <Minimons uid={uid} onSend={onSend} disabled={disabled}/>
     <div className="duet-cols">
       <section className="duet-card">
         <header><ListTodo size={16}/><b>Pendientes{ch ? ` de ${ch.name}` : ""}</b><span className={`duet-load ${load.level}`} title="Según tus pendientes de hoy y los vencidos">{LOAD_TEXT[load.level]}</span></header>

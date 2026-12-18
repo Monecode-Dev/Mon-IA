@@ -1758,3 +1758,79 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .pics-refs .attach-preview img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
 .pics-refs p { flex-basis: 100%; margin: 0; }
 .pics-aspect { margin: 4px 0 8px; flex-wrap: wrap; }
+/* ── Mínimons (conejitos ayudantes de Mon Duet) ── */
+.minimons{gap:10px}
+.minimons header .mm-badge{font-size:11.5px;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,#7c5cff 18%,var(--panel));color:var(--text)}
+.mm-team{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:thin}
+.mm-member{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:78px;padding:8px 6px 6px;border-radius:14px;border:1px solid var(--line);background:var(--input);color:var(--text);cursor:pointer;transition:border-color .15s,transform .15s,background .15s}
+.mm-member:hover{transform:translateY(-1px)}
+.mm-member.on{border-color:#7c5cff;background:color-mix(in srgb,#7c5cff 12%,var(--panel));box-shadow:0 0 0 2px color-mix(in srgb,#7c5cff 25%,transparent)}
+.mm-member b{font-size:12.5px}.mm-member small{font-size:10.5px;color:var(--muted);white-space:nowrap}
+.mm-member.auto .mm-auto{display:grid;place-items:center;width:44px;height:51px;font-size:26px;color:#7c5cff}
+.mm-ask{display:flex;flex-direction:column;gap:6px}
+.mm-ask textarea{resize:vertical;min-height:52px;width:100%;box-sizing:border-box;font:inherit}
+.mm-ask .row,.mm-job-body .row,.mm-fields .row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mm-ask .row small{flex:1;min-width:160px}
+.mm-job-body .row input{flex:1;min-width:150px}
+.mm-note{display:flex;gap:6px;align-items:center}
+.mm-jobs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.mm-job{border:1px solid var(--line);border-radius:12px;background:var(--input);overflow:hidden}
+.mm-job.s-ready{border-color:color-mix(in srgb,#34d399 55%,var(--line))}
+.mm-job.s-needs{border-color:color-mix(in srgb,#ffb020 60%,var(--line))}
+.mm-job-head{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer}
+.mm-job-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;font-size:13px}
+.mm-job-text small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mm-status{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--muted) 18%,transparent);white-space:nowrap}
+.mm-status.s-working,.mm-status.s-queued{background:color-mix(in srgb,#7c5cff 20%,transparent)}
+.mm-status.s-ready{background:color-mix(in srgb,#34d399 25%,transparent)}
+.mm-status.s-needs{background:color-mix(in srgb,#ffb020 28%,transparent)}
+.mm-status.s-failed{background:color-mix(in srgb,#ff5a5f 22%,transparent)}
+.mm-group-ic{display:grid;place-items:center;width:28px;height:32px;color:#7c5cff}
+.mm-job-body{padding:0 12px 10px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.mm-result{max-height:420px;overflow:auto;padding:8px 10px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
+.mm-q{padding:8px 10px;border-radius:10px;background:color-mix(in srgb,#ffb020 10%,var(--panel))}
+.mm-q p{margin:0 0 6px}
+.mm-kids{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.mm-kids li{display:flex;align-items:center;gap:6px;font-size:12.5px}.mm-kids li>span:nth-child(2){flex:1}
+.mm-working{display:flex;align-items:center;gap:6px}
+.linkish.danger,.ghost.danger{color:#ff5a5f}
+.mm-chip{display:flex;flex-direction:column;gap:4px;margin-top:8px;padding:8px 10px;border-radius:12px;border:1px dashed color-mix(in srgb,#7c5cff 45%,var(--line));background:color-mix(in srgb,#7c5cff 6%,var(--panel));font-size:12.5px}
+.mm-chip-row{display:flex;align-items:center;gap:8px}.mm-chip-row>span:nth-child(2){flex:1;min-width:0}
+.mm-editor{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--input);display:flex;flex-direction:column;gap:10px}
+.mm-editor-tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.mm-editor-tabs .spacer,.mm-fields .spacer{flex:1}
+.mm-editor-body{display:flex;gap:14px;flex-wrap:wrap}
+.mm-preview{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:110px}
+.mm-fields{flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px}
+.mm-fields label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted)}
+.mm-fields textarea{resize:vertical;font:inherit}
+.mm-furs{display:flex;gap:6px;flex-wrap:wrap}
+.mm-furs button{width:26px;height:26px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0}
+.mm-furs button.on{border-color:#7c5cff;box-shadow:0 0 0 2px color-mix(in srgb,#7c5cff 35%,transparent)}
+.routine-presets{display:flex;gap:6px;flex-wrap:wrap}
+/* Animaciones de los conejitos */
+.minimon{overflow:visible;display:block}
+.minimon .mm-body{transform-box:fill-box;transform-origin:50% 100%;animation:mm-bob 3.2s ease-in-out infinite;animation-delay:var(--mm-delay,0ms)}
+.minimon .mm-eyes{transform-box:fill-box;transform-origin:50% 60%;animation:mm-blink 4.6s infinite;animation-delay:var(--mm-delay,0ms)}
+.minimon .mm-earL{transform-box:fill-box;transform-origin:70% 100%;animation:mm-earL 5s ease-in-out infinite;animation-delay:var(--mm-delay,0ms)}
+.minimon .mm-earR{transform-box:fill-box;transform-origin:30% 100%;animation:mm-earR 5s ease-in-out infinite;animation-delay:calc(var(--mm-delay,0ms) + 400ms)}
+.minimon.mm-work .mm-body{animation:mm-hop .7s ease-in-out infinite}
+.minimon.mm-work .mm-shadow{animation:mm-shadow .7s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 50%}
+.minimon .mm-spark{animation:mm-twinkle .9s steps(2) infinite}
+.minimon .mm-bubble,.minimon .mm-star{transform-box:fill-box;transform-origin:50% 100%;animation:mm-pop 1.6s ease-in-out infinite}
+.minimon.mm-sleep .mm-body{animation:mm-breathe 3.6s ease-in-out infinite}
+.minimon .mm-zz{animation:mm-float 2.4s ease-in-out infinite}
+.minimon.mm-sad .mm-earL,.minimon.mm-sad .mm-earR{animation:none;transform:rotate(-14deg)}
+.minimon.mm-sad .mm-earR{transform:rotate(14deg)}
+@keyframes mm-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-.5px)}}
+@keyframes mm-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+@keyframes mm-earL{0%,80%,100%{transform:rotate(0)}86%{transform:rotate(-9deg)}92%{transform:rotate(3deg)}}
+@keyframes mm-earR{0%,70%,100%{transform:rotate(0)}76%{transform:rotate(9deg)}82%{transform:rotate(-3deg)}}
+@keyframes mm-hop{0%,100%{transform:translateY(0) scale(1.03,.97)}40%{transform:translateY(-2.4px) scale(.98,1.03)}60%{transform:translateY(-2.4px)}}
+@keyframes mm-shadow{0%,100%{transform:scaleX(1);opacity:1}50%{transform:scaleX(.7);opacity:.6}}
+@keyframes mm-twinkle{0%{opacity:1}100%{opacity:.25}}
+@keyframes mm-pop{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-1px) scale(1.08)}}
+@keyframes mm-breathe{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.97)}}
+@keyframes mm-float{0%{transform:translateY(0);opacity:.3}50%{opacity:1}100%{transform:translateY(-3px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.minimon *{animation:none!important}}
+@media (max-width:560px){.mm-member{min-width:70px}.mm-ask .row small{flex-basis:100%}}

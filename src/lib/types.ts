@@ -50,6 +50,8 @@ export interface ChatMessage {
   memoryChanges?: { added: { id: string; text: string }[]; removed: { id: string; text: string }[] };
   /** Rutinas de Mon Duet creadas con esta respuesta. */
   routinesAdded?: { id: string; text: string; time: string; repeat: string; nextMs: number }[];
+  /** Encargos que Mon Duet les pasó a los Mínimons en esta respuesta. */
+  minimonJobs?: { id: string; minimonId: string; name: string; text: string }[];
   /** Versiones anteriores del artefacto de este mensaje. */
   artifactVersions?: { content: string; atMs: number; note?: string }[];
   /** Mensaje que abrió una rutina programada. */

@@ -8,7 +8,7 @@ import type { DuetState, DuetTask } from "./types";
 /** Quita las marcas [[pendiente: …]], [[siguiente: …]], etc. (y una marca a medio llegar) del texto visible. */
 export function hideDuetTags(text: string): string {
   return text
-    .replace(/\[\[\s*(pendiente|recordar|hecho|olvidar|siguiente|canal)\s*:[^\]\n]*\]\]/gi, "")
+    .replace(/\[\[\s*(pendiente|recordar|hecho|olvidar|siguiente|canal|rutina|minimon)\s*:[^\]\n]*\]\]/gi, "")
     .replace(/\[\[[^\]\n]*$/, "")
     .replace(/\n{3,}/g, "\n\n").trimEnd();
 }

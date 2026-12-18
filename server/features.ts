@@ -3,7 +3,7 @@
 // Las que cuestan dinero al dueño (búsqueda web de Pulse y Sources, comparaciones de Open Lab) vienen APAGADAS.
 import { PLAN_ORDER, type PlanId } from "./plans.js";
 
-export const FEATURE_IDS = ["artifacts", "background", "memory", "steps", "spaces", "flow", "graph", "extensions", "codeEvolution", "multiverse", "routines", "sources", "pulse", "openLab", "voice", "voiceCloud", "games"] as const;
+export const FEATURE_IDS = ["artifacts", "background", "memory", "steps", "spaces", "flow", "graph", "extensions", "codeEvolution", "multiverse", "routines", "sources", "pulse", "openLab", "voice", "voiceCloud", "games", "minimons"] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 export interface FeatureRule { on: boolean; plan: PlanId; adminOnly: boolean }
 export interface FeaturesConfig {
@@ -20,11 +20,11 @@ export const FEATURE_LABEL: Record<FeatureId, string> = {
   spaces: "Espacios compartidos", flow: "Mon Flow", graph: "Mon Knowledge Graph", extensions: "Extensiones y tienda",
   codeEvolution: "Mon Code Evolution", multiverse: "Herramientas unificadas", routines: "Rutinas de Mon Duet",
   sources: "Mon Sources (búsqueda con fuentes)", pulse: "Mon Pulse (actualidad)", openLab: "Mon Open Lab (comparar modelos)",
-  voice: "Modo voz", voiceCloud: "Voz natural de la nube en el modo voz", games: "Mon Games (Mon juega juegos publicados)"
+  voice: "Modo voz", voiceCloud: "Voz natural de la nube en el modo voz", games: "Mon Games (Mon juega juegos publicados)", minimons: "Mínimons de Mon Duet"
 };
 /** Las tres que gastan llamadas o búsquedas pagadas quedan apagadas hasta que el dueño las encienda. */
 export const COSTLY: FeatureId[] = ["sources", "pulse", "openLab", "voiceCloud"];
-const DEFAULT_PLAN: Partial<Record<FeatureId, PlanId>> = { routines: "pro", sources: "pro", pulse: "pro", openLab: "max" };
+const DEFAULT_PLAN: Partial<Record<FeatureId, PlanId>> = { routines: "pro", minimons: "pro", sources: "pro", pulse: "pro", openLab: "max" };
 export const DEFAULT_FEATURES: FeaturesConfig = {
   rules: Object.fromEntries(FEATURE_IDS.map(id => [id, { on: !COSTLY.includes(id), plan: DEFAULT_PLAN[id] ?? "free", adminOnly: false }])) as Record<FeatureId, FeatureRule>,
   searchModel: "gemini-3.8-flash", searchPerDay: 100, commands: []

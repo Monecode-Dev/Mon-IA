@@ -5,7 +5,7 @@ import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "./firebase";
 import { post, streamCall } from "./api";
 
-export const FEATURE_IDS = ["artifacts", "background", "memory", "steps", "spaces", "flow", "graph", "extensions", "codeEvolution", "multiverse", "routines", "sources", "pulse", "openLab", "voice", "voiceCloud", "games"] as const;
+export const FEATURE_IDS = ["artifacts", "background", "memory", "steps", "spaces", "flow", "graph", "extensions", "codeEvolution", "multiverse", "routines", "sources", "pulse", "openLab", "voice", "voiceCloud", "games", "minimons"] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 export type PlanName = "free" | "pro" | "coding" | "max";
 export interface FeatureRule { on: boolean; plan: PlanName; adminOnly: boolean }
@@ -15,7 +15,7 @@ export const FEATURE_LABEL: Record<FeatureId, string> = {
   spaces: "Espacios compartidos", flow: "Mon Flow", graph: "Mon Knowledge Graph", extensions: "Extensiones y tienda",
   codeEvolution: "Mon Code Evolution", multiverse: "Herramientas unificadas", routines: "Rutinas de Mon Duet",
   sources: "Mon Sources (búsqueda con fuentes)", pulse: "Mon Pulse (actualidad)", openLab: "Mon Open Lab (comparar modelos)",
-  voice: "Modo voz", voiceCloud: "Voz natural de la nube", games: "Mon Games"
+  voice: "Modo voz", voiceCloud: "Voz natural de la nube", games: "Mon Games", minimons: "Mínimons de Mon Duet"
 };
 export const FEATURE_HELP: Record<FeatureId, string> = {
   artifacts: "Editar, versionar y publicar las apps y juegos que Mon crea en el chat.",
@@ -34,11 +34,12 @@ export const FEATURE_HELP: Record<FeatureId, string> = {
   openLab: "Compara 2 o 3 modelos con la misma pregunta. Cada comparación gasta un mensaje por modelo.",
   voice: "Hablar con Mon IA por micrófono. Usa la voz del navegador (gratis).",
   voiceCloud: "Voz más natural creada en el servidor (Cloudflare o Gemini). Gasta la cuota diaria del servidor y puede cobrar si pasas de la gratuita.",
-  games: "Mon juega los juegos publicados en Apps y juegos, paso a paso. Cada jugada gasta 1 mensaje."
+  games: "Mon juega los juegos publicados en Apps y juegos, paso a paso. Cada jugada gasta 1 mensaje.",
+  minimons: "Conejitos ayudantes de Mon Duet que hacen encargos solos, en segundo plano y al mismo tiempo. Cada encargo gasta 1 mensaje."
 };
 export const COSTLY: FeatureId[] = ["sources", "pulse", "openLab", "voiceCloud"];
 const PLAN_ORDER: PlanName[] = ["free", "pro", "coding", "max"];
-const DEFAULT_PLAN: Partial<Record<FeatureId, PlanName>> = { routines: "pro", sources: "pro", pulse: "pro", openLab: "max" };
+const DEFAULT_PLAN: Partial<Record<FeatureId, PlanName>> = { routines: "pro", minimons: "pro", sources: "pro", pulse: "pro", openLab: "max" };
 export const DEFAULT_FEATURES: Features = {
   rules: Object.fromEntries(FEATURE_IDS.map(id => [id, { on: !COSTLY.includes(id), plan: DEFAULT_PLAN[id] ?? "free", adminOnly: false }])) as Record<FeatureId, FeatureRule>,
   searchModel: "gemini-3.8-flash", searchPerDay: 100, commands: []

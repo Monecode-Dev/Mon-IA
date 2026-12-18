@@ -24,7 +24,8 @@ import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { builtInPromo, cleanPromoCode } from "./promos.js";
-import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
+import { applyDuetTags, duetContext, fmtLocal, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
+import { DEFAULT_TEAM, OPEN_MAX, PARALLEL_MAX, RESULT_MAX, STALE_MS, TEAM_MAX, TEXT_MAX, briefContext, cleanMember, combineSystem, combineUser, jobId, jobSystem, jobUser, makeRoom, minimonsPrompt, normalizeMinimons, openCount, parseJobAnswer, parseMinimonTags, parseSplitPlan, pickMinimon, splitSystem, stripMinimonTags, workingCount, type MinimonJob, type MinimonState } from "./minimons.js";
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, projectMapText, readCodeLang, readCodeTask } from "./codeAgent.js";
@@ -628,7 +629,7 @@ async function generateReply(opts: {
     const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
     let ppFields: Record<string, unknown> = {};
-    if (opts.postProcess) { const pp = await opts.postProcess(r.answer).catch(e => { console.error("Marcas no aplicadas", e); return { answer: stripMemoryTags(stripRoutineTags(r.answer)), fields: {} }; }); r.answer = pp.answer; ppFields = pp.fields ?? {}; }
+    if (opts.postProcess) { const pp = await opts.postProcess(r.answer).catch(e => { console.error("Marcas no aplicadas", e); return { answer: stripMinimonTags(stripMemoryTags(stripRoutineTags(r.answer))), fields: {} }; }); r.answer = pp.answer; ppFields = pp.fields ?? {}; }
     // Las fotos que la IA no colocó en el texto se muestran al final con su nombre, solo si preguntaban por el aspecto.
     const unplaced = APPEARANCE.test(latestUser) ? (know.kbImages ?? []).filter(i => !r.answer.includes(i.url)).map(({ url, name, caption }) => ({ url, name, caption })) : [];
     // Mon Duet: aplica sus marcas (pendientes, memoria) y guarda el texto sin ellas.
@@ -656,7 +657,7 @@ async function generateReply(opts: {
       throw new HttpsError("unavailable", "La respuesta se volvió a cortar. Quedó guardado lo que alcanzó a escribir; puedes pulsar «Continuar» otra vez.", { kind: "partial", messageId: opts.continuePartial.id });
     }
     if (e instanceof PartialAnswer) {
-      const m = await messages.add({ ...(opts.fields?.() ?? {}), role: "assistant", content: stripMemoryTags(stripRoutineTags(opts.duet ? stripDuetTags(e.answer) : e.answer)), partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
+      const m = await messages.add({ ...(opts.fields?.() ?? {}), role: "assistant", content: stripMinimonTags(stripMemoryTags(stripRoutineTags(opts.duet ? stripDuetTags(e.answer) : e.answer))), partial: true, provider: e.providerId, model: e.modelId, monModel: model, effort, createdAt: Timestamp.now() });
       throw new HttpsError("unavailable", "La respuesta se cortó a la mitad. Puedes regenerarla.", { kind: "partial", messageId: m.id });
     }
     throw e;
@@ -923,6 +924,9 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       else step("La búsqueda web no respondió: contestó sin fuentes");
     }
     if (isDuet && allowed("routines")) extra.push(ROUTINES_PROMPT);
+    // Mínimons: Mon Duet puede pasarles trabajos largos (corren en segundo plano y quedan en su tablero).
+    const minimonsOn = isDuet && allowed("minimons") && PLAN_ORDER.indexOf(access.plan) >= PLAN_ORDER.indexOf("pro");
+    if (minimonsOn) { const mt = await minimonsRef(uid).get().then(s => normalizeMinimons(s.data()).team).catch(() => null); if (mt) extra.push(minimonsPrompt(mt)); }
     if (data.emojis === false) extra.push("## Sin emojis\nLa persona desactivó los emojis: no escribas NINGÚN emoji ni emoticono en esta conversación; mantén el tono cálido solo con palabras.");
     if (data.lite === true) extra.push("## Modo Mon Ligero\nLa persona usa internet lento o un teléfono sencillo: responde corto y directo, sin tablas grandes, sin diagramas ni hojitas y sin artefactos, salvo que los pida.");
     const postProcess = async (answer: string) => {
@@ -938,6 +942,16 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
         if (added.length) { fields.routinesAdded = added.map(r => ({ id: r.id, text: r.text, time: r.time, repeat: r.repeat, nextMs: r.nextMs })); step(`Creó ${added.length} rutina(s)`); void bump("routines"); }
       }
       out = stripRoutineTags(out);
+      if (minimonsOn && /\[\[\s*minimon\s*:/i.test(out)) {
+        const asks = parseMinimonTags(out);
+        const made = asks.length ? await minimonsTx(uid, st => enqueue(st, asks, "chat", Date.now())).then(r => r.out).catch(e => { console.error("Mínimons desde el chat", e instanceof Error ? e.message : e); return [] as MinimonJob[]; }) : [];
+        if (made.length) {
+          const team = (await minimonsRef(uid).get().then(s => normalizeMinimons(s.data()).team).catch(() => [])) ;
+          fields.minimonJobs = made.map(j => ({ id: j.id, minimonId: j.minimonId, name: team.find(m => m.id === j.minimonId)?.name ?? "Mínimon", text: j.text.slice(0, 200) }));
+          step(`Le pasó ${made.length} encargo(s) a tus Mínimons`);
+        }
+      }
+      out = stripMinimonTags(out);
       step("Escribió la respuesta");
       return { answer: out, fields };
     };
@@ -950,7 +964,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       const now = Date.now();
       if (!force && now - lastWrite < 3000) return;
       lastWrite = now;
-      await chatRef.set({ working: { since: nowMs, atMs: now, status: curStatus.slice(0, 80), text: stripMemoryTags(stripRoutineTags(acc)).slice(-4000) } }, { merge: true }).catch(() => undefined);
+      await chatRef.set({ working: { since: nowMs, atMs: now, status: curStatus.slice(0, 80), text: stripMinimonTags(stripMemoryTags(stripRoutineTags(acc))).slice(-4000) } }, { merge: true }).catch(() => undefined);
       const s = await chatRef.get().catch(() => null);
       if (Number(s?.get("stopReq") ?? 0) >= nowMs) stopAsked = true;
     };
@@ -5078,4 +5092,220 @@ Teclas válidas: ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Space, Enter, Escape
     void bump("games");
     return { ...move, model: r.monModel };
   } catch (e) { await refund(); throw e; }
+});
+
+// ───────── Mínimons: conejitos ayudantes de Mon Duet ─────────
+// Encargos que trabajan solos en el servidor (aunque la persona cierre la pestaña), hasta PARALLEL_MAX a la vez.
+// Cada corrida gasta 1 mensaje; si falla se devuelve. Si el servidor se cae a la mitad, «tick» lo devuelve después.
+const minimonsRef = (uid: string) => db.doc(`users/${uid}/duet/minimons`);
+async function minimonsTx<T>(uid: string, f: (st: MinimonState) => T): Promise<{ st: MinimonState; out: T }> {
+  let st: MinimonState = normalizeMinimons(undefined); let out!: T;
+  await db.runTransaction(async tx => {
+    st = normalizeMinimons((await tx.get(minimonsRef(uid))).data());
+    out = f(st);
+    tx.set(minimonsRef(uid), { team: st.team, jobs: st.jobs, updatedAt: FieldValue.serverTimestamp() });
+  });
+  return { st, out };
+}
+async function minimonContext(uid: string, nowMs: number, tz: string): Promise<string> {
+  const d = await loadDuet(uid).catch(() => null);
+  return briefContext(d, fmtLocal(nowMs, tz));
+}
+/** Trabaja un encargo (si sigue en cola y hay lugar). Devuelve true si lo terminó, bien o mal. */
+async function runMinimonJob(w: Who, id: string, tz: string): Promise<boolean> {
+  const t0 = Date.now();
+  const { out: claimed } = await minimonsTx(w.uid, st => {
+    const j = st.jobs.find(x => x.id === id);
+    if (!j || j.group || j.status !== "queued" || workingCount(st, t0) >= PARALLEL_MAX) return null;
+    j.status = "working"; j.startedMs = t0; delete j.error; j.charged = false;
+    const m = st.team.find(x => x.id === j.minimonId) ?? pickMinimon(st, j.text);
+    j.minimonId = m.id;
+    const parent = j.parentId ? st.jobs.find(x => x.id === j.parentId) : undefined;
+    return { job: { ...j }, m: { ...m }, of: parent?.text };
+  });
+  if (!claimed) return false;
+  const reserved = await reserveUserMessage(w.uid, w.access.limits, Date.now(), w.access.unlimited, w.usageUid);
+  if (!reserved.ok) {
+    await minimonsTx(w.uid, st => { const j = st.jobs.find(x => x.id === id); if (j) { j.status = "failed"; j.finishedMs = Date.now(); j.error = "No te quedan mensajes de tu plan por hoy. Vuelve a intentarlo cuando se renueven."; } });
+    return true;
+  }
+  await minimonsTx(w.uid, st => { const j = st.jobs.find(x => x.id === id); if (j) j.charged = true; }).catch(() => undefined);
+  try {
+    const context = await minimonContext(w.uid, t0, tz);
+    const r = await runRoutes({ model: DEFAULT_MODEL, maxTokens: Math.min(2600, w.access.limits.maxOutputTokens), temperature: claimed.m.skill === "ideas" ? 0.9 : 0.5, fallbackModels: modelsForPlan(w.access.plan),
+      messages: [{ role: "system", content: jobSystem(claimed.m, context, claimed.of ? { of: claimed.of } : undefined) }, { role: "user", content: jobUser(claimed.job) }] });
+    const parsed = parseJobAnswer(r.answer);
+    if (!parsed.result && !parsed.question) throw new Error("respuesta vacía");
+    await minimonsTx(w.uid, st => {
+      const j = st.jobs.find(x => x.id === id); if (!j) return;
+      j.finishedMs = Date.now(); j.charged = false;
+      if (parsed.question) { j.status = "needs"; j.question = parsed.question; delete j.answer; }
+      else {
+        j.status = "ready"; j.result = parsed.result; delete j.question; delete j.answer;
+        if (parsed.summary) j.summary = parsed.summary; else delete j.summary;
+        const m = st.team.find(x => x.id === j.minimonId); if (m) m.done++;
+      }
+    });
+    void bump("minimons");
+  } catch (e) {
+    console.error("Mínimon falló", w.uid, id, e instanceof Error ? e.message : e);
+    await refundUserMessage(w.uid, w.nowMs, w.usageUid).catch(() => undefined);
+    const busy = e instanceof HttpsError && e.code === "resource-exhausted";
+    await minimonsTx(w.uid, st => { const j = st.jobs.find(x => x.id === id); if (j) { j.status = "failed"; j.charged = false; j.finishedMs = Date.now(); j.error = busy ? "Los modelos Mon estaban muy ocupados. No se gastó tu mensaje: vuelve a intentarlo en un momento." : "No pude terminar este encargo. No se gastó tu mensaje: vuelve a intentarlo."; } }).catch(() => undefined);
+  }
+  await finishGroups(w, tz).catch(e => console.error("Mínimons: no se juntó el grupo", e instanceof Error ? e.message : e));
+  return true;
+}
+/** Cuando todas las partes de un encargo dividido terminaron, Mon Duet las junta en una sola entrega. */
+async function finishGroups(w: Who, tz: string): Promise<void> {
+  void tz;
+  const { out: g } = await minimonsTx(w.uid, st => {
+    const parent = st.jobs.find(p => p.group && p.status === "working" && !p.combining && (p.children ?? []).every(cid => { const c = st.jobs.find(x => x.id === cid); return !c || c.status === "ready" || c.status === "failed" || c.status === "done"; }));
+    if (!parent) return null;
+    const parts = (parent.children ?? []).map(cid => st.jobs.find(x => x.id === cid)).filter((c): c is MinimonJob => !!c && (c.status === "ready" || c.status === "done") && !!c.result)
+      .map(c => ({ name: st.team.find(m => m.id === c.minimonId)?.name ?? "Mínimon", text: c.text, result: c.result! }));
+    if (!parts.length) { parent.status = "failed"; parent.finishedMs = Date.now(); parent.error = "Ninguna parte salió bien. No se gastaron mensajes de más: vuelve a intentarlo."; return null; }
+    parent.combining = true;
+    return { id: parent.id, text: parent.text, parts };
+  });
+  if (!g) return;
+  const reserved = await reserveUserMessage(w.uid, w.access.limits, Date.now(), w.access.unlimited, w.usageUid);
+  let result = ""; let summary: string | undefined;
+  if (reserved.ok) {
+    try {
+      const r = await runRoutes({ model: DEFAULT_MODEL, maxTokens: Math.min(3000, w.access.limits.maxOutputTokens), fallbackModels: modelsForPlan(w.access.plan),
+        messages: [{ role: "system", content: combineSystem() }, { role: "user", content: combineUser(g.text, g.parts) }] });
+      const p = parseJobAnswer(r.answer); result = p.result; summary = p.summary;
+    } catch (e) { console.error("Mínimons: juntar", e instanceof Error ? e.message : e); await refundUserMessage(w.uid, w.nowMs, w.usageUid).catch(() => undefined); }
+  }
+  // Si no se pudo juntar, se entregan las partes una tras otra (nada se pierde).
+  if (!result) result = g.parts.map(p => `## ${p.name}: ${p.text}\n\n${p.result}`).join("\n\n").slice(0, RESULT_MAX);
+  await minimonsTx(w.uid, st => { const p = st.jobs.find(x => x.id === g.id); if (p) { p.status = "ready"; p.result = result; p.finishedMs = Date.now(); delete p.combining; if (summary) p.summary = summary; } });
+}
+/** Pone encargos nuevos en la cola. Devuelve los creados. */
+function enqueue(st: MinimonState, items: { who: string; text: string }[], from: MinimonJob["from"], nowMs: number): MinimonJob[] {
+  const made: MinimonJob[] = [];
+  for (const it of items) {
+    const text = it.text.trim().slice(0, TEXT_MAX);
+    if (text.length < 4) continue;
+    if (openCount(st) >= OPEN_MAX) throw new HttpsError("resource-exhausted", `Tus Mínimons ya tienen ${OPEN_MAX} encargos abiertos. Espera a que terminen alguno.`);
+    if (!makeRoom(st, 1)) throw new HttpsError("resource-exhausted", "Tienes muchos encargos listos sin revisar. Marca algunos como terminados para hacer espacio.");
+    const m = pickMinimon(st, text, it.who);
+    const j: MinimonJob = { id: jobId(), minimonId: m.id, text, status: "queued", from, createdMs: nowMs };
+    st.jobs.unshift(j); made.push(j);
+  }
+  return made;
+}
+/** Encargos que se quedaron «trabajando» porque el servidor se cayó: fallan y se devuelve su mensaje. */
+async function rescueStale(w: Who): Promise<void> {
+  const now = Date.now();
+  const { out: refunds } = await minimonsTx(w.uid, st => {
+    let n = 0;
+    for (const j of st.jobs) if (!j.group && j.status === "working" && now - (j.startedMs ?? 0) > STALE_MS) {
+      if (j.charged) n++;
+      j.status = "failed"; j.charged = false; j.finishedMs = now; j.error = "Este encargo se interrumpió. No se gastó tu mensaje: vuelve a intentarlo.";
+    }
+    for (const p of st.jobs) if (p.group && p.combining && now - (p.finishedMs ?? p.startedMs ?? p.createdMs) > STALE_MS) delete p.combining;
+    return n;
+  });
+  for (let i = 0; i < refunds; i++) await refundUserMessage(w.uid, now, w.usageUid).catch(() => undefined);
+}
+const minimonsOut = (st: MinimonState) => ({ team: st.team, jobs: st.jobs, limits: { team: TEAM_MAX, open: OPEN_MAX, parallel: PARALLEL_MAX } });
+
+export const minimons = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async request => {
+  const w = await who(request);
+  await needFeature("minimons", w);
+  if (!w.isAdmin && PLAN_ORDER.indexOf(w.access.plan) < PLAN_ORDER.indexOf("pro")) throw new HttpsError("permission-denied", "Los Mínimons son parte de Mon Duet: están en los planes Pro, Coding y Max.", { kind: "plan_required" });
+  const d = (request.data ?? {}) as Record<string, unknown>;
+  const op = str(d.op, 20); const id = str(d.id, 12); const tz = validTz(d.tz);
+  const load = async () => normalizeMinimons((await minimonsRef(w.uid).get()).data());
+  if (op === "list") return minimonsOut(await load());
+  if (op === "tick") {
+    // Al abrir el tablero: rescata lo colgado, junta grupos pendientes y corre hasta 2 encargos que esperan en la cola.
+    await rescueStale(w);
+    const st = await load();
+    const waiting = st.jobs.filter(j => j.status === "queued" && !j.group && Date.now() - j.createdMs > 15_000).sort((a, b) => a.createdMs - b.createdMs).slice(0, 2);
+    await Promise.all(waiting.map(j => runMinimonJob(w, j.id, tz)));
+    await finishGroups(w, tz).catch(() => undefined);
+    return minimonsOut(await load());
+  }
+  if (op === "run") { await runMinimonJob(w, id, tz); return minimonsOut(await load()); }
+  if (op === "assign") {
+    const text = str(d.text, TEXT_MAX);
+    if (text.length < 4) throw new HttpsError("invalid-argument", "Escribe qué quieres que haga tu Mínimon.");
+    const { out: made } = await minimonsTx(w.uid, st => enqueue(st, [{ who: str(d.minimonId, 20) || "auto", text }], "board", Date.now()));
+    await runMinimonJob(w, made[0].id, tz);
+    return minimonsOut(await load());
+  }
+  if (op === "split") {
+    const text = str(d.text, TEXT_MAX);
+    if (text.length < 12) throw new HttpsError("invalid-argument", "Cuéntale a Duet el encargo grande con un poco más de detalle para poder repartirlo.");
+    const team = (await load()).team;
+    if (team.length < 2) throw new HttpsError("failed-precondition", "Necesitas al menos 2 Mínimons para dividir un encargo.");
+    const refund = await charge(w, 1);
+    let plan: { minimonId: string; text: string }[] = [];
+    try {
+      const r = await runRoutes({ model: DEFAULT_MODEL, maxTokens: 700, temperature: 0.3, fallbackModels: modelsForPlan(w.access.plan), messages: [{ role: "system", content: splitSystem(team) }, { role: "user", content: text }] });
+      plan = parseSplitPlan(r.answer, team);
+    } catch (e) { await refund(); throw e; }
+    if (!plan.length) {
+      // No se pudo repartir: se hace como un encargo normal (y se devuelve el mensaje del reparto).
+      await refund();
+      const { out: made } = await minimonsTx(w.uid, st => enqueue(st, [{ who: "auto", text }], "board", Date.now()));
+      await runMinimonJob(w, made[0].id, tz);
+      return { ...minimonsOut(await load()), splitFailed: true };
+    }
+    const { out: kids } = await minimonsTx(w.uid, st => {
+      if (openCount(st) + plan.length > OPEN_MAX) throw new HttpsError("resource-exhausted", `Tus Mínimons ya tienen muchos encargos abiertos (máximo ${OPEN_MAX}). Espera a que terminen alguno.`);
+      if (!makeRoom(st, plan.length + 1)) throw new HttpsError("resource-exhausted", "Tienes muchos encargos listos sin revisar. Marca algunos como terminados para hacer espacio.");
+      const now = Date.now();
+      const parent: MinimonJob = { id: jobId(), minimonId: "duet", text, status: "working", from: "board", createdMs: now, startedMs: now, group: true, children: [] };
+      const children = plan.map(p => ({ id: jobId(), minimonId: p.minimonId, text: p.text, status: "queued" as const, from: "split" as const, createdMs: now, parentId: parent.id }));
+      parent.children = children.map(c => c.id);
+      st.jobs.unshift(parent, ...children);
+      return children.map(c => c.id);
+    }).catch(async e => { await refund(); throw e; });
+    // Las partes trabajan al mismo tiempo; la última en terminar junta todo.
+    await Promise.all(kids.map(k => runMinimonJob(w, k, tz)));
+    await finishGroups(w, tz).catch(() => undefined);
+    return minimonsOut(await load());
+  }
+  if (op === "answer" || op === "retry") {
+    const answer = str(d.text, 800);
+    const { out: ok } = await minimonsTx(w.uid, st => {
+      const j = st.jobs.find(x => x.id === id);
+      if (!j || j.group) return false;
+      if (op === "answer") {
+        if (!answer || (j.status !== "needs" && j.status !== "ready" && j.status !== "done")) return false;
+        j.answer = answer; if (j.status !== "needs") delete j.question;
+      } else if (j.status !== "failed") return false;
+      j.status = "queued"; j.createdMs = Date.now(); delete j.error;
+      if (j.parentId) { const p = st.jobs.find(x => x.id === j.parentId); if (p && p.status !== "working") { p.status = "working"; delete p.result; } }
+      return true;
+    });
+    if (!ok) throw new HttpsError("failed-precondition", "Ese encargo ya cambió. Actualiza el tablero.");
+    await runMinimonJob(w, id, tz);
+    return minimonsOut(await load());
+  }
+  const { st } = await minimonsTx(w.uid, st => {
+    if (op === "archive") { const j = st.jobs.find(x => x.id === id); if (j && (j.status === "ready" || j.status === "failed" || j.status === "needs")) { j.status = "done"; j.finishedMs = j.finishedMs ?? Date.now(); } }
+    else if (op === "delete") { const j = st.jobs.find(x => x.id === id); if (j && j.status !== "working") st.jobs = st.jobs.filter(x => x.id !== id && x.parentId !== id); }
+    else if (op === "clearDone") st.jobs = st.jobs.filter(j => j.status !== "done" && j.status !== "failed");
+    else if (op === "member") {
+      const m = st.team.find(x => x.id === id); if (!m) throw new HttpsError("not-found", "Ese Mínimon ya no está en tu equipo.");
+      Object.assign(m, cleanMember({ ...m, ...(d.member && typeof d.member === "object" ? d.member as object : {}), id: m.id, done: m.done }, m));
+    } else if (op === "addMember") {
+      if (st.team.length >= TEAM_MAX) throw new HttpsError("resource-exhausted", `Tu equipo puede tener hasta ${TEAM_MAX} Mínimons.`);
+      const nid = jobId().slice(0, 8);
+      st.team.push(cleanMember({ ...(d.member && typeof d.member === "object" ? d.member as object : {}), id: nid, done: 0 }, { id: nid, name: "Bolita", skill: "codigo", fur: "#cfe3f7", accessory: "audifonos", note: "", done: 0 }));
+    } else if (op === "removeMember") {
+      if (st.team.length <= 1) throw new HttpsError("failed-precondition", "Deja al menos un Mínimon en tu equipo.");
+      if (st.jobs.some(j => j.minimonId === id && (j.status === "queued" || j.status === "working"))) throw new HttpsError("failed-precondition", "Ese Mínimon está trabajando. Espera a que termine.");
+      st.team = st.team.filter(m => m.id !== id);
+    } else if (op === "resetTeam") {
+      if (st.jobs.some(j => j.status === "queued" || j.status === "working")) throw new HttpsError("failed-precondition", "Espera a que tus Mínimons terminen lo que están haciendo.");
+      st.team = DEFAULT_TEAM.map(m => ({ ...m }));
+    } else throw new HttpsError("invalid-argument", "Operación inválida.");
+  });
+  return minimonsOut(st);
 });
