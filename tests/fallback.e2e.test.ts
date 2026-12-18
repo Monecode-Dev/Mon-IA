@@ -119,6 +119,17 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     expect((await send("gemx3")).model).toBe(MAIN); expect(hits).toEqual([MAIN]);
     expect((await db.doc("aiProviders/gemini").get()).data()!.modelFails?.["gemini-3_5-flash-lite"]).toBeUndefined();
   });
+  it("mucha gente a la vez con el principal saturado: todos reciben respuesta y la segunda ola ya no lo toca", async () => {
+    const hits = gem(() => new Response('{"error":{"code":429}}', { status: 429, headers: { "retry-after": "60" } }));
+    const wave = (tag: string) => Promise.allSettled(Array.from({ length: 30 }, (_, i) => send(`${tag}${i}`)));
+    const first = await wave("ola1_");
+    expect(first.filter(r => r.status === "fulfilled").length).toBe(30);
+    const mainFirst = hits.filter(x => x === MAIN).length;
+    const second = await wave("ola2_");
+    expect(second.filter(r => r.status === "fulfilled").length).toBe(30);
+    // En la segunda ola nadie espera al modelo saturado: todos van directo al respaldo.
+    expect(hits.filter(x => x === MAIN).length).toBe(mainFirst);
+  });
   it("503 «overloaded» pasa al respaldo", async () => {
     const hits = gem(() => new Response('{"error":{"code":503,"message":"The model is overloaded."}}', { status: 503 }));
     expect((await send("gem3")).model).toBe(BACKUP);
