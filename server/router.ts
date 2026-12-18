@@ -94,6 +94,28 @@ export function cooldownMsFor(cls: ErrorClass, status: number, retryAfterSec?: n
   return status === 0 ? 15_000 : 0;
 }
 
+/**
+ * Pausa que crece si el MISMO modelo sigue fallando sin ninguna respuesta buena entre medio:
+ * 1.º fallo = pausa normal, luego ×2, ×4… (tope 6 h para cuota o pedidos rechazados, 30 min para saturación).
+ * Así un modelo sin cupo gratis o que no sirve para chat deja de hacer esperar a la gente en cada mensaje.
+ * streak = fallos seguidos ANTES de este (0 = primero). Una respuesta buena borra la racha.
+ */
+export const STREAK_WINDOW_MS = 2 * 3600_000;
+export function escalatedCooldownMs(baseMs: number, cls: ErrorClass, status: number, streak: number): number {
+  if (baseMs <= 0) return 0;
+  const n = Math.max(0, Math.min(8, Math.floor(streak)));
+  const cap = cls === "retryable" ? 30 * 60_000 : 6 * 3600_000;
+  return Math.max(baseMs, Math.min(cap, baseMs * 2 ** n));
+}
+/** Racha vigente de un modelo (se olvida si el último fallo fue hace más de 2 h). */
+export function currentStreak(entry: unknown, nowMs: number): number {
+  if (!entry || typeof entry !== "object") return 0;
+  const e = entry as { n?: unknown; atMs?: unknown };
+  const n = Number(e.n), at = Number(e.atMs);
+  if (!Number.isFinite(n) || !Number.isFinite(at) || nowMs - at > STREAK_WINDOW_MS) return 0;
+  return Math.max(0, Math.floor(n));
+}
+
 export interface Route {
   providerId: string;
   modelId: string;

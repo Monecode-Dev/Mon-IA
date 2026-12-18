@@ -73,7 +73,7 @@ export interface ProviderDoc {
   requiresBilling: boolean; limits: { rpm?: number; rpd?: number; tpd?: number; rpmo?: number }; status: string; models: string[];
   /** Solo estos modelos son gratis (p. ej. los Flash de Z.ai); el cupo puede ser de toda la cuenta (pooledQuota). */
   freeModels?: string[]; pooledQuota?: boolean; modelLimits?: Record<string, { rpm?: number; rpd?: number; tpd?: number; rpmo?: number }>;
-  restrictions: string; freeLimitNote: string; lastFreeTermsCheckAt?: Timestamp | null; lastModelCheckAt?: Timestamp | null; cooldownUntilMs?: number | null; modelCooldowns?: Record<string, number> | null;
+  restrictions: string; freeLimitNote: string; lastFreeTermsCheckAt?: Timestamp | null; lastModelCheckAt?: Timestamp | null; cooldownUntilMs?: number | null; modelCooldowns?: Record<string, number> | null; modelFails?: Record<string, { n?: number; atMs?: number }> | null;
   lastError?: { status: number; modelId: string; atMs: number; message: string } | null;
 }
 export interface Route { providerId: string; modelId: string; supportsVision?: boolean }

@@ -8,7 +8,7 @@ import {
   allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  busyWaitMs, cooldownKey, cooldownMsFor, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  busyWaitMs, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
   type ProviderConfig, type QuotaLimits, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
@@ -509,10 +509,16 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
       // Saturado (429, 503, sin respuesta a tiempo…): se pausa SOLO este modelo, no todo el proveedor,
       // para que su respaldo (aunque sea del mismo proveedor, p. ej. otro Gemini) responda de inmediato.
       if (!started) {
-        const pauseMs = e instanceof ProviderError ? cooldownMsFor(e.cls, e.status, e.retryAfterSec) : cooldownMsFor("retryable", 0);
+        const cls = e instanceof ProviderError ? e.cls : "retryable";
+        const basePause = e instanceof ProviderError ? cooldownMsFor(e.cls, e.status, e.retryAfterSec) : cooldownMsFor("retryable", 0);
+        // Si el mismo modelo sigue fallando sin ninguna respuesta buena, la pausa crece (ver escalatedCooldownMs).
+        const ck = cooldownKey(route.modelId);
+        const streak = currentStreak((pData.modelFails as Record<string, unknown> | undefined)?.[ck], Date.now());
+        const pauseMs = escalatedCooldownMs(basePause, cls, status, streak);
         if (pauseMs > 0) {
           const until = Date.now() + pauseMs;
-          update.modelCooldowns = { [cooldownKey(route.modelId)]: until };
+          update.modelCooldowns = { [ck]: until };
+          update.modelFails = { [ck]: { n: streak + 1, atMs: Date.now() } };
           const isBusy = !(e instanceof ProviderError) || e.cls === "quota" || e.cls === "retryable";
           localPauses.pause(rKey, Math.min(until, Date.now() + 10 * 60_000), isBusy); // en memoria como mucho 10 min: luego manda lo que diga el panel
           if (e instanceof ProviderError && e.cls === "quota") retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);
@@ -531,6 +537,12 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
     const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
     // Nunca se pierde una respuesta ya escrita porque falle un contador.
     await db.doc(`providerUsage/${quotaKey(cfg, route)}__d${dayKey(Date.now())}`).set({ tokens: FieldValue.increment(tokens) }, { merge: true }).catch(e => console.warn("No se guardaron los tokens", (e as Error).message));
+    // Respondió bien: se borra su racha de fallos (solo si tenía una, para no escribir de más).
+    const okKey = cooldownKey(route.modelId);
+    if ((pData.modelFails as Record<string, unknown> | undefined)?.[okKey]) {
+      await db.doc(`aiProviders/${route.providerId}`).set({ modelFails: { [okKey]: FieldValue.delete() } }, { merge: true }).catch(() => undefined);
+      forgetProvider(route.providerId);
+    }
     if (billingProbe) {
       await db.doc(`aiProviders/${route.providerId}`).set({ status: "ok", enabled: true, billingKeyFp: FieldValue.delete(), billingCheckAtMs: FieldValue.delete(), lastError: FieldValue.delete() }, { merge: true }).catch(() => undefined);
       forgetProvider(route.providerId);
