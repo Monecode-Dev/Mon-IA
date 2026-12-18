@@ -1879,3 +1879,4 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .dive-status.missing{color:var(--muted,#9aa6bf)}
 .chrome-install{display:flex;flex-direction:column;gap:6px;margin:8px 0;text-align:left}
 .chrome-install .button-link{align-self:flex-start}
+.pulse-ideas{display:flex;flex-wrap:wrap;gap:8px}

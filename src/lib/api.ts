@@ -383,7 +383,9 @@ export function describeError(e: unknown): ErrorInfo {
   const code = err.code ?? "desconocido";
   const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null; skipped?: string[]; model?: string; status?: number; area?: string; detail?: string; providerCode?: string };
   const pub = !adminView;
-  const at = d.retryAtMs ? new Date(d.retryAtMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" }) : "";
+  // Si se puede reintentar hoy, basta la hora («9:42 p. m.»); si es otro día, también la fecha.
+  const sameDay = d.retryAtMs ? new Date(d.retryAtMs).toDateString() === new Date().toDateString() : false;
+  const at = d.retryAtMs ? new Date(d.retryAtMs).toLocaleString("es-GT", sameDay ? { timeStyle: "short" } : { dateStyle: "short", timeStyle: "short" }) : "";
   const tech = [`Código: ${code.replace(/^functions\//, "")}`, d.kind && `tipo: ${d.kind}`, !pub && d.model && `modelo: ${d.model}`,
     !pub && d.skipped?.length && `proveedores: ${d.skipped.join("; ")}`, !pub && d.providerCode && `proveedor: ${d.providerCode}`, !pub && d.status && `HTTP: ${d.status}`, !pub && d.detail && `detalle: ${d.detail}`, at && `reintento: ${at}`, err.message && !(pub && VENDOR_TXT.test(err.message)) && `mensaje: ${err.message}`,
     new Date().toLocaleTimeString("es-GT")].filter(Boolean).join(" · ");
