@@ -38,6 +38,7 @@ import { ConnectorError, describeWrite, exchangeCode, firebaseWebConfig, monbase
 import { codeServicesNote, wantsGithubPush, type CodeServices } from "./codeServices.js";
 import { boostSystem, cleanBoost, isAdRequest, type BoostTask } from "./promptBoost.js";
 import { fitForModel, maskArea } from "./imageResize.js";
+import { directionNote, hasOwnStyle, pickLook, rememberLook, videoLength, type VideoLength } from "./videoDirection.js";
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
@@ -1475,6 +1476,7 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
 
 // ---------- Mon Videos y Mon Música sin proveedores externos ----------
 // El modelo escribe una animación (canvas 2D) o una partitura; la app la graba o la sintetiza en el navegador.
+const videoSystem = (secs: VideoLength) => VIDEO_SYSTEM.replace("(de 0 a 8)", `(de 0 a ${secs})`).replace("una pequeña película de 8 segundos: 1 a 3 tomas", `una pequeña película de ${secs} segundos: ${secs >= 15 ? "4 o 5" : "2 o 3"} tomas distintas`);
 const VIDEO_SYSTEM = `Eres el director de animación de Mon Videos. Respondes SOLO con el cuerpo de una función de JavaScript, sin explicación ni bloques de código.
 La función se llama una vez por cuadro con (ctx, t, W, H, rand, img, K): ctx es un CanvasRenderingContext2D de W×H píxeles, t es el tiempo en segundos (de 0 a 8), rand(n) da un número estable entre 0 y 1, img es la lista de fotos que adjuntó la persona (vacía si no hay) y K es el KIT DE CINE de Mon Videos. El video recibe solo una viñeta y grano de película al final.
 
@@ -1517,14 +1519,16 @@ La música es de fondo y bien hecha, como la de un tráiler o un comercial: 2 a 
 Los efectos siguen lo que pasa en la escena, en el momento en que pasa. Tipos: whoosh (movimiento rápido), boom (golpe o explosión), thunder (trueno), rumble (temblor grave), hum (motor o nave), wind (viento), rain (lluvia), waves (mar o agua), splash (algo cae al agua), fire (fuego), sparkle (magia o brillos), birds (pájaros), laser, pop, click, step (pasos), rise (algo que sube o crece), chime (campanita de logro). Usa entre 2 y 8 efectos, con sonidos de ambiente largos (viento, lluvia, mar, motor) y golpes cortos en los momentos clave.
 ${MUSIC_GUIDE}`;
 const SFX_TYPES = ["whoosh", "boom", "explosion", "thunder", "rumble", "hum", "engine", "wind", "rain", "waves", "water", "splash", "crackle", "fire", "sparkle", "magic", "chirp", "birds", "laser", "pop", "click", "step", "rise", "chime", "ding"];
-function parseSoundtrack(a: string) {
+/** Banda sonora para la duración del video (el texto base está escrito para 8 s). */
+const soundtrackSystem = (secs: VideoLength) => SOUNDTRACK_SYSTEM.replace("Para un video de 8 segundos", `Para un video de ${secs} segundos`).replace("que cubran 8 segundos", `que cubran ${secs} segundos`).replace("(0 a 8)", `(0 a ${secs})`).replace("en el segundo 8", `en el segundo ${secs}`).replace("Máximo 250 notas", secs >= 15 ? "Máximo 400 notas" : "Máximo 250 notas");
+function parseSoundtrack(a: string, secs = 8) {
   const t = cleanAnswer(a); const i = t.indexOf("{"); const j = t.lastIndexOf("}");
   if (i < 0 || j <= i) return null;
   try {
     const o = JSON.parse(t.slice(i, j + 1)) as { music?: unknown; sfx?: unknown };
     const music = o.music ? parseScore(JSON.stringify(o.music)) : null;
     const sfx = (Array.isArray(o.sfx) ? o.sfx : []).slice(0, 16).map((x: { t?: unknown; d?: unknown; type?: unknown; vol?: unknown }) => ({
-      t: Math.min(8, Math.max(0, Number(x?.t) || 0)), d: Math.min(8, Math.max(0.05, Number(x?.d) || 0.5)),
+      t: Math.min(secs, Math.max(0, Number(x?.t) || 0)), d: Math.min(secs, Math.max(0.05, Number(x?.d) || 0.5)),
       type: SFX_TYPES.includes(String(x?.type)) ? String(x.type) : "", vol: Math.min(1, Math.max(0.05, Number(x?.vol) || 0.6))
     })).filter(x => x.type);
     if (!music && !sfx.length) return null;
@@ -1558,7 +1562,7 @@ const VOICE_SPEAKERS: Record<VoiceKind, { aura: string; gemini: string }> = {
   "niño": { aura: "sirio", gemini: "Puck" }, "niña": { aura: "estrella", gemini: "Leda" }
 };
 /** Escribe y crea las voces de un video. Cuenta como un audio del límite diario de voz. */
-async function studioVoice(uid: string, guest: boolean, scene: string, routeOpts: (m: ChatMsg[], n: number) => Parameters<typeof runRoutes>[0]): Promise<{ lines: (VoiceLine & { audio: string; type: string })[] } | { error: string }> {
+async function studioVoice(uid: string, guest: boolean, scene: string, routeOpts: (m: ChatMsg[], n: number) => Parameters<typeof runRoutes>[0], voiceSecs = STUDIO_VOICE_SECONDS): Promise<{ lines: (VoiceLine & { audio: string; type: string })[] } | { error: string }> {
   const ref = db.doc(`userUsage/${uid}_tts${dayKey(Date.now())}`);
   const max = guest ? TTS_PER_DAY.guest : TTS_PER_DAY.user;
   const ok = await db.runTransaction(async tx => {
@@ -1568,8 +1572,8 @@ async function studioVoice(uid: string, guest: boolean, scene: string, routeOpts
   if (!ok) return { error: `Ya usaste tus ${max} audios con voz de hoy; el video salió sin voz.` };
   const refund = () => ref.set({ count: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
   try {
-    const r = await runRoutes(routeOpts([{ role: "system", content: VOICE_SYSTEM(STUDIO_VOICE_SECONDS) }, { role: "user", content: `Video: ${scene}` }], 900));
-    const lines = parseVoiceScript(r.answer, STUDIO_VOICE_SECONDS);
+    const r = await runRoutes(routeOpts([{ role: "system", content: VOICE_SYSTEM(voiceSecs) }, { role: "user", content: `Video: ${scene}` }], 900));
+    const lines = parseVoiceScript(r.answer, voiceSecs);
     if (!lines.length) { await refund(); return { error: "No se pudo escribir lo que dice la voz; el video salió sin voz." }; }
     const out = await Promise.all(lines.map(async l => {
       const sp = VOICE_SPEAKERS[l.voice];
@@ -1596,6 +1600,8 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
   const access = demo ? await demoAccess(demo) : resolveAccess({ isAdmin: request.auth?.token.admin === true, unlimitedFlag: u.unlimited === true, plan: userPlanOf(u, nowMs), planLimits: (await loadPlanLimits())[userPlanOf(u, nowMs)] });
   const previous = str(request.data?.previous, 14000);
   const vertical = request.data?.vertical === true;
+  // Duración del video: 8 o 15 segundos (el navegador graba en tiempo real).
+  const secs = videoLength(request.data?.seconds);
   // Corrección automática: la prueba del navegador encontró que la escena falla. Es culpa de la IA, así que no gasta
   // mensaje (hasta STUDIO_FREE_REPAIRS al día por persona; después cuenta como un pedido normal).
   const repairError = kind === "video" && previous ? str(request.data?.repairError, 400) : "";
@@ -1624,24 +1630,33 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
     const refs = refsPrompt(kind, { images: keptImages, photos, fileName, fileText });
     // Post procesado: un modelo Mon mejora la descripción (más clara y cinematográfica) antes de dirigir la escena.
     const isAd = kind === "video" && isAdRequest(`${prompt} ${fileText}`);
+    // Video nuevo: dirección creativa distinta de las últimas que vio la persona, y reglas de ritmo para que enganche.
+    let direction = "";
+    if (kind === "video" && !previous && !repairError) {
+      const looksRef = db.doc(`studioLooks/${uid}`);
+      const recent = ((await looksRef.get().catch(() => null))?.get("recent") ?? []) as string[];
+      const look = isAd || hasOwnStyle(`${prompt} ${fileText}`) ? null : pickLook(Array.isArray(recent) ? recent.map(String) : [], Math.random());
+      direction = directionNote(look, secs);
+      if (look) await looksRef.set({ recent: rememberLook(Array.isArray(recent) ? recent.map(String) : [], look.id), at: Timestamp.now() }).catch(() => undefined);
+    }
     const boosted = kind === "video" && !repairError && !previous && request.data?.raw !== true ? await boostPrompt(prompt, "video") : { prompt: "", boosted: false };
     const ask = repairError ? `Esta animación FALLA al ejecutarse: «${repairError}».\n${previous}\n\nCorrígela para que funcione sin errores y se vea completa, manteniendo la misma escena (${prompt}). Revisa que cada función del kit K que uses exista con ese nombre exacto y que no uses variables sin definir.${refs}` : (kind === "video"
-      ? (previous ? `Esta es la animación actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Crea esta escena animada (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
+      ? (previous ? `Esta es la animación actual (dura ${secs} segundos):\n${previous}\n\nCámbiala así: ${prompt}. Mantén lo que funciona y que las tomas sigan siendo distintas entre sí.` : `Crea esta escena animada de ${secs} segundos (${vertical ? "formato vertical" : "formato horizontal"}): ${prompt}`)
       : (previous ? `Esta es la canción actual:\n${previous}\n\nCámbiala así: ${prompt}` : `Compón esta canción: ${prompt}`)) + refs
-      + (boosted.boosted ? `\n\nDescripción mejorada para dirigir la escena (respeta lo que pidió la persona): ${boosted.prompt}` : "") + (isAd ? AD_DIRECTION : "");
+      + (boosted.boosted ? `\n\nDescripción mejorada para dirigir la escena (respeta lo que pidió la persona): ${boosted.prompt}` : "") + (isAd ? AD_DIRECTION : "") + direction;
     const voiceNote = kind === "video" && request.data?.voice === true && !repairError ? "\n\nEn este video alguien habla (la voz se agrega aparte): si es un personaje, muéstralo de frente y bien visible, con un gesto o movimiento mientras habla. No escribas texto ni subtítulos en la escena: la app los pone." : "";
-    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? VIDEO_SYSTEM : MUSIC_SYSTEM }, { role: "user", content: ask + voiceNote }];
+    const messages: ChatMsg[] = [{ role: "system", content: kind === "video" ? videoSystem(secs) : MUSIC_SYSTEM }, { role: "user", content: ask + voiceNote }];
     const run = () => runRoutes(routeOpts(messages, Math.min(8000, Math.max(3000, access.limits.maxOutputTokens))));
     // La música y los efectos del video se escriben al mismo tiempo que la escena. Si no llegan a tiempo, el video sale igual.
     const scene = [str(request.data?.scene, 1500) || prompt, photos ? `Fotos que salen en el video: ${photos}` : "", fileText ? `Guion: ${fileText.slice(0, 1200)}` : ""].filter(Boolean).join("\n");
     // Voz: solo si la persona la pidió (interruptor «Con voz»). La IA escribe las frases y se convierten en voz real.
     const withVoice = kind === "video" && !repairError && request.data?.voice === true;
     const voiceP: Promise<{ lines: (VoiceLine & { audio: string; type: string })[] } | { error: string } | null> = withVoice ? Promise.race([
-      studioVoice(uid, isGuest(request), scene, routeOpts),
+      studioVoice(uid, isGuest(request), scene, routeOpts, Math.max(STUDIO_VOICE_SECONDS, secs - 1)),
       new Promise<{ error: string }>(res => setTimeout(() => res({ error: "La voz tardó demasiado; el video salió sin voz." }), 60000))
     ]) : Promise.resolve(null);
     const soundP = kind === "video" && !repairError ? Promise.race([
-      runRoutes(routeOpts([{ role: "system", content: SOUNDTRACK_SYSTEM }, { role: "user", content: `Escena del video: ${scene}${isAd ? "\nEs un anuncio de marca: música de comercial moderno y elegante (por ejemplo piano, cuerdas, bajo y batería suave, o guitarra y percusión ligera), que crezca hacia el cierre. Nada de synth ni sonidos de videojuego." : ""}${withVoice ? "\nHabrá voces hablando encima: la música debe ser suave y dejar espacio a la voz (sin melodías fuertes ni coro)." : ""}` }], 3500)).then(x => parseSoundtrack(x.answer)).catch(() => null),
+      runRoutes(routeOpts([{ role: "system", content: soundtrackSystem(secs) }, { role: "user", content: `Escena del video: ${scene}${isAd ? "\nEs un anuncio de marca: música de comercial moderno y elegante (por ejemplo piano, cuerdas, bajo y batería suave, o guitarra y percusión ligera), que crezca hacia el cierre. Nada de synth ni sonidos de videojuego." : ""}${withVoice ? "\nHabrá voces hablando encima: la música debe ser suave y dejar espacio a la voz (sin melodías fuertes ni coro)." : ""}` }], secs >= 15 ? 5000 : 3500)).then(x => parseSoundtrack(x.answer, secs)).catch(() => null),
       new Promise<null>(res => setTimeout(() => res(null), 40000))
     ]) : Promise.resolve(null);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1652,7 +1667,7 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
           let ok = false; try { new Function("ctx", "t", "W", "H", "rand", "img", "K", code); ok = true; } catch { /* reintenta */ }
           if (ok) {
             const [sound, v] = await Promise.all([soundP, voiceP]);
-            return { code, sound, ...(v && "lines" in v ? { voice: v.lines } : v && "error" in v ? { voiceError: v.error } : {}), usage: usage() };
+            return { code, sound, seconds: secs, ...(v && "lines" in v ? { voice: v.lines } : v && "error" in v ? { voiceError: v.error } : {}), usage: usage() };
           }
         }
       } else {

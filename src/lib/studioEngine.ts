@@ -4,12 +4,13 @@ import { VIDEO_KIT } from "./videoKit";
 /** Página aislada que dibuja la escena. Corre en un iframe sin acceso a Mon IA.
  *  Con relay=false la graba ella misma (sin sonido). Con relay=true envía cada cuadro a la app, que lo graba junto con el sonido. */
 export interface Caption { t: number; d: number; text: string }
-export function videoRecorderHtml(code: string, W: number, H: number, seconds: number, relay = false, images: string[] = [], captions: Caption[] = []) {
+/** base: segundos para los que se escribió la escena (8 o 15). Si la voz alarga el video, la animación se estira. */
+export function videoRecorderHtml(code: string, W: number, H: number, seconds: number, relay = false, images: string[] = [], captions: Caption[] = [], base = 8) {
   const safe = JSON.stringify(code).replace(/</g, "\\u003c");
   const caps = JSON.stringify(captions.slice(0, 8).map(c => ({ t: +c.t || 0, d: +c.d || 0, text: String(c.text).slice(0, 220) }))).replace(/</g, "\\u003c");
   const imgs = JSON.stringify(images.filter(u => /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u))).replace(/</g, "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100%;height:100%;object-fit:contain;display:block}</style></head><body><canvas id="c" width="${W}" height="${H}"></canvas><script>
-const W=${W},H=${H},SECS=${seconds},FPS=30,RELAY=${relay ? "true" : "false"};const c=document.getElementById("c");const ctx=c.getContext("2d");
+const W=${W},H=${H},SECS=${seconds},BASE=${Math.max(1, Math.round(base))},FPS=30,RELAY=${relay ? "true" : "false"};const c=document.getElementById("c");const ctx=c.getContext("2d");
 const rand=n=>{const x=Math.sin((n|0)*12.9898+78.233)*43758.5453;return x-Math.floor(x)};
 const send=m=>parent.postMessage(Object.assign({monStudio:1},m),"*");
 ${VIDEO_KIT}
@@ -23,11 +24,11 @@ const caption=t=>{const c=CAPS.find(x=>t>=x.t&&t<x.t+x.d+.15);if(!c)return;const
  const lh=fs*1.3;const show=lines.slice(-3);const bw=Math.min(W*.94,Math.max(...show.map(l=>ctx.measureText(l).width))+fs*1.2);const bh=show.length*lh+fs*.6;const y0=H*.9-bh;
  ctx.fillStyle="rgba(0,0,0,.55)";if(ctx.roundRect){ctx.beginPath();ctx.roundRect((W-bw)/2,y0,bw,bh,fs*.4);ctx.fill()}else ctx.fillRect((W-bw)/2,y0,bw,bh);
  ctx.fillStyle="#fff";ctx.shadowColor="rgba(0,0,0,.6)";ctx.shadowBlur=4;show.forEach((l,i)=>ctx.fillText(l,W/2,y0+fs*.3+lh*(i+.5)));ctx.restore()};
-// La escena está escrita para 8 s: si la voz alarga el video, la animación se estira para cubrirlo todo (sin final en negro).
-const SCALE=SECS>8?8/SECS:1;
+// La escena está escrita para BASE segundos: si la voz alarga el video, la animación se estira para cubrirlo todo (sin final en negro).
+const SCALE=SECS>BASE?BASE/SECS:1;
 let fails=0;const frame=rt=>{const t=rt*SCALE;try{ctx.save();K.begin(ctx,t,W,H);draw(ctx,t,W,H,rand,img,K);ctx.restore();}catch(e){fails++;try{ctx.restore()}catch(_){}if(fails===1)console.warn(e);}try{POST(ctx,t,W,H)}catch(_){}try{caption(rt)}catch(_){}};
 // Prueba previa: 5 cuadros antes de grabar. Si la escena da error o se ve de un solo color, se avisa para corregirla.
-const check=()=>{let err="",bad=0;for(const t of[.2,2,4,6,7.8]){try{ctx.save();K.begin(ctx,t,W,H);draw(ctx,t,W,H,rand,img,K);ctx.restore();}catch(e){bad++;if(!err)err=String(e&&e.message||e).slice(0,300);try{ctx.restore()}catch(_){}}}
+const check=()=>{let err="",bad=0;for(const t of[.025,.25,.5,.75,.975].map(k=>k*BASE)){try{ctx.save();K.begin(ctx,t,W,H);draw(ctx,t,W,H,rand,img,K);ctx.restore();}catch(e){bad++;if(!err)err=String(e&&e.message||e).slice(0,300);try{ctx.restore()}catch(_){}}}
  let lo=[255,255,255],hi=[0,0,0];try{for(let i=0;i<64;i++){const p=ctx.getImageData((i%8+.5)*W/8|0,((i/8|0)+.5)*H/8|0,1,1).data;for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k])}}}catch(_){return ""}
  if(bad>=2)return err;return Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])<10?"La escena se ve vacía: toda la pantalla queda de un solo color.":""};
 const go=()=>{
