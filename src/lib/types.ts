@@ -70,7 +70,7 @@ export interface ManualPaymentRequest {
 export interface ProviderDoc {
   id: string; name: string; baseUrl: string; capability: string; enabled: boolean; freeTierConfirmed: boolean;
   requiresBilling: boolean; limits: { rpm?: number; rpd?: number; tpd?: number }; status: string; models: string[];
-  restrictions: string; freeLimitNote: string; lastFreeTermsCheckAt?: Timestamp | null; lastModelCheckAt?: Timestamp | null; cooldownUntilMs?: number | null; modelCooldowns?: Record<string, number> | null;
+  restrictions: string; freeLimitNote: string; lastFreeTermsCheckAt?: Timestamp | null; lastModelCheckAt?: Timestamp | null; cooldownUntilMs?: number | null; modelCooldowns?: Record<string, number> | null; modelFails?: Record<string, { n?: number; atMs?: number }> | null;
   lastError?: { status: number; modelId: string; atMs: number; message: string } | null;
 }
 export interface Route { providerId: string; modelId: string; supportsVision?: boolean }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  busyWaitMs, classifyHttpError, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
+  busyWaitMs, classifyHttpError, escalatedCooldownMs, currentStreak, STREAK_WINDOW_MS, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
   type ProviderConfig, type Usage
 } from "./router.js";
 import { effectivePlan, hasMonCode, modelsForPlan } from "./plans.js";
@@ -154,4 +154,16 @@ describe("espera corta cuando todos están ocupados", () => {
   it("espera si se libera pronto", () => expect(busyWaitMs(NOW + 3000, NOW)).toBe(3250));
   it("espera al menos medio segundo", () => expect(busyWaitMs(NOW - 100, NOW)).toBe(500));
   it("no espera si falta mucho o no se sabe", () => { expect(busyWaitMs(NOW + 60_000, NOW)).toBeNull(); expect(busyWaitMs(null, NOW)).toBeNull(); });
+});
+
+describe("pausa que crece con los fallos seguidos", () => {
+  it("el primer fallo usa la pausa normal", () => expect(escalatedCooldownMs(60_000, "quota", 429, 0)).toBe(60_000));
+  it("dobla en cada fallo seguido", () => { expect(escalatedCooldownMs(60_000, "quota", 429, 1)).toBe(120_000); expect(escalatedCooldownMs(60_000, "quota", 429, 3)).toBe(480_000); });
+  it("tiene tope", () => { expect(escalatedCooldownMs(600_000, "fatal", 400, 8)).toBe(6 * 3600_000); expect(escalatedCooldownMs(120_000, "retryable", 408, 8)).toBe(30 * 60_000); });
+  it("sin pausa base no pausa", () => expect(escalatedCooldownMs(0, "fatal", 401, 5)).toBe(0));
+  it("la racha se olvida a las 2 h", () => {
+    expect(currentStreak({ n: 3, atMs: 1000 }, 1000 + STREAK_WINDOW_MS - 1)).toBe(3);
+    expect(currentStreak({ n: 3, atMs: 1000 }, 1000 + STREAK_WINDOW_MS + 1)).toBe(0);
+    expect(currentStreak(undefined, 0)).toBe(0); expect(currentStreak({ n: "x" }, 0)).toBe(0);
+  });
 });
