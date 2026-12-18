@@ -717,6 +717,20 @@ button.ghost{border-radius:9px}
 .mc-changed{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;font-size:12px}
 .mc-live{max-height:160px;overflow:auto;font-size:12px;color:var(--muted);margin-top:4px}.mc-live p{margin:2px 0}
 .mc-undo{display:flex;justify-content:flex-end}
+.mc-note{display:flex;gap:6px;align-items:flex-start;font-size:13px}.mc-note svg{flex:none;margin-top:3px}
+.mc-summary{border:1px solid color-mix(in srgb,#22c55e 40%,var(--line));border-radius:14px;padding:10px 12px;background:color-mix(in srgb,#22c55e 7%,var(--panel))}.mc-summary.bad{border-color:var(--warn-line);background:var(--warn-bg)}
+.mc-summary p{margin:4px 0}.mc-summary ul{margin:4px 0 0;padding-left:18px}
+.mc-sum-files{display:grid;gap:4px;margin:6px 0}
+.mc-sum-file{display:flex;align-items:center;gap:6px;width:100%;text-align:left;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font-size:12px;cursor:pointer;min-width:0}
+.mc-sum-file code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mc-sum-file:hover{border-color:var(--accent)}
+.mc-diff{max-width:min(1000px,96vw);width:100%}.mc-diff .modal-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.mc-diff .modal-head h2{font-size:14px;margin:0;min-width:0;overflow-wrap:anywhere}
+.mc-diff-body{max-height:72vh;overflow:auto;background:var(--code);border-radius:0 0 14px 14px;padding:6px 0;font-size:12px}
+.mc-hunk+.mc-hunk{margin-top:8px}.mc-hunk-head{padding:2px 10px;color:var(--muted);font-size:11px;background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.mc-dl{display:grid;grid-template-columns:3.2em 3.2em 1.4em 1fr;align-items:start;line-height:1.5}.mc-dl .n{color:var(--muted);text-align:right;padding-right:6px;user-select:none;font-size:11px}.mc-dl .s{text-align:center;user-select:none}
+.mc-dl code{white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,Menlo,Consolas,monospace;background:none;padding:0}
+.mc-dl.add{background:color-mix(in srgb,#22c55e 16%,transparent)}.mc-dl.del{background:color-mix(in srgb,#ef4444 16%,transparent)}.mc-dl.more{display:block;padding:6px 10px;color:var(--muted)}
+.mc-diff-body .mc-dl.add,.mc-diff-body .mc-dl.del{color:var(--text);font-weight:400}
+@media (max-width:600px){.mc-dl{grid-template-columns:2.4em 2.4em 1.2em 1fr;font-size:11px}}
 .mc-zoom{max-width:min(960px,96vw)}.mc-zoom img{display:block;width:100%;height:auto;border-radius:0 0 14px 14px;background:#fff}
 
 /* ── Avisos, campana de notificaciones y avisos flotantes ── */

@@ -3,7 +3,7 @@ import { extractFiles, safePath } from "./files";
 import { isBinaryContent, keepShape, toLF } from "./projectFiles";
 import { applyEdits, extractEdits } from "./codeEdits";
 
-export interface AgentChange { path: string; kind: "nuevo" | "modificado" | "eliminado"; content: string; added: number; removed: number }
+export interface AgentChange { path: string; kind: "nuevo" | "modificado" | "eliminado"; content: string; added: number; removed: number; via?: "edit" | "whole" | "delete" }
 /** Lee la respuesta del agente: plan, archivos completos, ediciones parciales (BUSCAR/REEMPLAZAR) y archivos a borrar. */
 export function parseAgentReply(full: string, current: Record<string, string>): { notes: string; changes: AgentChange[]; failed: string[] } {
   const changes: AgentChange[] = []; const failed: string[] = [];
@@ -20,18 +20,18 @@ export function parseAgentReply(full: string, current: Record<string, string>): 
     r.failed.forEach(f => failed.push(`${e.path}: no encontré «${f}»`));
     const next = keepShape(current[e.path], r.content);
     if (next === current[e.path]) continue;
-    changes.push({ path: e.path, kind: "modificado", content: next, ...lineDiff(toLF(current[e.path]), r.content) });
+    changes.push({ path: e.path, kind: "modificado", content: next, via: "edit", ...lineDiff(toLF(current[e.path]), r.content) });
   }
   for (const f of whole) {
     if (f.path in current && isBinaryContent(current[f.path])) { failed.push(`${f.path}: es un archivo binario (imagen, sonido…); no se reemplaza por texto`); continue; }
     const content = keepShape(current[f.path], f.content);
     if (current[f.path] === content) continue;
     const d = lineDiff(toLF(current[f.path] ?? ""), toLF(content));
-    changes.push({ path: f.path, kind: f.path in current ? "modificado" : "nuevo", content, ...d });
+    changes.push({ path: f.path, kind: f.path in current ? "modificado" : "nuevo", content, via: "whole", ...d });
   }
   for (const m of text.matchAll(/^\s*ELIMINAR:\s*(\S+)\s*$/gim)) {
     const p = safePath(m[1]);
-    if (p && p in current && !changes.some(c => c.path === p)) changes.push({ path: p, kind: "eliminado", content: "", added: 0, removed: current[p].split("\n").length });
+    if (p && p in current && !changes.some(c => c.path === p)) changes.push({ path: p, kind: "eliminado", content: "", added: 0, removed: current[p].split("\n").length, via: "delete" });
   }
   const notes = text.replace(/```[\s\S]*?(```|$)/g, "").replace(/^\s*ELIMINAR:.*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
   return { notes, changes, failed };

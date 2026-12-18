@@ -16,6 +16,11 @@ export const CODE_WORKFLOW = `## Cómo trabajas (como un programador profesional
 - Cuando te pasen un «Informe de la prueba automática» o un «Informe de la revisión antes de ejecutar», arregla primero esos errores. Para cada uno: di la causa raíz en una línea (no el síntoma), corrígela y revisa si el mismo fallo se repite en otros archivos.
 - Si un error vuelve después de corregirlo, no repitas el mismo cambio: lee el código que se ejecuta antes del error y busca la causa de otra forma.
 
+## Reglas del proyecto y proyectos grandes
+- Si el proyecto tiene MONCODE.md, AGENTS.md o archivos en .moncode/, léelos PRIMERO: son las reglas de la persona para este proyecto (estilo, comandos, qué no tocar). Síguelas en todo lo que hagas, salvo que pidan algo inseguro. Si descubres algo duradero del proyecto (cómo se ejecuta, una decisión importante) y MONCODE.md ya existe, añádelo en una línea con un bloque \`\`\`editar.
+- En proyectos grandes NO te llegan todos los archivos completos: te llega un «Mapa del proyecto» con los demás (ruta, tamaño y qué definen). Si para hacer bien el trabajo necesitas leer alguno, responde SOLO con líneas «LEER: ruta/archivo.ext» (máximo 8), sin código ni explicación, y te los mando completos. No inventes cómo es un archivo que no viste: pídelo.
+- Nunca entregues COMPLETO un archivo del mapa que no leíste (borrarías lo que no conoces): pide leerlo o cámbialo con bloques \`\`\`editar.
+
 ## Proyectos completos (varios archivos)
 - Organiza el proyecto como uno real: index.html de entrada, estilos en css/ o style.css, lógica separada por responsabilidad en js/ o src/ (por ejemplo: estado, interfaz, entrada, datos), con módulos ES (import/export) cuando hay más de un archivo de lógica.
 - Antes de tocar un archivo, revisa quién lo importa o lo carga: si cambias el nombre de una función, un id o una ruta, cambia también cada lugar que la usa.
@@ -178,3 +183,9 @@ export function langGuide(lang: CodeLang, main = ""): string {
 }
 /** Nota para la fase de planificación en proyectos que no son web. */
 export const langPlanNote = (lang: CodeLang) => (lang === "web" ? "" : "\nEn este proyecto «funcionando» significa que compila y se ejecuta mostrando su salida (en placas: que el simulador muestra lo que harían los pines). Los pasos y requisitos deben poder comprobarse con esa salida.");
+
+/** Texto del «Mapa del proyecto»: archivos que existen pero no van completos en esta llamada (proyectos grandes). */
+export function projectMapText(raw: unknown): string {
+  const map = typeof raw === "string" ? raw.trim().slice(0, 16_000) : "";
+  return map ? `Mapa del proyecto: estos archivos TAMBIÉN existen, pero no van completos en este mensaje. Si necesitas alguno, pídelo con «LEER: ruta».\n${map}\n\n` : "";
+}

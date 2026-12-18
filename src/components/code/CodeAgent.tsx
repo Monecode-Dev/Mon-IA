@@ -1,7 +1,7 @@
 // Agente de Mon Code: trabaja como un programador (planea por pasos, escribe, ejecuta, mira la pantalla, prueba,
 // corrige) y te va mandando capturas de cómo va. También conserva el modo «revisar antes de aplicar».
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Bot, Camera, Check, CircleDashed, Loader2, Play, RotateCcw, Square, X } from "lucide-react";
+import { ArrowUp, Bot, Camera, Check, CircleDashed, FileDiff, Loader2, MessageSquarePlus, Play, RotateCcw, Square, X } from "lucide-react";
 import { enterSends } from "../../lib/device";
 import { streamCall } from "../../lib/api";
 import { ALL_MODELS, EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
@@ -12,7 +12,10 @@ import { duplicateGlobals, lintProject, parseRequirements, reviewClean, syntaxPr
 import { wantsAppAi } from "../../lib/appAi";
 import { langById, langFromInstruction, mainFile } from "../../lib/codeLangs";
 import { runCheck as runReport, runRemote, runSummary, type RunView } from "../../lib/codeRunner";
-import { binaryForAI, isBinaryContent } from "../../lib/projectFiles";
+import { guardUnseen, onlyReads, pickContext, readRequests } from "../../lib/codeContext";
+import { howToTry, jobChanges, type FileChange } from "../../lib/codeDiff";
+import { retryDelay, retryNote, type RetryInfo } from "../../lib/codeRetry";
+import DiffView from "./DiffView";
 import { FileCards, bundleHtml } from "../FileCards";
 import { notify } from "../../lib/notify";
 import type { ProjectFile } from "../../lib/files";
@@ -23,8 +26,10 @@ import VoiceButton from "../VoiceButton";
 
 type Mode = "automatico" | "crear" | "corregir" | "explicar" | "optimizar";
 interface Shot { src: string; caption: string }
+interface Summary { changes: FileChange[]; before: Record<string, string>; after: Record<string, string>; tryIt: string[]; ok: boolean }
 interface Turn {
-  role: "user" | "assistant" | "shots" | "plan" | "run"; text: string;
+  role: "user" | "assistant" | "shots" | "plan" | "run" | "summary" | "note"; text: string;
+  /** resumen final del trabajo (archivos cambiados, se pueden ver las diferencias) */ summary?: Summary;
   /** salida de una ejecución (proyectos que no son web) */ run?: RunView;
   /** archivos que propuso la IA (modo revisar: artefactos antes de aplicar) */ files?: ProjectFile[]; project?: ProjectFile[];
   /** cambios aplicados en modo «trabajar solo» */ changed?: { path: string; kind: string; added: number; removed: number }[];
@@ -61,6 +66,15 @@ export function narrate(acc: string): { text: string; writing: string } {
   return { text: text.replace(/\n{3,}/g, "\n\n").trim().slice(-900), writing };
 }
 const fenceName = (info: string) => (info.includes(":") ? info.slice(info.indexOf(":") + 1).trim() : info.trim()) || "código";
+/** Espera que se corta si cancelas. */
+const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((ok, fail) => {
+  const t = setTimeout(ok, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(t); fail(new DOMException("Cancelado", "AbortError")); }, { once: true });
+});
+/** Indicaciones que añadiste mientras trabajaba: van en cada llamada desde ese momento. */
+export const withNotes = (instruction: string, notes: string[]) => notes.length
+  ? `${instruction}\n\nIndicaciones que la persona añadió mientras trabajabas (síguelas desde ahora; si chocan con lo anterior, mandan estas):\n${notes.map(n => `- ${n}`).join("\n")}`.slice(0, instruction.length + 1800)
+  : instruction;
 
 export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLang, onRun, onApply, aiModel, aiChoices, onAiModel, github, onGithubPush }: {
   plan: string; files: Record<string, string>; logs: Log[]; mobile: boolean;
@@ -93,22 +107,57 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   const [askAi, setAskAi] = useState<string | null>(null); const aiNow = useRef("");
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, build, askAi]);
   const add = (t: Turn) => setTurns(x => [...x, t]);
+  /** Archivos que la IA pidió leer o que cambiaron en este trabajo (en proyectos grandes van completos). */
+  const focusNow = useRef(new Set<string>());
+  /** Indicaciones que añades mientras trabaja; usedNotes: cuántas ya vio la IA. */
+  const notesNow = useRef<string[]>([]); const usedNotes = useRef(0);
+  const [diff, setDiff] = useState<{ path: string; before: string; after: string } | null>(null);
   /** Pidió subir los cambios a GitHub: al terminar se le muestra el botón para confirmarlo. */
   const [pushAsk, setPushAsk] = useState<string | null>(null);
 
-  /** Una llamada al agente. phase: plan (solo pasos), step (un paso del plan) o single (todo de una vez). */
-  async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review" | "audit"; focus?: "bugs" | "requisitos" | "movil"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }, quiet = false) {
-    let acc = "";
-    // Los binarios (imágenes, sonidos…) no se mandan: la IA recibe una descripción y su ruta, y no los reescribe.
-    const list = Object.entries(current).map(([path, content]) => ({ path, content: isBinaryContent(content) ? binaryForAI(path, content) : content }));
+  /**
+   * Una llamada al agente. phase: plan (solo pasos), step (un paso del plan) o single (todo de una vez).
+   * Proyectos grandes: manda lo importante completo y un mapa del resto; si la IA pide «LEER: ruta», se los manda (2 vueltas como máximo).
+   * Si el modelo se corta o está ocupado, lo reintenta solo (el mensaje que falló no se cobra).
+   * Devuelve el texto y qué archivos vio completos (para no dejarla reescribir uno que no vio).
+   */
+  async function callAgent(instruction: string, current: Record<string, string>, extra: { phase?: "plan" | "step" | "review" | "audit"; focus?: "bugs" | "requisitos" | "movil"; plan?: string; step?: number; total?: number; report?: string; screenshot?: string; errors?: string }, quiet = false): Promise<{ text: string; sent: string[] }> {
     const codeLang = langNow.current; const main = codeLang === "web" ? "" : mainFile(codeLang, current) ?? langById(codeLang).main;
-    const r = await streamCall<{ text: string; githubPush?: boolean }>("monCode", { instruction, files: list, model, effort, mode, lang: codeLang, ...(main ? { main } : {}), ...(github ? { github } : {}), ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, d => {
-      acc += d; if (quiet) return;
-      const n = narrate(acc); setLive(n.text); if (n.writing) setStatus(n.writing);
-      else if (extra.phase === "plan") setStatus("Planeando los pasos");
-    }, abort.current!.signal, quiet ? undefined : setStatus);
-    if (r.githubPush && onGithubPush) setPushAsk(instruction);
-    return r.text;
+    const reads: string[] = [];
+    for (let readRound = 0; ; readRound++) {
+      const ctx = pickContext(current, { instruction, extra: [extra.errors, extra.report].filter(Boolean).join("\n"), focus: [...focusNow.current, ...reads], main: main || undefined });
+      usedNotes.current = notesNow.current.length;
+      const ask = withNotes(instruction, notesNow.current);
+      const r = await callOnce({ instruction: ask, files: ctx.files, ...(ctx.map ? { map: ctx.map } : {}), model, effort, mode, lang: codeLang, ...(main ? { main } : {}), ...(github ? { github } : {}), ...(aiNow.current && aiNow.current !== "none" ? { aiModel: aiNow.current } : {}), ...extra }, extra.phase, quiet);
+      if (r.githubPush && onGithubPush) setPushAsk(instruction);
+      const want = onlyReads(r.text) ? readRequests(r.text, current, ctx.sent) : [];
+      if (!want.length || readRound >= 2) return { text: r.text, sent: ctx.sent };
+      want.forEach(p => { focusNow.current.add(p); reads.push(p); });
+      if (!quiet) add({ role: "assistant", text: `📖 Es un proyecto grande: leo ${want.length === 1 ? "un archivo más" : `${want.length} archivos más`} antes de cambiar nada (${want.join(", ")}).` });
+    }
+  }
+  async function callOnce(req: Record<string, unknown>, phase: string | undefined, quiet: boolean) {
+    for (let attempt = 0; ; attempt++) {
+      let acc = "";
+      try {
+        return await streamCall<{ text: string; githubPush?: boolean }>("monCode", req, d => {
+          acc += d; if (quiet) return;
+          const n = narrate(acc); setLive(n.text); if (n.writing) setStatus(n.writing);
+          else if (phase === "plan") setStatus("Planeando los pasos");
+        }, abort.current!.signal, quiet ? undefined : setStatus);
+      } catch (e) {
+        const wait = retryDelay(e as RetryInfo, attempt);
+        if (wait === null) throw e;
+        if (!quiet) { setLive(""); setStatus(retryNote(e as RetryInfo, attempt)); }
+        await pause(wait, abort.current?.signal);
+      }
+    }
+  }
+  /** Cambios que se pueden aplicar: los que reescriben completo un archivo que la IA no vio se rechazan y se le avisa. */
+  function safeChanges(reply: string, cur: Record<string, string>, sent: string[]) {
+    const parsed = parseAgentReply(reply, cur);
+    const g = guardUnseen(parsed.changes, cur, sent);
+    return { ...parsed, changes: g.changes, failed: [...parsed.failed, ...g.blocked.map(p => `${p}: lo entregaste completo sin haberlo leído (está en el mapa). Pídelo con «LEER: ${p}» o cámbialo con bloques editar`)] };
   }
   /** Ejecuta el proyecto en un navegador oculto, lo prueba y saca capturas. */
   async function check(current: Record<string, string>): Promise<CheckReport | null> {
@@ -149,8 +198,21 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   const errorsOf = (r: CheckReport | null) => (r ? [...new Set(r.logs.filter(l => l.type === "error").map(l => l.msg))] : []);
   const lastShot = (r: CheckReport | null) => r?.shots[r.shots.length - 1]?.src ?? "";
 
+  /** Mientras trabaja: lo que escribes es una indicación que la IA ve desde la siguiente llamada (no detiene el trabajo). */
+  function addNote(note = text.trim()) {
+    if (!note) return;
+    notesNow.current = [...notesNow.current, note.slice(0, 600)].slice(-5);
+    setText(""); add({ role: "note", text: note });
+  }
+  /** Al terminar: si una indicación llegó cuando ya no quedaban llamadas, vuelve a la caja para que la mandes. */
+  function leftoverNotes() {
+    const left = notesNow.current.slice(usedNotes.current);
+    if (left.length) { setText(t => [t, ...left].filter(Boolean).join("\n")); setStatus("Tu indicación llegó cuando ya había terminado: está en la caja, envíala para aplicarla."); }
+    notesNow.current = []; usedNotes.current = 0;
+  }
   async function send(instruction = text.trim(), errors = "", fix = false, ai = aiModel) {
-    if (!instruction || busy) return;
+    if (busy) { if (!fix && instruction === text.trim()) addNote(instruction); return; }
+    if (!instruction) return;
     // Si el pedido lleva IA dentro (un NPC que habla, un chatbot…), primero se elige el modelo entre los del plan.
     if (!fix && !ai && wantsAppAi(instruction) && aiChoices.length) { setText(""); setAskAi(instruction); return; }
     setAskAi(null); aiNow.current = ai;
@@ -160,6 +222,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     if (asked && asked !== lang && (blank || lang === "web" && !Object.keys(filesNow.current).some(p => /\.html?$/i.test(p) && STARTER[p] !== filesNow.current[p]))) { langNow.current = asked; onLang(asked); }
     else langNow.current = lang;
     setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setResume(null); setPushAsk(null); setStatus("Leyendo tu proyecto");
+    focusNow.current = new Set(); notesNow.current = []; usedNotes.current = 0;
     add({ role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction });
     abort.current = new AbortController();
     try {
@@ -168,7 +231,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     } catch (e) {
       if ((e as Error).name !== "AbortError") { setError(e); if (!fix) setText(instruction); }
       else setStatus("Cancelado. Lo que ya se aplicó sigue en el proyecto (puedes deshacerlo en el historial).");
-    } finally { setBusy(false); setLive(""); setBuild(null); }
+    } finally { setBusy(false); setLive(""); setBuild(null); leftoverNotes(); }
   }
 
   // ── Modo «trabajar solo»: plan → pasos (aplicar, probar, capturar) → corregir lo que falle ──
@@ -178,7 +241,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     let steps = from?.steps ?? []; let reqs = from?.reqs ?? [];
     if (!from && !errors && wantsSteps(mode, instruction, cur, STARTER)) {
       setStatus("Planeando los pasos");
-      const planReply = await callAgent(instruction, cur, { phase: "plan" });
+      const planReply = (await callAgent(instruction, cur, { phase: "plan" })).text;
       steps = parsePlan(planReply); reqs = parseRequirements(planReply);
       const idea = /##\s*Idea[^\n]*\n([\s\S]*?)(?=\n##|$)/i.exec(planReply)?.[1]?.trim() ?? "";
       if (steps.length >= 2) add({ role: "plan", text: idea, steps, reqs });
@@ -188,17 +251,20 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     const reqText = reqs.length ? `\n\nRequisitos que debe cumplir:\n${reqs.map(r => `- ${r}`).join("\n")}` : "";
     const planText = steps.map((s, k) => `${k + 1}. ${s}`).join("\n") + reqText;
     let report = from?.report ?? ""; let shot = from?.shot ?? ""; let lastCheck = null as CheckReport | null;
+    let tests = 0; let fixesDone = 0; let tryIt: string[] = [];
     const apply = (changes: AgentChange[], note: string) => {
       const next = { ...cur };
       for (const c of changes) { if (c.kind === "eliminado") delete next[c.path]; else next[c.path] = c.content; }
       onApply(next, note, !snapped); snapped = true; cur = next;
+      changes.forEach(c => { if (c.kind !== "eliminado") focusNow.current.add(c.path); });
     };
     const round = async (label: string, extra: Parameters<typeof callAgent>[2], i: number) => {
       setBuild(b => (steps.length ? { steps, done: i, current: i, label } : b));
-      const reply = await callAgent(instruction, cur, extra);
-      const { notes, changes, failed } = parseAgentReply(reply, cur);
+      const { text: reply, sent } = await callAgent(instruction, cur, extra);
+      const { notes, changes, failed } = safeChanges(reply, cur, sent);
+      if (howToTry(notes).length) tryIt = howToTry(notes);
       if (changes.length) apply(changes, `Antes de: ${instruction.slice(0, 120)}`);
-      lastCheck = changes.length || !lastCheck ? await check(cur) : lastCheck;
+      if (changes.length || !lastCheck) { lastCheck = await check(cur); tests++; }
       const errs = errorsOf(lastCheck);
       add({ role: "assistant", text: notes || (changes.length ? "Listo." : reply), changed: changes.map(c => ({ path: c.path, kind: c.kind, added: c.added, removed: c.removed })) });
       if (lastCheck?.shots.length) add({ role: "shots", text: label, shots: lastCheck.shots, problems: errs.length });
@@ -228,6 +294,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
       const hint = stuck ? "\n\nLa corrección anterior NO resolvió estos errores. No repitas el mismo cambio: busca la causa raíz (lee el código que se ejecuta antes del error) o reescribe completa la parte afectada." : "";
       const { changes } = await round(`Corrección ${fixes + 1}`, { report: report + hint, screenshot: shot }, steps.length);
       if (!changes.length) break;
+      fixesDone++;
       if (sig(lastCheck) === before) { stuck++; if (stuck >= 2) break; } else stuck = 0;
     }
     // Revisión final, como la haría un programador con experiencia: compara el código con lo pedido y corrige
@@ -239,7 +306,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     if (focuses.length && JSON.stringify(start) !== JSON.stringify(cur)) {
       setStatus(`${focuses.length} auditores revisan el código a la vez`);
       const found = await Promise.all(focuses.map(async focus => {
-        try { return { focus, reply: await callAgent(instruction, cur, { phase: "audit", focus, plan: planText, report }, true) }; }
+        try { return { focus, reply: (await callAgent(instruction, cur, { phase: "audit", focus, plan: planText, report }, true)).text }; }
         catch (e) { if ((e as Error).name === "AbortError") throw e; return { focus, reply: "" }; }
       }));
       const label = { bugs: "Errores", requisitos: "Requisitos", movil: "Celular y uso" } as const;
@@ -257,11 +324,11 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     for (let r = 0; r < (auditorsClean ? 0 : reviews) && JSON.stringify(start) !== JSON.stringify(cur); r++) {
       setStatus(`Revisando el código como un revisor exigente${reviews > 1 ? ` (vuelta ${r + 1} de ${reviews})` : ""}`);
       const before = cur; const beforeCheck = lastCheck; const beforeReport = report; const beforeShot = shot;
-      let reply = "";
+      let reply = ""; let reviewSent: string[] = [];
       // La revisión es un extra: si los modelos gratis están ocupados (muchas llamadas seguidas), espera un poco y
       // lo intenta una vez más; si sigue sin modelo, el trabajo de los pasos ya quedó aplicado y probado.
       for (let attempt = 0; attempt < 2 && !reply; attempt++) {
-        try { reply = await callAgent(instruction, cur, { phase: "review", plan: planText, report: auditNotes ? `Hallazgos de los auditores (corrígelos primero):\n${auditNotes}\n\n${report}` : report, screenshot: attempt ? "" : shot }); auditNotes = ""; }
+        try { ({ text: reply, sent: reviewSent } = await callAgent(instruction, cur, { phase: "review", plan: planText, report: auditNotes ? `Hallazgos de los auditores (corrígelos primero):\n${auditNotes}\n\n${report}` : report, screenshot: attempt ? "" : shot })); auditNotes = ""; }
         catch (e) {
           if ((e as Error).name === "AbortError") throw e;
           if (attempt) break;
@@ -277,10 +344,10 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
         break;
       }
       if (reviewClean(reply)) { add({ role: "assistant", text: "🔎 Revisé el código contra lo que pediste: no encontré fallos." }); break; }
-      const { notes, changes } = parseAgentReply(reply, cur);
+      const { notes, changes } = safeChanges(reply, cur, reviewSent);
       if (!changes.length) { add({ role: "assistant", text: `🔎 ${notes || "Revisé el código."}` }); break; }
       apply(changes, `Antes de la revisión: ${instruction.slice(0, 100)}`);
-      lastCheck = await check(cur);
+      lastCheck = await check(cur); tests++;
       add({ role: "assistant", text: `🔎 ${notes || "Corregí lo que encontró la revisión."}`, changed: changes.map(c => ({ path: c.path, kind: c.kind, added: c.added, removed: c.removed })) });
       report = lastCheck ? describeCheck(lastCheck) : ""; shot = lastShot(lastCheck); lastReport.current = report;
       if (lastCheck?.shots.length) add({ role: "shots", text: "Después de la revisión", shots: lastCheck.shots, problems: errorsOf(lastCheck).length });
@@ -300,16 +367,23 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     const errs = errorsOf(lastCheck);
     const ok = !lastCheck || !checkFailed(lastCheck);
     setStatus(ok ? `Trabajo terminado ✓ ${lastCheck ? (isWebNow() ? "probado sin errores" : lastCheck.run?.simulated ? "simulado sin errores" : "compilado y ejecutado sin errores") : isWebNow() ? "(sin index.html para probar)" : "(no se pudo ejecutar aquí)"}` : `Terminé, pero la prueba aún muestra ${errs.length ? `${errs.length} error(es)` : "problemas"}. Puedes pedirme que lo revise otra vez.`);
-    if (JSON.stringify(start) !== JSON.stringify(cur)) add({ role: "assistant", text: "", undo: start });
+    if (JSON.stringify(start) !== JSON.stringify(cur)) {
+      // Resumen final (como el «walkthrough» de Antigravity o el /diff de Codex): qué cambió, cómo se probó y cómo probarlo tú.
+      const changed = jobChanges(start, cur);
+      const parts = [steps.length ? `${steps.length} pasos` : "", tests ? `${tests} ${tests === 1 ? "prueba" : "pruebas"}` : "", fixesDone ? `${fixesDone} ${fixesDone === 1 ? "corrección" : "correcciones"}` : "",
+        `${changed.length} ${changed.length === 1 ? "archivo" : "archivos"}`].filter(Boolean).join(" · ");
+      add({ role: "summary", text: `${parts}. ${ok ? (lastCheck ? "La última prueba pasó sin errores." : "No se pudo probar aquí.") : "La última prueba todavía muestra problemas."}`, summary: { changes: changed, before: start, after: cur, tryIt, ok } });
+      add({ role: "assistant", text: "", undo: start });
+    }
     notify({ kind: "code", title: ok ? "Mon Code terminó tu código" : "Mon Code terminó, con algo por revisar", body: instruction.slice(0, 100), tab: "code" });
   }
 
   // ── Modo «revisar antes de aplicar» (el de siempre) ──
   async function proposal(instruction: string, errors: string, fix: boolean) {
     const cur = { ...filesNow.current };
-    const reply = await callAgent(instruction, cur, { errors });
+    const { text: reply, sent } = await callAgent(instruction, cur, { errors });
     setStatus("Preparando cambios para revisar");
-    const { notes, changes, failed } = parseAgentReply(reply, cur);
+    const { notes, changes, failed } = safeChanges(reply, cur, sent);
     const proposed = changes.filter(c => c.kind !== "eliminado").map(c => ({ path: c.path, content: c.content, lang: c.path.split(".").pop() ?? "" }));
     const merged = { ...cur }; changes.forEach(c => { if (c.kind === "eliminado") delete merged[c.path]; else merged[c.path] = c.content; });
     const warn = failed.length ? `\n\n⚠️ No pude aplicar ${failed.length} cambio(s): ${failed.slice(0, 3).join("; ")}` : "";
@@ -340,7 +414,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     const r = resume; setResume(null); setBusy(true); setError(null); abort.current = new AbortController();
     try { await work(r.instruction, "", r); }
     catch (e) { if ((e as Error).name !== "AbortError") setError(e); }
-    finally { setBusy(false); setLive(""); setBuild(null); }
+    finally { setBusy(false); setLive(""); setBuild(null); leftoverNotes(); }
   }
 
   const consoleErrors = logs.filter(l => l.type === "error");
@@ -355,6 +429,11 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
             {t.reqs && t.reqs.length > 0 && <><b className="tiny">Lo que voy a comprobar al final</b><ul className="tiny">{t.reqs.map(r => <li key={r}>{r}</li>)}</ul></>}</div>
         : t.role === "run" && t.run ? <div key={i} className="code-turn assistant mc-run-turn"><div className="tiny"><b className={t.run.ok && t.run.stage === "run" && !t.run.timedOut ? "ok" : "bad"}>{t.text}</b> <small className="muted">· {t.run.main}</small></div>
             <pre>{[t.run.stage === "compile" ? t.run.compileOutput : "", t.run.stdout, t.run.stderr].filter(x => x.trim()).join("\n").slice(-2500) || "(sin salida)"}</pre></div>
+        : t.role === "note" ? <div key={i} className="code-turn user mc-note"><MessageSquarePlus size={13}/> <span><small className="muted">Indicación mientras trabajaba</small><br/>{t.text}</span></div>
+        : t.role === "summary" && t.summary ? <div key={i} className={`code-turn assistant mc-summary${t.summary.ok ? "" : " bad"}`}><b>Resumen del trabajo</b><p className="tiny">{t.text}</p>
+            <div className="mc-sum-files">{t.summary.changes.map(c => <button key={c.path} className="mc-sum-file" onClick={() => setDiff({ path: c.path, before: t.summary!.before[c.path] ?? "", after: t.summary!.after[c.path] ?? "" })} title="Ver qué cambió">
+              <span className={`mc-kind ${c.kind}`}>{c.kind}</span> <code>{c.path}</code> <small><span className="add">+{c.added}</span> <span className="del">−{c.removed}</span></small> <FileDiff size={13}/></button>)}</div>
+            {t.summary.tryIt.length > 0 && <><b className="tiny">Pruébalo así</b><ul className="tiny">{t.summary.tryIt.map(x => <li key={x}>{x}</li>)}</ul></>}</div>
         : t.role === "shots" ? <div key={i} className="mc-shots"><div className="tiny"><Camera size={12}/> <b>{t.text}</b>{t.problems ? <span className="bad"> · {t.problems} error(es)</span> : <span className="ok"> · sin errores</span>}</div>
             <div className="mc-shots-row">{t.shots!.map((s, k) => <button key={k} onClick={() => setZoom(s)} title="Ver grande"><img src={s.src} alt={`Captura: ${s.caption}`}/><small>{s.caption}</small></button>)}</div></div>
         : t.undo ? <div key={i} className="mc-undo"><button className="ghost small" disabled={busy} onClick={() => { if (confirm("¿Volver el proyecto a como estaba antes de este trabajo? La versión actual se guarda en el historial.")) onApply(t.undo!, "Antes de deshacer el trabajo del agente", true); }}><RotateCcw size={13}/> Deshacer todo este trabajo</button></div>
@@ -378,7 +457,8 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
         <b>Cambios propuestos ({review.changes.length})</b><p className="tiny muted">Elige cuáles aplicar. Se guarda una copia en el historial antes de cambiar nada. Después lo pruebo y te mando una captura.</p>
         {review.changes.map(c => <label key={c.path} className="mc-change">
           <input type="checkbox" checked={review.accepted.includes(c.path)} onChange={e => setReview({ ...review, accepted: e.target.checked ? [...review.accepted, c.path] : review.accepted.filter(x => x !== c.path) })}/>
-          <span className={`mc-kind ${c.kind}`}>{c.kind}</span><code>{c.path}</code><span className="spacer"/><small><span className="add">+{c.added}</span> <span className="del">−{c.removed}</span></small></label>)}
+          <span className={`mc-kind ${c.kind}`}>{c.kind}</span><code>{c.path}</code><span className="spacer"/><small><span className="add">+{c.added}</span> <span className="del">−{c.removed}</span></small>
+          <button type="button" className="ghost small" onClick={e => { e.preventDefault(); setDiff({ path: c.path, before: filesNow.current[c.path] ?? "", after: c.content }); }} aria-label={`Ver cambios de ${c.path}`}><FileDiff size={13}/></button></label>)}
         <div className="row"><button className="primary small" disabled={!review.accepted.length} onClick={() => void applyReview()}><Check size={13}/> Aplicar {review.accepted.length}</button><button className="ghost small" onClick={() => { setReview(null); setStatus("Cambios descartados"); }}><X size={13}/> Descartar</button></div>
       </div>}
       {!busy && !review && status && <div className={`mc-state${badState ? " bad" : ""}`}>{status}
@@ -389,7 +469,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     </div>
     <ErrorCard error={error} onClose={() => setError(null)} onRetry={resume ? () => void continueBuild() : () => void send()} compact support={{ area: "code" }}/>
     <div className="composer">
-      <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="¿Qué creamos o cambiamos?" aria-label="Instrucción para el agente"
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder={busy ? "Añade una indicación mientras trabajo (por ejemplo: «usa colores pastel»)" : "¿Qué creamos o cambiamos?"} aria-label={busy ? "Indicación para el agente mientras trabaja" : "Instrucción para el agente"}
         onKeyDown={e => { if (enterSends(e)) { e.preventDefault(); void send(); } }}/>
       <div className="composer-bar">
         <select className="mini-select" value={model} onChange={e => setModel(e.target.value)} aria-label="Modelo">{models.map(m => <option key={m}>{m}</option>)}</select>
@@ -397,13 +477,15 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
         <select className="mini-select" value={effort} onChange={e => setEffort(e.target.value as EffortId)} aria-label="Esfuerzo">{EFFORTS.filter(x => efforts.includes(x.id)).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         <span className="spacer"/>
         {!busy && <VoiceButton value={text} onChange={setText}/>}
+        {busy && text.trim() && <button className="send" onClick={() => addNote()} aria-label="Añadir indicación" title="Añadir indicación sin detener el trabajo"><MessageSquarePlus size={16}/></button>}
         {busy ? <button className="send" onClick={() => abort.current?.abort()} aria-label="Cancelar"><Square size={14}/></button>
           : <button className="send" onClick={() => void send()} disabled={!text.trim()} aria-label="Enviar"><ArrowUp size={17}/></button>}
       </div>
     </div>
     <label className="check tiny"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)}/> Trabajar solo: aplicar, probar, revisar y corregir sin preguntarme (cada paso y cada revisión usan un mensaje de tu plan; puedes deshacerlo)</label>
     {!auto && <label className="check tiny"><input type="checkbox" checked={autoFix} onChange={e => setAutoFix(e.target.checked)}/> Si la prueba encuentra errores, pedir una corrección automática (una vez)</label>}
-    <p className="tiny muted"><Bot size={11}/> Tus archivos se envían a la IA solo cuando le pides algo. Mientras trabaja, mejor no edites los archivos.</p>
+    <p className="tiny muted"><Bot size={11}/> Tus archivos se envían a la IA solo cuando le pides algo. Mientras trabaja puedes escribirle indicaciones; mejor no edites los archivos. Si el proyecto tiene un MONCODE.md, sigue sus reglas.</p>
+    {diff && <DiffView path={diff.path} before={diff.before} after={diff.after} onClose={() => setDiff(null)}/>}
     {zoom && <div className="modal-wrap" onClick={() => setZoom(null)}><div className="modal mc-zoom" onClick={e => e.stopPropagation()} role="dialog" aria-label="Captura">
       <div className="modal-head"><h2>{zoom.caption}</h2><button className="ghost" onClick={() => setZoom(null)} aria-label="Cerrar"><X size={18}/></button></div>
       <img src={zoom.src} alt={zoom.caption}/></div></div>}

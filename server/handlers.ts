@@ -27,7 +27,7 @@ import { builtInPromo, cleanPromoCode } from "./promos.js";
 import { applyDuetTags, duetContext, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
-import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, readCodeLang, readCodeTask } from "./codeAgent.js";
+import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, projectMapText, readCodeLang, readCodeTask } from "./codeAgent.js";
 import { RunBusy, canRun, runAllowed, runProject } from "./codeRun.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
@@ -2263,7 +2263,7 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
     : code.trim() ? `Código actual:\n\`\`\`html:index.html\n${code}\n\`\`\`\n\n` : "Proyecto vacío.\n\n";
   // Fases (plan → pasos) e informe de la prueba automática que hace el navegador. Ver server/codeAgent.ts.
   const task = readCodeTask(request.data);
-  const userText = `${projectText}${errors ? `Errores de la consola al ejecutar:\n${errors}\n\n` : ""}${codeTaskText(task, instruction)}`;
+  const userText = `${projectText}${projectMapText(request.data?.map)}${errors ? `Errores de la consola al ejecutar:\n${errors}\n\n` : ""}${codeTaskText(task, instruction)}`;
   // Captura de la última prueba: solo la ven las rutas con visión verificada; las demás reciben el informe en texto.
   const shot = task.phase === "plan" ? "" : (() => { try { return readImage(request.data?.screenshot); } catch { return ""; } })();
   // Conectores: MonBase / Firebase / GitHub… (la demo y los invitados no tienen cuentas conectadas).
