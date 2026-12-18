@@ -20,7 +20,7 @@ import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverAct
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { geminiImageModels } from "./geminiImages.js";
 import { BRANCH_RE, REPO_RE, GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, emptyRepoNamed, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
-import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
+import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Aspect, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
 import { CANON_SEED, CANON_VERSION, LEGACY_HASHES } from "./canon-seed.js";
 import { builtInPromo, cleanPromoCode } from "./promos.js";
@@ -37,6 +37,7 @@ import { ALWAYS_ON, CONNECTORS, authorizeUrl, connectorsAwareness, cleanFields, 
 import { ConnectorError, describeWrite, exchangeCode, firebaseWebConfig, monbaseProjects, refreshCredential, runAction, whoami, type Credential } from "./connectorActions.js";
 import { codeServicesNote, wantsGithubPush, type CodeServices } from "./codeServices.js";
 import { boostSystem, cleanBoost, isAdRequest, type BoostTask } from "./promptBoost.js";
+import { fitForModel, maskArea } from "./imageResize.js";
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
@@ -2367,6 +2368,9 @@ export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => 
   const strength = Math.min(0.9, Math.max(0.2, Number(request.data?.strength ?? 0.45) || 0.45));
   // Selección (máscara PNG en blanco y negro): solo se cambia la zona pintada.
   const mask = source && request.data?.mask ? readImage(request.data.mask) : "";
+  // Fotos de referencia (hasta 3): crear una imagen nueva con el mismo personaje u objeto. Solo al crear (no al editar).
+  const refs = !source && Array.isArray(request.data?.refs) ? (request.data.refs as unknown[]).slice(0, 3).map(readImage).filter(Boolean) : [];
+  const aspect: Aspect = request.data?.aspect === "vertical" || request.data?.aspect === "horizontal" ? request.data.aspect : "square";
   const guidance = cleanPrompt(icfg.images.promptGuidance);
   const guidedPrompt = guidance ? `${prompt}. Indicaciones de Mon Pics: ${guidance}` : prompt;
   const finalPrompt = sticker ? `${guidedPrompt}, die-cut sticker design, bold clean outline, flat colors, centered single subject, isolated on a plain pure white background, no text, no shadow` : guidedPrompt;
@@ -2396,10 +2400,12 @@ export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => 
   const task: ImageTask = source ? (mask ? "inpaint" : "edit") : "create";
   const settings = await imageSettings();
   // Post procesado del prompt (la persona puede apagarlo con raw:true). Las stickers conservan su estilo fijo.
-  const boost = request.data?.raw === true ? { prompt: finalPrompt, boosted: false } : sticker ? { prompt: `${(await boostPrompt(guidedPrompt, "create")).prompt}, die-cut sticker design, bold clean outline, flat colors, centered single subject, isolated on a plain pure white background, no text, no shadow`, boosted: true } : await boostPrompt(finalPrompt, task);
+  const boost = request.data?.raw === true ? { prompt: finalPrompt, boosted: false } : sticker ? { prompt: `${(await boostPrompt(guidedPrompt, "create")).prompt}, die-cut sticker design, bold clean outline, flat colors, centered single subject, isolated on a plain pure white background, no text, no shadow`, boosted: true } : await boostPrompt(finalPrompt, refs.length ? "reference" : task);
   try {
     const b64 = (d: string) => Buffer.from(d.slice(d.indexOf(",") + 1), "base64");
-    const r = await runImageChain(settings.chains[task], task, { prompt: boost.prompt, image: source ? b64(source) : undefined, mask: mask ? b64(mask) : undefined, strength }, cf,
+    // FLUX.2 solo acepta fotos de hasta 512 px: se reducen aquí sin deformarlas (el resultado sale a 1024 px).
+    const maskBytes = mask ? b64(mask) : undefined;
+    const r = await runImageChain(settings.chains[task], task, { prompt: boost.prompt, image: source ? fitForModel(b64(source)) : undefined, mask: maskBytes, strength, refs: refs.map(x => fitForModel(b64(x))), aspect, area: maskBytes ? maskArea(maskBytes) : null }, cf,
       { fluxSteps: settings.fluxSteps, editSteps: settings.editSteps, maxChars: MAX_PIC_CHARS, deadlineMs: 120_000, perAttemptMs: 35_000, gemini: gem });
     image = r.image; engine = r.model; fallback = r.attempts.length > 1;
     await recordImageAttempts(r.attempts);
@@ -2410,6 +2416,8 @@ export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => 
     await recordImageAttempts(attempts);
     console.error("Mon Pics falló", attempts.map(a => `${a.model}:${a.status}${a.code ? `/${a.code}` : ""}${a.error ? ` (${a.error})` : ""}`).join(" "));
     if (e instanceof ChainError && e.rejected) throw new HttpsError("invalid-argument", "No se pudo crear esa imagen. Prueba describiéndola de otra forma.", { kind: "image_rejected", status: 400 });
+    // Se acabó el cupo gratis del día de Cloudflare (se reinicia a las 00:00 UTC) y el respaldo no pudo.
+    if (e instanceof ChainError && e.quota) throw new HttpsError("resource-exhausted", "Mon Pics usó todo su cupo gratis de hoy.", { kind: "images_quota", retryAtMs: tomorrow });
     // Todos los modelos de la cadena fueron retirados por Cloudflare: no es la clave, hay que elegir otros en el panel.
     if (attempts.length && attempts.every(a => a.status === 410 || (a.code !== undefined && RETIRED_ERROR_CODES.has(a.code)))) throw new HttpsError("failed-precondition", "Cloudflare retiró los modelos de imagen configurados para esta tarea.", { kind: "images_retired", models: attempts.map(a => a.model) });
     // Cloudflare pide el plan de pago (Workers Paid) para estos modelos.
@@ -2420,7 +2428,7 @@ export const generatePicture = onCall({ timeoutSeconds: 180 }, async request => 
     if (attempts.length && attempts.every(a => a.status === 413)) throw new HttpsError("internal", "La imagen salió demasiado grande para guardarla.", { kind: "image_too_big" });
     throw new HttpsError("resource-exhausted", "Mon Pics está muy ocupado ahora.", { kind: "providers", retryAtMs: null, skipped: attempts.length ? attempts.map(a => `cloudflare ${a.model.split("/").pop()}: ${a.status ? `HTTP ${a.status}${a.code ? ` código ${a.code}` : ""}` : a.error ?? "red"}`) : ["cloudflare: sin respuesta"] });
   }
-  const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, ...(boost.boosted ? { boostedPrompt: boost.prompt.slice(0, 1500) } : {}), image, model: requestedImageModel, engine, ...(fallback ? { fallback: true } : {}), ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), createdAt: Timestamp.now() });
+  const ref = await db.collection(`users/${uid}/${sticker ? "stickers" : "pics"}`).add({ prompt, ...(boost.boosted ? { boostedPrompt: boost.prompt.slice(0, 1500) } : {}), image, model: requestedImageModel, engine, ...(fallback ? { fallback: true } : {}), ...(source ? { fromPhoto: true } : {}), ...(mask ? { edited: "selección" } : {}), ...(refs.length ? { refs: refs.length } : {}), ...(!source && aspect !== "square" ? { aspect } : {}), createdAt: Timestamp.now() });
   let chatId: string | undefined;
   if (!sticker && request.data?.attachToChat === true) {
     const requestedChatId = str(request.data?.chatId, 100);

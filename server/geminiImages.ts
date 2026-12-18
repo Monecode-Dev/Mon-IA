@@ -63,16 +63,19 @@ export function toJpegDataUrl(buf: Buffer, mime: string, maxChars?: number): str
   throw new ProviderError(413, "retryable", "La imagen salió demasiado grande.");
 }
 
-export interface GeminiImageInput { prompt: string; image?: Uint8Array; mask?: Uint8Array }
+export interface GeminiImageInput { prompt: string; image?: Uint8Array; mask?: Uint8Array; refs?: Uint8Array[]; aspect?: "square" | "vertical" | "horizontal" }
 /** Crea o cambia una imagen con un modelo de Gemini y la devuelve como data URL (JPEG). */
 export async function runGeminiImage(model: string, input: GeminiImageInput, key: string, opts: { signal?: AbortSignal; maxChars?: number } = {}): Promise<string> {
   if (!/^gemini-[\w.-]+$/.test(model)) throw new ProviderError(422, "fatal", "Modelo de Gemini inválido.");
   const parts: Record<string, unknown>[] = [];
   if (input.image) parts.push({ inline_data: { mime_type: "image/jpeg", data: Buffer.from(input.image).toString("base64") } });
   if (input.mask) parts.push({ inline_data: { mime_type: "image/png", data: Buffer.from(input.mask).toString("base64") } });
+  const refs = input.image ? [] : (input.refs ?? []).slice(0, 3);
+  for (const r of refs) parts.push({ inline_data: { mime_type: r[0] === 0x89 ? "image/png" : "image/jpeg", data: Buffer.from(r).toString("base64") } });
+  const shape = input.aspect === "vertical" ? " Formato vertical 9:16." : input.aspect === "horizontal" ? " Formato horizontal 16:9." : "";
   const text = input.image
     ? `${input.mask ? "La segunda imagen es una máscara: cambia SOLO la zona blanca de la primera foto y deja el resto igual. " : "Edita esta foto manteniendo lo que no se pide cambiar. "}${input.prompt}`
-    : `Crea una imagen: ${input.prompt}`;
+    : `${refs.length ? `Crea una imagen nueva con exactamente el mismo personaje u objeto de ${refs.length > 1 ? "las imágenes de referencia" : "la imagen de referencia"} (misma cara, forma, colores y estilo): ` : "Crea una imagen: "}${input.prompt}${shape}`;
   parts.push({ text });
   const res = await fetch(`${BASE}/models/${model}:generateContent`, {
     method: "POST", signal: opts.signal,

@@ -83,8 +83,8 @@ export default function AppConfig() {
       <label className="field">Tope de imágenes al día para TODOS (cuida el plan gratis de Cloudflare, ~150)<input type="number" min={0} max={5000} value={c.images.perDayGlobal} onChange={e => up(x => ({ ...x, images: { ...x.images, perDayGlobal: Number(e.target.value) } }))}/></label>
       <label className="field">Modelo predeterminado de Mon Pics
         <select value={c.images.defaultModel} onChange={e => up(x => ({ ...x, images: { ...x.images, defaultModel: e.target.value as PublicConfig["images"]["defaultModel"] } }))}>
-          <option value="Mon-2.4-Picture">Mon-2.4-Picture · Flux Schnell (crear)</option>
-          <option value="Mon-2.4-Picture-Edit">Mon-2.4-Picture-Edit · Stable Diffusion (transformar foto)</option>
+          <option value="Mon-2.4-Picture">Mon-2.4-Picture · FLUX.2 klein (crear)</option>
+          <option value="Mon-2.4-Picture-Edit">Mon-2.4-Picture-Edit · FLUX.2 klein (transformar foto)</option>
         </select></label>
       <label className="field">Instrucciones de estilo para Mon Pics<textarea rows={3} maxLength={1200} value={c.images.promptGuidance} onChange={e => up(x => ({ ...x, images: { ...x.images, promptGuidance: e.target.value } }))} placeholder="Ej.: priorizar imágenes limpias, sujetos completos y fondos coherentes…"/></label>
       <p className="tiny muted">Las imágenes por persona y plan se cambian en «Consumo» → Límites de los planes. El modo de edición requiere adjuntar una foto.</p>

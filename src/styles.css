@@ -1751,3 +1751,10 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 }
 /* Franja de presentación más delgada en el teléfono. */
 @media(max-width:600px){.pres-band{padding:4px 8px!important;margin:6px 8px 0!important;border-radius:12px!important;gap:6px!important}.pres-band .pres-logo{height:30px!important;max-width:72px}.pres-band .pres-logo img{height:30px!important;width:auto}.pres-band-text b{font-size:13.5px}.pres-band .secondary,.pres-band .primary{padding:5px 9px!important;font-size:12.5px}}
+
+/* Mon Pics: fotos de referencia y formato de la imagen nueva */
+.pics-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pics-refs .attach-preview { margin: 0; }
+.pics-refs .attach-preview img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
+.pics-refs p { flex-basis: 100%; margin: 0; }
+.pics-aspect { margin: 4px 0 8px; flex-wrap: wrap; }

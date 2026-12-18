@@ -7,7 +7,7 @@ import { compressImage } from "../lib/image";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import PicEditor from "./PicEditor";
-import { Pencil, Shuffle } from "lucide-react";
+import { Pencil, RefreshCw, Shuffle, UserRound } from "lucide-react";
 import { db } from "../lib/firebase";
 import { call } from "../lib/api";
 import { usePublicConfig } from "../lib/publicConfig";
@@ -41,8 +41,10 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
   const [pics, setPics] = useState<Pic[]>([]); const [usage, setUsage] = useState<{ perDay: number; used: number; enabled: boolean } | null>(null);
   const [copied, setCopied] = useState(""); const [editing, setEditing] = useState<Pic | null>(null); const [pub, setPub] = useState<Pic | null>(null);
-  const [photo, setPhoto] = useState(""); const [strength, setStrength] = useState(0.6);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [photo, setPhoto] = useState(""); const [strength, setStrength] = useState(0.45);
+  // Fotos de referencia: la imagen nueva sale con el mismo personaje u objeto (hasta 3). Formato de la imagen nueva.
+  const [refs, setRefs] = useState<string[]>([]); const [aspect, setAspect] = useState<"square" | "vertical" | "horizontal">("square");
+  const fileRef = useRef<HTMLInputElement>(null); const refRef = useRef<HTMLInputElement>(null);
   const loadUsage = useCallback(() => { call.getPicsUsage().then(setUsage).catch(() => undefined); }, []);
   useEffect(() => { loadUsage(); }, [loadUsage]);
   useEffect(() => {
@@ -52,13 +54,20 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
   }, [uid]);
   const left = usage ? Math.max(0, usage.perDay - usage.used) : null;
 
-  async function create() {
-    const p = prompt.trim(); if (p.length < 3 || busy) return;
-    const extra = STYLES.find(s => s[0] === style)?.[1];
+  async function create(again?: string) {
+    const p = (again ?? prompt).trim(); if (p.length < 3 || busy) return;
+    const extra = again ? undefined : STYLES.find(s => s[0] === style)?.[1];
+    const editPhoto = !again && photo ? photo : "";
     setBusy(true); setError(null);
-    try { await call.generatePicture(extra ? `${p}, ${extra}` : p, undefined, photo ? { image: photo, strength } : undefined, model); setPhoto(""); if (model === "Mon-2.4-Picture-Edit") setModel("Mon-2.4-Picture"); loadUsage(); notify({ kind: "pics", title: "Tu imagen de Mon Pics está lista", body: p.slice(0, 100), tab: "pics" }); }
+    try {
+      await call.generatePicture(extra ? `${p}, ${extra}` : p, undefined, editPhoto ? { image: editPhoto, strength } : undefined, editPhoto ? "Mon-2.4-Picture-Edit" : "Mon-2.4-Picture", undefined, false, editPhoto ? undefined : { aspect, refs: again ? [] : refs });
+      if (!again) { setPhoto(""); if (model === "Mon-2.4-Picture-Edit") setModel("Mon-2.4-Picture"); }
+      loadUsage(); notify({ kind: "pics", title: "Tu imagen de Mon Pics está lista", body: p.slice(0, 100), tab: "pics" });
+    }
     catch (e) { setError(e); loadUsage(); } finally { setBusy(false); }
   }
+  const pickPhoto = (f: File) => void compressImage(f, 400_000, [[512, 0.9], [512, 0.8], [448, 0.7]]).then(x => { setPhoto(x); setRefs([]); setModel("Mon-2.4-Picture-Edit"); }).catch(x => setError((x as Error).message));
+  const pickRef = (f: File) => void compressImage(f, 400_000, [[512, 0.9], [512, 0.8], [448, 0.7]]).then(x => { setRefs(r => [...r, x].slice(-3)); setPhoto(""); setModel("Mon-2.4-Picture"); }).catch(x => setError((x as Error).message));
 
   return <section className="content-view pics-view">
     <div className="pics-hero">
@@ -69,25 +78,33 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
       <div className="composer pics-composer">
         <label className="field">Modelo de imagen
           <select value={model} onChange={e => setModel(e.target.value as typeof model)}>
-            <option value="Mon-2.4-Picture">Mon-2.4-Picture · Flux Schnell (crear)</option>
-            <option value="Mon-2.4-Picture-Edit">Mon-2.4-Picture-Edit · Stable Diffusion (editar foto)</option>
+            <option value="Mon-2.4-Picture">Mon-2.4-Picture · crear imágenes</option>
+            <option value="Mon-2.4-Picture-Edit">Mon-2.4-Picture-Edit · editar tu foto</option>
           </select>
         </label>
         {model === "Mon-2.4-Picture-Edit" && !photo && <p className="tiny muted">Este modelo necesita que adjuntes una foto para transformarla.</p>}
         {photo && <div className="attach-preview photo-attach"><img src={photo} alt="Foto que se va a transformar"/><button className="ghost small" onClick={() => { setPhoto(""); setModel("Mon-2.4-Picture"); }} aria-label="Quitar foto"><X size={14}/></button>
-          <label className="strength">Cuánto cambiarla: <b>{strength < 0.4 ? "poco" : strength < 0.7 ? "medio" : "mucho"}</b>
+          <label className="strength">Cuánto cambiarla: <b>{strength < 0.4 ? "poco" : strength <= 0.7 ? "medio" : "mucho"}</b>
             <input type="range" min={0.2} max={0.9} step={0.05} value={strength} onChange={e => setStrength(Number(e.target.value))}/></label></div>}
-        <div className="voice-field"><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={3} maxLength={1000} placeholder={photo ? "¿Cómo quieres transformar tu foto? Ej.: estilo pintura al óleo" : "Ej.: un conejito astronauta en la luna, con estrellas brillantes"} aria-label="Describe la imagen"
+        {!photo && refs.length > 0 && <div className="pics-refs">{refs.map((r, i) => <div key={i} className="attach-preview photo-attach"><img src={r} alt={`Referencia ${i + 1}`}/>
+          <button className="ghost small" onClick={() => setRefs(xs => xs.filter((_, j) => j !== i))} aria-label="Quitar referencia"><X size={14}/></button></div>)}
+          <p className="tiny muted">La imagen nueva sale con el mismo personaje u objeto de {refs.length > 1 ? "estas fotos" : "esta foto"}. Describe la escena nueva.</p></div>}
+        {!photo && model === "Mon-2.4-Picture" && <div className="chips pics-aspect" role="radiogroup" aria-label="Formato">
+          {([["square", "Cuadrada"], ["vertical", "Vertical 9:16"], ["horizontal", "Horizontal 16:9"]] as const).map(([id, label]) =>
+            <button key={id} role="radio" aria-checked={aspect === id} className={`chip${aspect === id ? " on" : ""}`} onClick={() => setAspect(id)}>{label}</button>)}</div>}
+        <div className="voice-field"><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={3} maxLength={1000} placeholder={photo ? "¿Cómo quieres transformar tu foto? Ej.: estilo pintura al óleo" : refs.length ? "Ej.: el personaje de la foto jugando fútbol en la playa" : "Ej.: un conejito astronauta en la luna, con estrellas brillantes"} aria-label="Describe la imagen"
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void create(); } }}/><VoiceButton value={prompt} onChange={v => setPrompt(v.slice(0, 1000))}/></div>
         <div className="composer-bar">
           <div className="chips style-chips">{STYLES.map(([name]) => <button key={name} className={`chip${style === name ? " on" : ""}`} onClick={() => setStyle(s => (s === name ? "" : name))}>{name}</button>)}</div>
           <span className="spacer"/>
           <button className="ghost small" title="Idea al azar" aria-label="Idea al azar" onClick={() => setPrompt(IDEAS[Math.floor(Math.random() * IDEAS.length)])}><Shuffle size={15}/></button>
-          <button className="secondary" onClick={() => fileRef.current?.click()} title="Adjunta una foto para que la IA la transforme"><ImagePlus size={15}/> {photo ? "Cambiar foto" : "Adjuntar foto"}</button>
+          <button className="secondary" onClick={() => fileRef.current?.click()} title="Adjunta una foto para que la IA la transforme"><ImagePlus size={15}/> {photo ? "Cambiar foto" : "Editar una foto"}</button>
+          <button className="secondary" disabled={refs.length >= 3} onClick={() => refRef.current?.click()} title="Adjunta hasta 3 fotos de un personaje u objeto para crear imágenes nuevas con el mismo"><UserRound size={15}/> {refs.length ? `Referencia (${refs.length}/3)` : "Personaje de referencia"}</button>
           <button className="primary" disabled={busy || prompt.trim().length < 3 || left === 0 || (model === "Mon-2.4-Picture-Edit" && !photo)} onClick={() => void create()}><Wand2 size={15}/> {busy ? "Pintando…" : photo ? "Transformar" : "Crear"}</button>
         </div>
       </div>
-      <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void compressImage(f, 300_000, [[512, 0.85], [512, 0.7], [448, 0.65]]).then(x => { setPhoto(x); setModel("Mon-2.4-Picture-Edit"); }).catch(x => setError((x as Error).message)); }}/>
+      <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickPhoto(f); }}/>
+      <input ref={refRef} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickRef(f); }}/>
       {left !== null && <p className="pics-left">{left > 0 ? <>Te quedan <b>{left}</b> de {usage!.perDay} imágenes hoy.</> : <>Ya usaste tus {usage!.perDay} imágenes de hoy. <button className="linkish" onClick={onPlans}><Sparkles size={12}/> Ver planes</button></>}</p>}
       <ErrorCard error={error} onClose={() => setError(null)} onRetry={() => void create()} onLogin={onLogin} onPlans={onPlans} support={uid ? { area: "pics" } : undefined}/>
     </>}
@@ -98,6 +115,7 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
         <figcaption><span title={p.prompt}>{p.prompt}</span>
           <div className="pic-actions">
             <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing(p)}><Pencil size={14}/></button>
+            <button className="ghost small" title="Otra versión con la misma descripción" aria-label="Otra versión" disabled={busy || left === 0} onClick={() => void create(p.prompt)}><RefreshCw size={14}/></button>
             <a className="ghost small" href={p.image} download={`mon-pics-${p.id}.jpg`} title="Descargar" aria-label="Descargar"><Download size={14}/></a>
             <button className="ghost small" title="Publicar en Publicaciones" aria-label="Publicar" onClick={() => setPub(p)}><Send size={14}/></button>
             <button className="ghost small" title="Copiar descripción" aria-label="Copiar descripción" onClick={() => { void navigator.clipboard.writeText(p.prompt); setCopied(p.id); setTimeout(() => setCopied(""), 1200); }}>{copied === p.id ? "✓" : <Copy size={14}/>}</button>
