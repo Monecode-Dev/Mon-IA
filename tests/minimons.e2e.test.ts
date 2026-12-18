@@ -1,6 +1,6 @@
 // Mínimons con el emulador de Firestore: encargar, preguntar y responder, dividir entre varios, fallar sin cobrar,
 // límites del plan, encargos desde el chat de Mon Duet y muchas personas a la vez.
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Timestamp, getFirestore } from "firebase-admin/firestore";
 
 process.env.GROQ_API_KEY = "gsk_test"; process.env.MON_FIRST_TOKEN_MS = "300";
@@ -32,8 +32,10 @@ beforeAll(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-// El proveedor «groq» de prueba apunta a mm.test: se cambia su dirección en Firestore.
-beforeAll(async () => { await db.doc("aiProviders/groq").set({ name: "Groq", baseUrl: "https://mm.test/v1", capability: "texto", enabled: true, freeTierConfirmed: true, requiresBilling: false, status: "ok", limits: { rpd: 100000 }, models: [] }); });
+// El proveedor «groq» de prueba apunta a mm.test: se cambia su dirección en Firestore. Se deja limpio antes de cada prueba
+// (un fallo 500 pausa el modelo unos segundos y frenaría las pruebas siguientes).
+const groq = { name: "Groq", baseUrl: "https://mm.test/v1", capability: "texto", enabled: true, freeTierConfirmed: true, requiresBilling: false, status: "ok", limits: { rpd: 100000 }, models: [] };
+beforeEach(async () => { await db.doc("aiProviders/groq").set(groq); });
 
 describe("Mínimons", () => {
   it("el plan gratis no los tiene; Pro trae el equipo de siempre", async () => {
@@ -66,6 +68,7 @@ describe("Mínimons", () => {
     fake(() => 500);
     let r = await h.minimons(user("mmFail", { op: "assign", text: "Dame ideas para un juego", minimonId: "auto" })) as St;
     expect(r.jobs[0].status).toBe("failed"); expect(r.jobs[0].error).toContain("No se gastó");
+    await db.doc("aiProviders/groq").set(groq);
     fake(() => "1. Idea\n[[resumen: Ideas de juego]]");
     r = await h.minimons(user("mmFail", { op: "retry", id: r.jobs[0].id })) as St;
     expect(r.jobs[0].status).toBe("ready");
