@@ -1880,3 +1880,6 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .chrome-install{display:flex;flex-direction:column;gap:6px;margin:8px 0;text-align:left}
 .chrome-install .button-link{align-self:flex-start}
 .pulse-ideas{display:flex;flex-wrap:wrap;gap:8px}
+/* Teléfono: el aviso de respuestas en segundo plano queda como un punto con el número, para no empujar el título ni los botones */
+.bg-chip-short{display:none}
+@media(max-width:600px){.bg-chip{padding:5px 8px;flex:none}.bg-chip .bg-chip-long{display:none}.bg-chip .bg-chip-short{display:inline;font-weight:700}}
