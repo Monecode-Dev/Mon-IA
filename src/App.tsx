@@ -294,7 +294,7 @@ export default function App() {
         <div className="top-title"><span className={`status-dot${online ? "" : " off"}`}/> <b className="pixel top-brand">Mon IA</b> <span className="muted top-tab"><span className="top-sep">/ </span>{TITLES[tab]}</span></div>
         <div className="top-actions">{!online && <span className="offline"><WifiOff size={14}/> Sin conexión</span>}
           {chats.working.length > 0 && !(tab === "chat" && chats.working.some(c => c.id === chats.activeId)) && <button className="bg-chip" onClick={() => { chats.setActiveId(chats.working[0].id); setTab("chat"); }} title="Mon sigue respondiendo aunque cambies de apartado">
-            <span className="spin-dot"/>{chats.working.length === 1 ? "1 respuesta en segundo plano" : `${chats.working.length} respuestas en segundo plano`}</button>}
+            <span className="spin-dot"/><span className="bg-chip-long">{chats.working.length === 1 ? "1 respuesta en segundo plano" : `${chats.working.length} respuestas en segundo plano`}</span><span className="bg-chip-short" aria-hidden="true">{chats.working.length}</span></button>}
           <button className="ghost small hide-touch" onClick={() => setTab("terminal")} aria-label="Abrir Terminal local" title="Terminal local (MonLocal)"><Terminal size={16}/></button>
           {cloud && <button className="ghost small hide-touch" onClick={() => setPaletteOpen(true)} aria-label="Comandos (Ctrl+K)" title="Comandos (Ctrl+K)"><Command size={16}/></button>}
           {demoGuest && <span className="demo-chip" title="Estás probando Mon IA sin cuenta">Demostración</span>}
