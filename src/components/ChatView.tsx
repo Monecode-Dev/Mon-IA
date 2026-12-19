@@ -1,7 +1,7 @@
 import { useCompose } from "../lib/compose";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, EyeOff, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, EyeOff, ImagePlus, Lock, Smartphone, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { enterSends } from "../lib/device";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
@@ -99,6 +99,8 @@ interface Props {
   onVoice?: () => void;
   /** Chat temporal: no queda en el historial, no usa ni guarda memoria y se borra al salir. */
   temp?: boolean; onTemp?: (on: boolean) => void;
+  /** Muestra el código QR para seguir esta conversación en otro dispositivo. */
+  onHandoff?: () => void;
   /** Agente central integrado al chat: solo app, herramientas o selección automática. */
   workMode: WorkMode; setWorkMode: (mode: WorkMode) => void; projectContext: ActiveProjectContext | null;
 }
@@ -422,6 +424,7 @@ export default function ChatView(p: Props) {
   </section>;
 
   return <section className="chat-view">
+    {p.onHandoff && !p.temp && <button className="handoff-chip" onClick={p.onHandoff} title="Abrir esta conversación en otro teléfono o computadora"><Smartphone size={13}/> Seguir en otro dispositivo</button>}
     {p.temp && <div className="temp-bar" role="status"><EyeOff size={14}/><span>Chat temporal: no se guarda en tu historial ni en tu memoria, y se borra al salir.</span>{p.onTemp && <button className="ghost small" onClick={() => p.onTemp!(false)}>Salir</button>}</div>}
     <div className="messages" role="log" aria-live="polite" ref={logRef} onScroll={onLogScroll}>
       {p.messages.map(m => <div key={m.id} className={`message ${m.role}`}>

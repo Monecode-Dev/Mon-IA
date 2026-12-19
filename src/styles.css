@@ -1925,3 +1925,7 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .notes-tasks{list-style:none;padding:0;display:flex;flex-direction:column;gap:6px}.notes-tasks li{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;padding:7px 10px}
 .notes-transcript{white-space:pre-wrap;font-size:13.5px;color:var(--muted);max-height:40dvh;overflow:auto}
 @media(max-width:600px){.study-hero svg{display:none}.study-row .primary,.study-row .secondary{flex:1}}
+.handoff-chip{align-self:center;display:inline-flex;align-items:center;gap:5px;margin:8px auto 0;border:1px solid var(--line2);background:transparent;color:var(--muted);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
+.handoff-modal{padding:18px;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;max-width:360px}
+.handoff-qr{width:min(240px,70vw);height:auto;background:#fff;border-radius:12px;padding:8px}
+.handoff-banner{flex-wrap:wrap}

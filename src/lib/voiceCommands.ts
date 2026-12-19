@@ -26,6 +26,7 @@ export type VoiceCmd =
   | { kind: "youtubeClipboard"; ask: string }
   | { kind: "memory" }
   | { kind: "palette" }
+  | { kind: "handoff" }
   | { kind: "continue" }
   // Las siguientes las resuelve el propio modo voz.
   | { kind: "stop" } | { kind: "exit" } | { kind: "minimize" } | { kind: "expand" } | { kind: "help" } | { kind: "repeat" }
@@ -149,6 +150,7 @@ export function parseVoiceCommand(raw: string): VoiceCmd | null {
   if (short && /^(?:desactiva|apaga|quita)(?:me)? (?:el )?(?:mon ligero|modo ligero|modo lite|modo ahorro)$/.test(t)) return { kind: "lite", on: false };
   if (short && /^(?:cuantos mensajes me quedan|cuanto (?:uso )?me queda|cuanto he usado|mi uso|como va mi uso|cuantos mensajes llevo)(?: hoy)?$/.test(t)) return { kind: "usage" };
   if (short && /^(?:que sabes de mi|que recuerdas de mi|abre mi memoria|mi memoria|muestrame (?:mi|tu) memoria|ver mi memoria)$/.test(t)) return { kind: "memory" };
+  if (/^(?:sigue|seguir|continua|continuar|pasa|pasame|lleva|llevame|manda|abre)(?:la|lo)? (?:esta |la )?(?:conversacion|chat|esto)? ?(?:en|a) (?:mi |el |la |otro |otra )?(?:computadora|compu|pc|laptop|telefono|celular|cel|otro dispositivo|otra pantalla|tablet)$/.test(t)) return { kind: "handoff" };
   if (short && /^(?:abre (?:los )?comandos|abre la paleta(?: de comandos)?|paleta de comandos)$/.test(t)) return { kind: "palette" };
 
   // ── Crear con los apartados ──

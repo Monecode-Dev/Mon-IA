@@ -1,4 +1,4 @@
-import { LitePanel, MemoryPanel, VoicePanel } from "./SettingsExtras";
+import { LitePanel, MemoryPanel, PushPanel, VoicePanel } from "./SettingsExtras";
 import { useEffect, useState } from "react";
 import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from "firebase/firestore";
 import { doc, updateDoc } from "firebase/firestore";
@@ -198,6 +198,7 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
     {setLite && <LitePanel lite={!!lite} setLite={setLite}/>}
     {memoryOn && user && <MemoryPanel/>}
     {voiceOn && <VoicePanel cloudAllowed={!!voiceCloud}/>}
+    {user && <PushPanel/>}
     <div className="panel"><h3>Modos de IA</h3>
       <p className="muted tiny">Elige dónde quieres ejecutar Mon IA. La selección se guarda en este dispositivo.</p>
       <div className="seg" role="group" aria-label="Modo de inteligencia artificial">

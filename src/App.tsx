@@ -56,6 +56,8 @@ import type { VoiceCmdResult } from "./components/VoiceMode";
 import { bestChatMatch, matchModel, requestPrefill, type VoiceCmd } from "./lib/voiceCommands";
 import { useWakeWord, wakeOn } from "./lib/wakeWord";
 import { readShared, requestCompose } from "./lib/compose";
+import { handoffLink, useHandoff } from "./lib/handoff";
+import { qrSvg } from "./lib/qr";
 const SecretVault = lazy(() => import("./components/SecretVault"));
 import CommandPalette from "./components/CommandPalette";
 import MonBrowserWindow from "./components/MonBrowserWindow";
@@ -348,6 +350,7 @@ export default function App() {
       case "continue": if (!chats.activeId) return { say: "No hay una respuesta que continuar." }; void chats.cont(); return { say: "Sigo." };
       case "memory": go("settings"); return { say: can("memory") ? "Abrí Configuración: ahí está todo lo que recuerdo de ti y puedes borrar lo que quieras." : "La memoria no está activa en tu cuenta ahora.", minimize: true };
       case "palette": setPaletteOpen(true); return { say: "Abrí los comandos.", minimize: true };
+      case "handoff": if (!user || !chats.activeId || activeChat?.temp) return { say: "Primero abre una conversación guardada y te doy el código para seguirla en otro dispositivo." }; setHandoffQr(true); return { say: "Escanea el código con tu otro dispositivo y sigues ahí mismo.", minimize: true };
       case "wake": wakeOn(c.on); return { say: c.on ? "Listo. Con Mon IA abierta, di «Oye Mon» y te escucho." : "Apagué «Oye Mon»." };
       case "youtubeClipboard": {
         let clip = "";
@@ -384,6 +387,13 @@ export default function App() {
     }
     if (sp.has("nuevo")) { chats.setActiveId(null); setTab("chat"); sp.delete("nuevo"); window.history.replaceState(null, "", `${window.location.pathname}${sp.size ? `?${sp}` : ""}`); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Seguir en otro dispositivo: banner con lo que hacías en el otro, y QR para pasar esta conversación.
+  const handoff = useHandoff(!!user && cloud, chats.activeId, activeChat?.title ?? "", !!activeChat?.temp);
+  const [handoffQr, setHandoffQr] = useState(false);
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search); const c = sp.get("chat");
+    if (c && /^[A-Za-z0-9]{10,30}$/.test(c)) { chats.setActiveId(c); setTab("chat"); sp.delete("chat"); window.history.replaceState(null, "", `${window.location.pathname}${sp.size ? `?${sp}` : ""}`); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // «Oye Mon»: con la app abierta y el modo voz cerrado, escucha la palabra para abrirlo (se activa en Configuración).
   useWakeWord(cloud && !voiceOpen && !!actor, () => openVoice());
 
@@ -416,6 +426,10 @@ export default function App() {
       {pub.announcement.active && pub.announcement.text && hiddenNote !== pub.announcement.text && <div className={`site-banner ${pub.announcement.level}`} role="status"><Megaphone size={15}/><span>{pub.announcement.text}</span>
         <button className="ghost small" onClick={() => { localStorage.setItem("mon-hide-note", pub.announcement.text); setHiddenNote(pub.announcement.text); }} aria-label="Cerrar aviso">✕</button></div>}
       <NoticeBanners notices={notices.notices}/>
+      {handoff.offer && handoff.offer.chatId !== chats.activeId && chats.chats.some(c => c.id === handoff.offer!.chatId) && <div className="site-banner info handoff-banner" role="status"><Sparkles size={15}/>
+        <span>Ibas en «{handoff.offer.title || "una conversación"}» en {handoff.offer.label || "otro dispositivo"}.</span>
+        <button className="primary small" onClick={() => { chats.setActiveId(handoff.offer!.chatId); setTab("chat"); handoff.dismiss(); }}>Seguir aquí</button>
+        <button className="ghost small" onClick={handoff.dismiss} aria-label="Cerrar">✕</button></div>}
       {pres.active && pres.showBand && <PresentationBand p={pres} onOpen={() => setPresOpen(true)} onTry={demo && !rawUser ? () => void startDemo() : undefined}/>}
       {demo && !rawUser && ready && firebaseConfigured && !(pres.active && pres.showBand) && <div className="demo-banner" role="status"><Sparkles size={15}/><span>Modo demostración: puedes probar todo Mon IA sin crear una cuenta.</span><button className="primary small" onClick={() => void startDemo()}>Probar sin cuenta</button></div>}
       {authError ? <div className="top-error"><ErrorCard error={authError} onClose={() => setAuthError(null)} onLogin={() => void doLogin()}/></div> : null}
@@ -441,7 +455,8 @@ export default function App() {
           onEdit={(id, t) => void chats.edit(id, t)} onContinue={() => void chats.cont()} onFix={(aiMode === "computer" || aiMode === "phone") ? undefined : (id, t) => void chats.fix(id, t)} chatLearns={chats.chats.find(c => c.id === chats.activeId)?.learns} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
           initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`} modsUid={actor && !guest ? actor.uid : null}
           features={features} working={activeChat?.working} onStopBackground={() => chats.stopBackground()} sourcesOn={sourcesOn} setSourcesOn={setSourcesOn} lite={lite} onOpenTab={openTab}
-          onVoice={cloud && (features.rules.voice.on || isAdmin) ? () => openVoice() : undefined} temp={tempMode && !!user && (!chats.activeId || !!activeChat?.temp)} onTemp={cloud && user && !chatAgent ? setTemp : undefined}/>}
+          onVoice={cloud && (features.rules.voice.on || isAdmin) ? () => openVoice() : undefined} temp={tempMode && !!user && (!chats.activeId || !!activeChat?.temp)} onTemp={cloud && user && !chatAgent ? setTemp : undefined}
+          onHandoff={user && cloud && chats.activeId && !activeChat?.temp ? () => setHandoffQr(true) : undefined}/>}
         {tab === "sandbox" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><Sandbox uid={actor?.uid ?? null} plan={plan} onLogin={loginOrDemo}
           onUse={a => { setAgent(a); if (modelsForPlan(plan).includes(a.model)) setModel(a.model); if (effortsForPlan(plan).includes(a.effort as EffortId)) setEffort(a.effort as EffortId); chats.setActiveId(null); setTab("chat"); }}/></Suspense>}
         {tab === "arduino" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando laboratorio Arduino…</p></div>}><ArduinoLab dark={resolvedTheme === "dark"} aiMode={aiMode} model={activeModel} effort={effort}/></Suspense>}
@@ -466,7 +481,13 @@ export default function App() {
     {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} isAdmin={isAdmin} commands={features.commands} tabs={TITLES} visible={t => tabVisible(t as Tab)}
       onTab={t => openTab(t)} onNew={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }} onPrompt={t => { setTab("chat"); void chats.startNew(t); }}
       lite={lite} setLite={setLite} theme={resolvedTheme} toggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")} onDuet={openDuet} onVoice={cloud ? () => openVoice() : undefined}
-      onAdmin={isAdmin ? () => setGate(adminRemembered(user?.uid) ? "panel" : "phrase") : undefined}/>}
+      onAdmin={isAdmin ? () => setGate(adminRemembered(user?.uid) ? "panel" : "phrase") : undefined} onHandoff={user && chats.activeId && !activeChat?.temp ? () => setHandoffQr(true) : undefined}/>}
+    {handoffQr && chats.activeId && <div className="modal-wrap" onClick={() => setHandoffQr(false)}><div className="modal handoff-modal" role="dialog" aria-label="Seguir en otro dispositivo" onClick={e => e.stopPropagation()}>
+      <b>Seguir en otro dispositivo</b>
+      <p className="muted tiny">Escanea el código con tu otro teléfono o computadora (con la misma cuenta) y se abre esta conversación justo donde vas.</p>
+      <img className="handoff-qr" alt="Código QR de esta conversación" src={`data:image/svg+xml;utf8,${encodeURIComponent(qrSvg(handoffLink(chats.activeId), "M"))}`}/>
+      <div className="row" style={{ gap: 8, justifyContent: "center" }}><button className="secondary small" onClick={() => void navigator.clipboard?.writeText(handoffLink(chats.activeId!))}>Copiar enlace</button><button className="ghost small" onClick={() => setHandoffQr(false)}>Cerrar</button></div>
+    </div></div>}
     <MonBrowserWindow signedIn={!!actor && !guest} onLogin={loginOrDemo} onToChat={t => { setTab("chat"); setTimeout(() => window.dispatchEvent(new CustomEvent("mon-chat-prefill", { detail: t })), 60); }}/>
     {secretBox && <Suspense fallback={null}><SecretVault intent={secretBox.intent} fromVoice={secretBox.fromVoice} signedIn={!!actor && !guest} onLogin={() => { setSecretBox(null); loginOrDemo(); }} onClose={() => setSecretBox(null)}/></Suspense>}
     {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={async (t, img) => { if (await catchSecret(t, img, true)) { setVoiceOpen(false); return true; } return chats.send(t, false, img); }} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}

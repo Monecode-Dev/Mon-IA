@@ -12,6 +12,7 @@ import {
   type ProviderConfig, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
+import { allowedEndpoint, newVapidKeys, sendEmptyPush, validVapid, type VapidKeys } from "./push.js";
 import { CHAT_TEMPERATURE, CODE_TEMPERATURE, hasForeignScript, stripForeignScript, userUsesForeignScript } from "./language.js";
 import { ALL_SECRETS, PROVIDER_DEFS, defaultProviderDoc, getApiKey, secretNameFor } from "./providers.js";
 import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig } from "./settings.js";
@@ -1005,6 +1006,8 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${duetChannelName ? `#${duetChannelName} · ` : ""}${text.slice(0, 48) || (image ? "Imagen" : "Nueva conversación")}`;
     if (guest) patch.guest = true;
     await chatRef.update(patch).catch(e => console.warn("No se actualizó la conversación", (e as Error).message)); // la respuesta ya está guardada
+    // Respuesta larga: aviso al teléfono por si la persona se fue a otra app (el service worker no lo muestra si Mon IA está a la vista).
+    if (!guest && !temp && Date.now() - nowMs > 25_000) void pushTo(uid);
     return { chatId: chatRef.id, ...reply, ...(guest ? { guestLeft } : {}), ...(usage ? { usage } : {}) };
   } catch (e) {
     await (demo ? Promise.all([refundUserMessage(uid, nowMs), refundDemoGlobal(nowMs)]) : guest ? refundGuestMessage(uid, request.ip ?? "", nowMs) : refundUserMessage(uid, nowMs, usageUid)).catch(() => undefined);
@@ -4835,6 +4838,7 @@ async function runDueRoutines(uid: string, nowMs: number, max = 3): Promise<{ id
     const res = await runRoutine(uid, r, nowMs);
     if (res) {
       ran.push({ id: r.id, text: r.text, chatId: res.chatId });
+      void pushTo(uid);
       await db.runTransaction(async tx => { const items = normalizeRoutines((await tx.get(routinesRef(uid))).data()?.items); const x = items.find(i => i.id === r.id); if (x) { x.lastChatId = res.chatId; await saveRoutines(uid, items, tx); } }).catch(() => undefined);
     }
   }
@@ -5492,4 +5496,68 @@ export const monNotes = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 180 }, as
     void bump("notes");
     return { notes, transcript: media ? transcript : undefined, model: r.monModel };
   } catch (e) { await refund(); throw e; }
+});
+
+// ───────── Avisos al teléfono (Web Push) ─────────
+async function vapidKeys(): Promise<VapidKeys> {
+  return cached("vapidKeys", 10 * 60_000, async () => {
+    const ref = db.doc("secrets/vapid");
+    return await db.runTransaction(async tx => {
+      const cur = (await tx.get(ref)).data();
+      if (validVapid(cur)) return cur;
+      const k = newVapidKeys(); tx.set(ref, k); return k;
+    });
+  });
+}
+interface PushSub { endpoint: string; atMs: number; device: string }
+const pushRef = (uid: string) => monDoc(uid, "push");
+/** Avisa a los teléfonos y computadoras de la persona (aviso vacío: el texto lo pone el service worker). Nunca lanza. */
+export async function pushTo(uid: string, nowMs = Date.now()): Promise<number> {
+  try {
+    const subs = ((await pushRef(uid).get()).data()?.subs ?? []) as PushSub[];
+    if (!subs.length) return 0;
+    const keys = await vapidKeys();
+    const res = await Promise.all(subs.map(x => sendEmptyPush(x.endpoint, keys, nowMs)));
+    const gone = subs.filter((_, i) => res[i] === "gone");
+    if (gone.length) await pushRef(uid).set({ subs: subs.filter(x => !gone.includes(x)) }, { merge: true }).catch(() => undefined);
+    return res.filter(r => r === "ok").length;
+  } catch (e) { console.warn("pushTo", (e as Error).message); return 0; }
+}
+export const monPush = onCall(async request => {
+  const w = await who(request);
+  const op = str(request.data?.op, 20);
+  if (op === "key") return { publicKey: (await vapidKeys()).publicKey };
+  const endpoint = request.data?.endpoint;
+  if (!allowedEndpoint(endpoint)) throw new HttpsError("invalid-argument", "Este navegador no permite avisos de Mon IA.");
+  const ref = pushRef(w.uid);
+  if (op === "subscribe") {
+    const device = str(request.data?.device, 60) || "Dispositivo";
+    await db.runTransaction(async tx => {
+      const subs = (((await tx.get(ref)).data()?.subs ?? []) as PushSub[]).filter(x => x.endpoint !== endpoint);
+      subs.unshift({ endpoint, atMs: w.nowMs, device }); tx.set(ref, { subs: subs.slice(0, 6) }, { merge: true });
+    });
+    return { ok: true };
+  }
+  if (op === "unsubscribe") {
+    await db.runTransaction(async tx => { const subs = (((await tx.get(ref)).data()?.subs ?? []) as PushSub[]).filter(x => x.endpoint !== endpoint); tx.set(ref, { subs }, { merge: true }); });
+    return { ok: true };
+  }
+  if (op === "test") return { sent: await pushTo(w.uid) };
+  throw new HttpsError("invalid-argument", "Operación inválida.");
+});
+
+// ───────── Seguir en otro dispositivo ─────────
+const handoffRef = (uid: string) => monDoc(uid, "handoff");
+export const monHandoff = onCall(async request => {
+  const w = await who(request);
+  const op = str(request.data?.op, 10);
+  if (op === "set") {
+    const chatId = str(request.data?.chatId, 40); const tab = str(request.data?.tab, 20); const device = str(request.data?.device, 40);
+    if (chatId && !/^[A-Za-z0-9]{10,30}$/.test(chatId)) throw new HttpsError("invalid-argument", "Conversación inválida.");
+    if (!/^[a-z0-9]{6,40}$/i.test(device)) throw new HttpsError("invalid-argument", "Dispositivo inválido.");
+    await handoffRef(w.uid).set({ chatId, tab: /^[A-Za-z0-9]{1,20}$/.test(tab) ? tab : "chat", device, label: str(request.data?.label, 40), title: str(request.data?.title, 80), atMs: w.nowMs });
+    return { ok: true };
+  }
+  const d = (await handoffRef(w.uid).get()).data();
+  return d ? { chatId: str(d.chatId, 40), tab: str(d.tab, 20), device: str(d.device, 40), label: str(d.label, 40), title: str(d.title, 80), atMs: Number(d.atMs) || 0 } : null;
 });

@@ -1,7 +1,8 @@
 // Configuración de los grandes sistemas: Mon Ligero, Mon Memoria y el modo voz.
 import { useWakeSetting, wakeSupported } from "../lib/wakeWord";
+import { disablePush, enablePush, pushNeedsInstall, pushState, testPush } from "../lib/push";
 import { useEffect, useState } from "react";
-import { Brain, Feather, Mic, Pencil, Plus, Trash2 } from "lucide-react";
+import { Bell, Brain, Feather, Mic, Pencil, Plus, Trash2 } from "lucide-react";
 import ErrorCard from "./ErrorCard";
 import VoiceSettings from "./VoiceSettings";
 import { sys, type MemoryState } from "../lib/systems";
@@ -50,5 +51,29 @@ export function MemoryPanel() {
         <button className="secondary small" disabled={!text.trim()} onClick={() => void run("add", { text }).then(ok => ok && setText(""))}><Plus size={13}/> Agregar</button></div>
       {m.items.length > 0 && <button className="ghost small danger" onClick={() => { if (confirm("¿Borrar todos los recuerdos? No se puede deshacer.")) void run("clear"); }}><Trash2 size={13}/> Borrar toda la memoria</button>}
     </>}
+  </div>;
+}
+
+/** Avisos al teléfono: cuando Mon termina una respuesta larga o una rutina, llega un aviso aunque cierres Mon IA. */
+export function PushPanel() {
+  const [st, setSt] = useState<"on" | "off" | "denied" | "unsupported" | null>(null);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [note, setNote] = useState("");
+  useEffect(() => { void pushState().then(setSt).catch(() => setSt("unsupported")); }, []);
+  async function toggle(on: boolean) {
+    setBusy(true); setError(null); setNote("");
+    try { if (on) await enablePush(); else await disablePush(); setSt(await pushState()); }
+    catch (e) { setError(e); setSt(await pushState().catch(() => "off" as const)); } finally { setBusy(false); }
+  }
+  return <div className="panel"><h3><Bell size={16}/> Avisos al teléfono</h3>
+    <p className="muted tiny">Te avisa cuando Mon IA termina una respuesta larga o una rutina, aunque hayas cerrado la pestaña. El aviso no lleva el texto de tus chats.</p>
+    <ErrorCard error={error} onClose={() => setError(null)} compact/>
+    {st === null ? <p className="muted tiny">Revisando…</p>
+      : st === "unsupported" ? <p className="muted tiny">Este navegador no permite avisos.{pushNeedsInstall() ? " En iPhone y iPad, instala Mon IA en la pantalla de inicio y actívalos desde ahí." : ""}</p>
+      : st === "denied" ? <p className="muted tiny">Bloqueaste los avisos para Mon IA. Puedes permitirlos en los ajustes del navegador (icono del candado junto a la dirección).</p>
+      : <>
+        <label className="switch-row"><input type="checkbox" checked={st === "on"} disabled={busy} onChange={e => void toggle(e.target.checked)}/> <span>{st === "on" ? "Avisos activados en este dispositivo" : "Activar avisos en este dispositivo"}</span></label>
+        {st === "on" && <button className="ghost small" disabled={busy} onClick={() => { setNote(""); void testPush().then(r => setNote(r.sent ? "Mandé un aviso de prueba. Si tienes Mon IA a la vista no aparece: cambia de app para verlo." : "No pude mandar el aviso de prueba.")).catch(setError); }}>Mandar un aviso de prueba</button>}
+        {note && <p className="muted tiny">{note}</p>}
+      </>}
   </div>;
 }
