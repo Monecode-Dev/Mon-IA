@@ -5422,6 +5422,7 @@ export const minimons = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, as
     } else throw new HttpsError("invalid-argument", "Operación inválida.");
   });
   return minimonsOut(st);
+});
 
 // ───────── «Configurar todo por mí» del panel (Proveedores IA, Modelos Mon y Plataforma) ─────────
 // Usa el catálogo de proveedores gratis revisado a mano (freeCatalog.ts). Nunca activa algo de pago:
