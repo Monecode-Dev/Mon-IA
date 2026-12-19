@@ -5399,6 +5399,8 @@ export const minimons = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, as
     } else throw new HttpsError("invalid-argument", "Operación inválida.");
   });
   return minimonsOut(st);
+});
+
 // ───────── Mon Estudio y Notas de voz ─────────
 /** Saca el primer objeto JSON de una respuesta (aunque venga con texto o ``` alrededor). */
 export function parseJsonObject(text: string): Record<string, unknown> | null {
