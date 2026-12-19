@@ -1854,3 +1854,28 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 /* Teléfono: el aviso de respuestas en segundo plano queda como un punto con el número, para no empujar el título ni los botones */
 .bg-chip-short{display:none}
 @media(max-width:600px){.bg-chip{padding:5px 8px;flex:none}.bg-chip .bg-chip-long{display:none}.bg-chip .bg-chip-short{display:inline;font-weight:700}}
+/* Gráficas: título y botones en una fila; barras horizontales y ranking bien alineados (antes la barra no se veía) */
+.chart-card figcaption{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;min-width:0}
+.chart-card figcaption>b{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chart-card figcaption .row{display:flex;gap:2px;flex:none}
+.chart-box{width:100%;min-width:0}
+ol.chart-hbars{list-style:none;padding:0;margin:6px 0 0}
+.chart-hbars>li{display:grid;grid-template-columns:minmax(70px,32%) 1fr auto;align-items:center;gap:8px;font-size:13px;min-width:0}
+.chart-hbars.ranking>li{grid-template-columns:auto minmax(70px,30%) 1fr auto}
+.hb-track{display:block;min-width:0}.hb-fill{display:block}
+.chart-hbars>li>b{font-size:12.5px;white-space:nowrap}
+.chart-pie{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px}
+.chart-pie .chart-legend{flex:1 1 160px;justify-content:flex-start}.chart-legend li{display:inline-flex;align-items:center;gap:6px}
+ul.chart-legend{list-style:none;padding:0}
+@media(max-width:600px){.chart-hbars>li{grid-template-columns:minmax(60px,36%) 1fr auto;gap:6px;font-size:12px}.chart-hbars.ranking>li{grid-template-columns:auto minmax(56px,32%) 1fr auto}.slides-cell{padding:12px 12px 4px}.slide-head h4{font-size:15px}.slide-text{font-size:13.5px}.diagram-card,.chart-card{padding:10px}}
+/* Mon Code en el teléfono: con «Agente IA» abierto, el agente ocupa casi toda la pantalla (antes quedaba como un cuadrito) */
+@media(max-width:900px){
+  .mc-body.ai-side:not(.no-side){grid-template-rows:minmax(0,78dvh) 8px minmax(0,1fr)}
+  .mc-body.ai-side:not(.no-side) .mc-side{height:78dvh}
+}
+@media(max-width:600px){
+  .code-workspace-view .mc-body.ai-side:not(.no-side){grid-template-rows:minmax(520px,80dvh) 8px minmax(520px,70dvh)}
+  .mc-body.ai-side .mc-side{padding:6px}
+  .mc-body.ai-side .mc-agent{margin-top:6px}
+  .mc-body.ai-side .mc-agent-log{min-height:260px}
+}
