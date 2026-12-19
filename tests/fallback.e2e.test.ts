@@ -130,6 +130,16 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     // En la segunda ola nadie espera al modelo saturado: todos van directo al respaldo.
     expect(hits.filter(x => x === MAIN).length).toBe(mainFirst);
   });
+  it("si todo está en pausa, igual pregunta a los primeros modelos antes de decir que están al límite", async () => {
+    const until = Date.now() + 10 * 60_000;
+    await db.doc("aiProviders/gemini").update({ modelCooldowns: { "gemini-3_5-flash-lite": until, "gemini-2_5-flash": until } });
+    await db.doc("aiProviders/groq").update({ modelCooldowns: { "llama-a": until } });
+    await db.doc("aiProviders/cerebras").update({ modelCooldowns: { "llama-b": until } });
+    h.resetRouteMemory();
+    const hits = gem(() => sse("Hola aunque estaba en pausa"));
+    expect((await send("gemlast")).model).toBe(MAIN);
+    expect(hits).toEqual([MAIN]);
+  });
   it("503 «overloaded» pasa al respaldo", async () => {
     const hits = gem(() => new Response('{"error":{"code":503,"message":"The model is overloaded."}}', { status: 503 }));
     expect((await send("gem3")).model).toBe(BACKUP);
