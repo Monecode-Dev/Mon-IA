@@ -304,7 +304,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
       <button className="primary small" onClick={run} title={isWeb ? "Ejecutar de nuevo la vista previa" : langInfo.runner === "board" ? "Simular la placa" : `Ejecutar (${langInfo.name})`}><Play size={14}/> {langInfo.runner === "board" ? "Simular" : "Ejecutar"}</button>
     </div>
     <ErrorCard error={error} onClose={() => setError(null)} compact onPlans={onPlans}/>
-    <div ref={bodyRef} className={`mc-body${layout.side ? "" : " no-side"}${layout.sideRight ? " side-right" : ""}`} style={{ ["--side" as string]: `${layout.sideW}px` }}>
+    <div ref={bodyRef} className={`mc-body${layout.side ? "" : " no-side"}${layout.sideRight ? " side-right" : ""}${side === "ai" ? " ai-side" : ""}`} style={{ ["--side" as string]: `${layout.sideW}px` }}>
       {layout.side && <aside className="mc-side">
         <div className="mc-side-head"><div className="seg mc-side-tabs"><button className={side === "files" ? "on" : ""} onClick={() => setSide("files")}><Files size={14}/> Archivos</button><button className={side === "ai" ? "on" : ""} onClick={() => setSide("ai")}><Sparkles size={14}/> Agente IA</button><button className={side === "tools" ? "on" : ""} onClick={() => setSide("tools")} title="Buscar, problemas, pendientes y cambios"><Wrench size={14}/> Herramientas</button></div>
           <button className="ghost small" onClick={wideSide} title={layout.sideW > 500 ? "Panel normal" : "Agrandar el panel (más sitio para escribir)"} aria-label="Cambiar el ancho del panel">{layout.sideW > 500 ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>

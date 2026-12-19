@@ -1,5 +1,5 @@
 // Dibuja gráficas (barras, líneas, área, pastel, ranking) a partir de un bloque ```mon-chart y tablas tipo Excel.
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BarChart3, Download, Table2 } from "lucide-react";
 import { fmt, parseChart, toCsv, type ChartSpec } from "../lib/chartSpec";
 
@@ -9,23 +9,42 @@ function download(name: string, text: string, type: string) {
 }
 const niceMax = (v: number) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; };
 
+/** Ancho real del contenedor: la gráfica se dibuja a ese tamaño para que el texto no se encoja en el teléfono. */
+function useWidth<T extends HTMLElement>(fallback: number): [RefObject<T | null>, number] {
+  const ref = useRef<T | null>(null); const [w, setW] = useState(fallback);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return;
+    const read = () => { const v = Math.round(el.clientWidth); if (v > 0) setW(prev => Math.abs(prev - v) > 4 ? v : prev); };
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(read); ro.observe(el); return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
 function Cartesian({ c }: { c: ChartSpec }) {
-  const W = 560, H = 260, L = 46, R = 12, T = 14, B = 46;
+  const [box, boxW] = useWidth<HTMLDivElement>(560);
+  // Entre 280 y 720 de ancho: en el teléfono se usa su ancho real (letras de 11 px de verdad), en la computadora no crece de más.
+  const W = Math.max(280, Math.min(720, boxW)), narrow = W < 420;
+  const H = narrow ? 230 : 260, L = narrow ? 38 : 46, R = 10, T = 14, B = narrow ? 52 : 46;
   const all = c.series.flatMap(s => s.data); const max = niceMax(Math.max(0, ...all)); const min = Math.min(0, ...all);
   const span = max - min || 1; const n = c.labels.length; const iw = W - L - R, ih = H - T - B;
   const y = (v: number) => T + ih - ((v - min) / span) * ih;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map(t => min + span * t);
-  const step = Math.ceil(n / 10);
-  return <svg viewBox={`0 0 ${W} ${H}`} className="chart-svg" role="img" aria-label={c.title || "Gráfica"}>
+  // Cuántas etiquetas caben sin pisarse (≈ 7 px por letra); en pantallas angostas se inclinan.
+  const maxLabels = Math.max(2, Math.floor(iw / (narrow ? 34 : 56)));
+  const step = Math.max(1, Math.ceil(n / maxLabels));
+  const cut = narrow ? 7 : 10;
+  return <div ref={box} className="chart-box"><svg viewBox={`0 0 ${W} ${H}`} width="100%" className="chart-svg" role="img" aria-label={c.title || "Gráfica"}>
     {ticks.map(t => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className="chart-grid"/><text x={L - 6} y={y(t) + 4} textAnchor="end" className="chart-axis">{fmt(t)}</text></g>)}
-    {c.labels.map((l, i) => i % step === 0 && <text key={i} x={L + (i + 0.5) * iw / n} y={H - B + 16} textAnchor="middle" className="chart-axis">{l.length > 10 ? `${l.slice(0, 9)}…` : l}</text>)}
+    {c.labels.map((l, i) => i % step === 0 && <text key={i} x={L + (i + 0.5) * iw / n} y={H - B + 16} textAnchor={narrow ? "end" : "middle"} transform={narrow ? `rotate(-35 ${L + (i + 0.5) * iw / n} ${H - B + 16})` : undefined} className="chart-axis">{l.length > cut ? `${l.slice(0, cut - 1)}…` : l}</text>)}
     {c.type === "bar" ? c.series.map((s, k) => { const bw = iw / n / (c.series.length + 0.6);
       return s.data.map((v, i) => <rect key={`${k}-${i}`} className="chart-bar" style={{ animationDelay: `${i * 40}ms` }} x={L + i * iw / n + (k + 0.3) * bw} width={bw * 0.92} y={Math.min(y(v), y(0))} height={Math.abs(y(v) - y(0))} rx={3} fill={COLORS[k]}><title>{`${s.name} · ${c.labels[i]}: ${fmt(v, c.unit)}`}</title></rect>); })
       : c.series.map((s, k) => { const pts = s.data.map((v, i) => [L + (i + 0.5) * iw / n, y(v)] as const); const d = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
         return <g key={k}>{c.type === "area" && <path d={`${d}L${pts[pts.length - 1][0]},${y(0)}L${pts[0][0]},${y(0)}Z`} fill={COLORS[k]} opacity={0.18}/>}
           <path d={d} fill="none" stroke={COLORS[k]} strokeWidth={2.5} className="chart-line"/>
           {pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={3.5} fill={COLORS[k]}><title>{`${s.name} · ${c.labels[i]}: ${fmt(s.data[i], c.unit)}`}</title></circle>)}</g>; })}
-  </svg>;
+  </svg></div>;
 }
 
 function Pie({ c }: { c: ChartSpec }) {
