@@ -1,5 +1,14 @@
 # Estado del proyecto Mon IA (v1.9.11 — candidata con endurecimiento de Mon Chrome)
 
+## Mon Navegador y modos locales con respaldos (dic 2026)
+- ✅ **Mon Navegador**: Mon IA y Mon Code tienen su propio navegador (Chromium sin ventana en `api/browse.ts`, gratis dentro de Vercel). Abre páginas, busca, hace clic, escribe en buscadores y muestra en vivo la dirección, la captura y los pasos en una ventana flotante. Se activa con «Herramientas → Usar el navegador» (el próximo mensaje navega antes de responder y cita las páginas), con `/navegador` o con la brújula de Mon Code.
+- ✅ Seguridad: solo direcciones públicas (bloquea redes internas también por DNS y en cada petición de la página), nunca inicia sesión, compra, publica ni escribe contraseñas o tarjetas; lo que dicen las páginas se trata como datos. Cupo diario por plan (Gratis 5, Pro 30, Coding 60, Max 120; ajustable en `config/browser` con `enabled` y `perDay`) y gasta 1 mensaje.
+- ✅ Probado: arranque de Chromium en una vista previa de Vercel (3,3 s con example.com), Chromium local (clic, escribir, bloqueo de contraseña, captura) y 30 pruebas en `tests/browser.test.ts`.
+- ✅ **Local Computadora con respaldos**: MonLocal → Ollama directo (cualquier sistema, con `OLLAMA_ORIGINS`) → LM Studio → modelo dentro del navegador (sin instalar nada). Si uno no responde, pasa al siguiente solo. «Configurar todo» ya no se detiene si falta MonLocal.
+- ✅ **Local Teléfono**: si falta memoria, reintenta sin aceleración gráfica, con menos memoria de conversación y con el modelo más ligero descargado.
+- ✅ **Respaldo en la nube** (apagado por defecto): si nada local puede responder, contesta un modelo Mon en la nube.
+- ⚠️ Sin probar todavía: el recorrido completo con un modelo real eligiendo los pasos (las vistas previas no tienen las credenciales de Firebase), teléfonos reales, Ollama y LM Studio reales.
+
 ## Cambios v1.9.11 — Mon Pulse y búsqueda de actualidad
 - ✅ Migración automática de Gemini 2.0/2.5 a `gemini-3.8-flash`, con respaldo `gemini-3.5-flash-lite` para Google Search grounding.
 - ✅ Se devuelve la cuota global cuando Google no acepta la solicitud.
