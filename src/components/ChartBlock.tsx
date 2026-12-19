@@ -10,8 +10,8 @@ function download(name: string, text: string, type: string) {
 const niceMax = (v: number) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; };
 
 /** Ancho real del contenedor: la gráfica se dibuja a ese tamaño para que el texto no se encoja en el teléfono. */
-function useWidth<T extends HTMLElement>(fallback: number): [RefObject<T | null>, number] {
-  const ref = useRef<T | null>(null); const [w, setW] = useState(fallback);
+function useWidth<T extends HTMLElement>(fallback: number): [RefObject<T>, number] {
+  const ref = useRef<T>(null); const [w, setW] = useState(fallback);
   useLayoutEffect(() => {
     const el = ref.current; if (!el) return;
     const read = () => { const v = Math.round(el.clientWidth); if (v > 0) setW(prev => Math.abs(prev - v) > 4 ? v : prev); };
