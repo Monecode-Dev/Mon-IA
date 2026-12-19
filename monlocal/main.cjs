@@ -34,6 +34,7 @@ async function readConfig() { try { return JSON.parse(await fs.promises.readFile
 async function writeConfig(config) { const target = configPath(); await fs.promises.mkdir(path.dirname(target), { recursive: true }); const temp = `${target}.tmp`; await fs.promises.writeFile(temp, JSON.stringify(config, null, 2), { mode: 0o600 }); await fs.promises.rename(temp, target); }
 async function modelDirectory() { const config = await readConfig(); return process.env.OLLAMA_MODELS || config.modelsDirectory || path.join(os.homedir(), '.ollama', 'models'); }
 
+const OFFICIAL_ORIGINS = ['https://mon-ia-system.vercel.app'];
 async function allowedOrigin(origin) {
   if (!origin) return true; // CLI / procesos locales; los navegadores siempre envían Origin.
   if (origin === 'null') return false;
@@ -41,6 +42,8 @@ async function allowedOrigin(origin) {
     const u = new URL(origin);
     if (!['http:', 'https:'].includes(u.protocol)) return false;
     if (['localhost', '127.0.0.1'].includes(u.hostname) && [5173, 4173, 32145].includes(Number(u.port || (u.protocol === 'https:' ? 443 : 80)))) return true;
+    // La web oficial de Mon IA viene autorizada: no hace falta escribir el dominio a mano (cada acción delicada sigue pidiendo permiso aquí).
+    if (OFFICIAL_ORIGINS.includes(origin)) return true;
     const config = await readConfig();
     const configured = [...(process.env.MONLOCAL_ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean), ...(Array.isArray(config.allowedOrigins) ? config.allowedOrigins : [])];
     return configured.includes(origin);

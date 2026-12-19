@@ -1,3 +1,4 @@
+import { MONLOCAL_DOWNLOAD } from "../lib/downloads";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, Check, ChevronRight, CircleStop, Clipboard, FolderOpen, Loader2, Play, RefreshCw, Terminal, XCircle } from "lucide-react";
 import { chooseMonTerminalWorkspace, getMonTerminalJob, getMonTerminalStatus, runMonTerminalCommand, stopMonTerminalJob, type MonTerminalJob, type MonTerminalStatus } from "../lib/monTerminal";
@@ -101,7 +102,7 @@ export default function MonTerminal({ onAskMon }: { onAskMon?: (task: string, wo
     </div>
 
     {!connected ? <div className="panel terminal-connect">
-      <AlertTriangle size={24}/><div><b>No se detectó MonLocal</b><p className="muted">La terminal se ejecuta en tu computadora, no en Vercel. Abre o instala MonLocal en el mismo equipo y vuelve a comprobar.</p><p className="tiny muted">El navegador del teléfono no puede controlar la terminal de tu PC.</p></div>
+      <AlertTriangle size={24}/><div><b>No se detectó MonLocal</b><p className="muted">La terminal se ejecuta en tu computadora, no en Vercel. Abre MonLocal en el mismo equipo y vuelve a comprobar. Si no lo tienes, <a href={MONLOCAL_DOWNLOAD} target="_blank" rel="noopener noreferrer">descarga MonLocal para Windows</a> (gratis, se instala solo).</p><p className="tiny muted">El navegador del teléfono no puede controlar la terminal de tu PC.</p></div>
     </div> : <>
       <div className="panel terminal-workspace-row">
         <div className="terminal-workspace-copy"><span className="tiny muted">CARPETA DE TRABAJO</span><b>{status.workspace || "Todavía no seleccionada"}</b><small className="muted">{status.shell} · {status.platform} · {status.activeJobs}/{status.maxActiveJobs} procesos activos</small></div>

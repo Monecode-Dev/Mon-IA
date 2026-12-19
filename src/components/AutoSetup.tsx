@@ -1,3 +1,4 @@
+import { MONLOCAL_DOWNLOAD } from "../lib/downloads";
 import { useRef, useState } from "react";
 import { Check, Circle, Loader2, Sparkles, X } from "lucide-react";
 import { MON_LOCAL_URL, checkMonLocal, saveLocalModel } from "../lib/monLocal";
@@ -159,8 +160,8 @@ export default function AutoSetup({ mode, onDone }: { mode: "computer" | "phone"
     {guide === "monlocal" && <div className="notice"><div>
       <b>Primero instala MonLocal (solo Windows)</b>
       <ol className="tiny"><li>Instálalo <b>en tu computadora con Windows</b>, la misma donde abres Mon IA. No sirve en celular.</li>
-        <li>Si tienes el instalador <code>MonLocal Setup.exe</code>, ábrelo. Si no, créalo una vez: instala Node.js 22, abre PowerShell en la carpeta <code>monlocal</code> y ejecuta <code>npm install</code> y luego <code>npm run dist:win</code>. El instalador queda en <code>monlocal/dist</code>.</li>
-        <li>Abre MonLocal, escribe la dirección exacta de tu app en «Autorizar este dominio» y vuelve aquí a pulsar «Configurar todo».</li></ol></div></div>}
+        <li><a href={MONLOCAL_DOWNLOAD} target="_blank" rel="noopener noreferrer">Descarga MonLocal para Windows</a> y ábrelo: se instala solo. Si Windows avisa que la app no es conocida, toca «Más información» y «Ejecutar de todas formas».</li>
+        <li>Deja MonLocal abierto y vuelve aquí a pulsar «Configurar todo». Ya no hace falta escribir el dominio de Mon IA.</li></ol></div></div>}
     {guide === "ollama" && <div className="notice"><div>
       <b>Falta Ollama (es gratis)</b>
       <p className="tiny">Abrí su página oficial de descarga. Instálalo en tu computadora, ábrelo una vez y vuelve a pulsar «Configurar todo». Si no se abrió: <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">ollama.com/download</a>.</p></div></div>}

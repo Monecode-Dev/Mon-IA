@@ -9,6 +9,8 @@ import { canShareScreen, screenError, startScreen, type ScreenSession } from "..
 import { cloudAudio, readVoice, saveVoice, sentences, speakable, spanishVoices, type VoiceSettings as VS } from "../lib/voiceMode";
 import { canUseCamera, cameraError, shrinkImageFile, startCamera, type CameraSession } from "../lib/cameraShare";
 import { parseVoiceCommand, VOICE_HELP, VOICE_HELP_SPOKEN, type VoiceCmd } from "../lib/voiceCommands";
+import { divePair, divePing, diveFrame, savedToken } from "../lib/androidDive";
+import { ANDROID_DIVE_DOWNLOAD, MONLOCAL_DOWNLOAD, isAndroid, isWindows } from "../lib/downloads";
 import VoiceSettings from "./VoiceSettings";
 import { chromeRiskOf, describeAction, describeChromeAction, parseActions, parseChromeActions, parseConfirm, parsePointers, riskOf, type ChromeDiveAction, type DiveAction } from "../lib/divePointer";
 import { controlAct, controlMarks, controlShot, controlStatus, startControl, stopControl, type ControlSession } from "../lib/monControl";
@@ -31,14 +33,14 @@ function DivePreview({ session, said, onStop, mirror, title, onFlip }: { session
 }
 
 /** Captura o foto que subiste (sirve en el teléfono, donde no se puede compartir la pantalla): Mon la ve y señala sobre ella. */
-function StillPreview({ src, said, onStop }: { src: string; said: string; onStop: () => void }) {
+function StillPreview({ src, said, onStop, live }: { src: string; said: string; onStop: () => void; live?: boolean }) {
   const pointers = parsePointers(said);
   return <div className="dive-preview" aria-label="Captura que Mon IA está viendo">
-    <div className="dive-badge"><span className="dive-dot"/> Mon está viendo tu captura<button className="ghost small" onClick={onStop} aria-label="Quitar la captura"><X size={14}/> Quitar</button></div>
+    <div className="dive-badge"><span className="dive-dot"/> {live ? "Mon ve tu pantalla (app Mon Dive)" : "Mon está viendo tu captura"}<button className="ghost small" onClick={onStop} aria-label={live ? "Dejar de ver la pantalla" : "Quitar la captura"}><X size={14}/> {live ? "Parar" : "Quitar"}</button></div>
     <div className="dive-frame still"><img src={src} alt="Captura que le mostraste a Mon IA"/>
       {pointers.map((p, i) => <span key={i} className="dive-mark" style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}><i/>{p.label && <b>{p.label}</b>}</span>)}
     </div>
-    <p className="tiny muted">Pregúntale lo que quieras sobre esta imagen. Para otra pantalla, sube otra captura.</p>
+    <p className="tiny muted">{live ? "Pregúntale lo que quieras. Mon mira tu pantalla cada vez que le hablas." : "Pregúntale lo que quieras sobre esta imagen. Para otra pantalla, sube otra captura."}</p>
   </div>;
 }
 
@@ -73,6 +75,11 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
   const [camera, setCamera] = useState<CameraSession | null>(null); const cameraRef = useRef<CameraSession | null>(null); cameraRef.current = camera;
   const [still, setStill] = useState(""); const stillRef = useRef(""); stillRef.current = still;
   const stillInput = useRef<HTMLInputElement>(null);
+  // Mon Dive en Android con la app Mon Dive (APK): la pantalla en vivo llega desde la app.
+  const [phoneDive, setPhoneDive] = useState(""); const phoneDiveRef = useRef(""); phoneDiveRef.current = phoneDive;
+  const [pairAsk, setPairAsk] = useState(false); const [pairCode, setPairCode] = useState("");
+  // Ayuda para instalar MonLocal (control del ratón y teclado en Windows).
+  const [ctlHelp, setCtlHelp] = useState(false);
   const sendProp = useRef(send); sendProp.current = send;
   // Mon Dive: pantalla compartida para que Mon IA la vea mientras hablas.
   const [screen, setScreen] = useState<ScreenSession | null>(null); const [diveHelp, setDiveHelp] = useState(false);
@@ -196,6 +203,10 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
         const shot = await monChromeCapture(chrome.token);
         return await send(`🧭 ${text}${chromePageContext(shot.page)}`, shot.image);
       }
+      if (phoneDiveRef.current) {
+        const image = await diveFrame(phoneDiveRef.current).catch(e => { if ((e as Error).message === "pair") { setPhoneDive(""); setPairAsk(true); } return ""; });
+        if (image) { setStill(image); return await send(`🖥️ ${text}`, image); }
+      }
       const shared = screenRef.current;
       if (shared) {
         const image = await shared.frame().catch(() => null);
@@ -257,6 +268,12 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sending && phase !== "speaking") setPhase("thinking"); }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // La vista previa de la pantalla del teléfono se actualiza cada 2 s mientras la app Mon Dive comparte.
+  useEffect(() => {
+    if (!phoneDive) return;
+    const t = window.setInterval(() => { void diveFrame(phoneDive).then(setStill).catch(e => { if ((e as Error).message === "pair") { setPhoneDive(""); setPairAsk(true); } }); }, 2000);
+    return () => window.clearInterval(t);
+  }, [phoneDive]);
   // Si la sesión termina sola (tiempo, límite o Ctrl+Alt+Esc), se refleja aquí.
   useEffect(() => {
     if (!control) return;
@@ -380,7 +397,8 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
     if (chromeRef.current) { setError("Detén Mon Chrome antes de activar el control completo de Windows."); return; }
     setError(""); setCtlBusy(true);
     try {
-      const st = await controlStatus();
+      const st = await controlStatus().catch(() => null);
+      if (!st) { setCtlHelp(true); setError(""); return; }
       if (!st.supported) { setError("El control del equipo por ahora solo funciona con MonLocal en Windows."); return; }
       setError("Mira tu PC: MonLocal te pide permiso para controlar el ratón y el teclado.");
       const c = await startControl(); setError(""); steps.current = 0; autoCount.current = 0; repeats.current = 0; lastShot.current = ""; handledSaid.current = ""; setAuto(false); setControl(c);
@@ -487,9 +505,21 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
     await sendTurn(`🖱️ No lo hice: ${describeAction(a)}. Propón otra cosa o pregúntame qué prefiero.`, shot?.image);
   }
 
+  async function startPhoneDive(token: string) {
+    try { const img = await diveFrame(token); cameraRef.current?.stop(); setCamera(null); setStill(img); setPhoneDive(token); setPairAsk(false); setDiveHelp(false); setError(""); }
+    catch (e) { if ((e as Error).message === "pair") setPairAsk(true); else setError((e as Error).message); }
+  }
   async function toggleDive() {
     if (chromeRef.current) { setError("Detén Mon Chrome antes de compartir la pantalla completa."); return; }
     if (screen) { screen.stop(); return; }
+    if (phoneDive) { setPhoneDive(""); setStill(""); return; }
+    if (!canShareScreen() && isAndroid()) {
+      const st = await divePing();
+      if (!st) { setDiveHelp(true); return; }
+      if (!st.sharing) { setError("Abre la app Mon Dive y toca «Compartir pantalla»; luego vuelve aquí y toca otra vez el botón de la pantalla."); return; }
+      const t = savedToken(); if (t) await startPhoneDive(t); else { setPairAsk(true); setDiveHelp(false); }
+      return;
+    }
     if (!canShareScreen()) { setDiveHelp(true); return; }
     setDiveHelp(false); setError("");
     try { setScreen(await startScreen(() => setScreen(null))); }
@@ -534,7 +564,7 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
       {canUseCamera() && <button className={`vm-round${camera ? " on" : ""}`} onClick={() => void toggleCamera(!camera)} aria-label={camera ? "Apagar la cámara" : "Mostrarle algo a Mon con la cámara"} title={camera ? "Apagar la cámara" : "Mon Live: mostrar algo con la cámara"}><Camera size={20}/></button>}
       <button className={`vm-round${chromeControl || chromeOpen ? " on" : " hide-touch"}`} onClick={() => void toggleChrome()} disabled={chromeBusy && !chromeControl} aria-label={chromeControl ? "Detener Mon Chrome" : "Abrir Mon Chrome"} title={chromeControl ? "Detener el control de la pestaña" : "Mon Chrome: controlar una pestaña web"}><Globe size={20}/></button>
       {!canShareScreen() && !screen && <button className={`vm-round${still ? " on" : ""}`} onClick={() => stillInput.current?.click()} aria-label="Mon Dive: subir una captura de pantalla o una foto" title="Subir una captura para que Mon la vea"><ImagePlus size={20}/></button>}
-      {(screen || canShareScreen()) && <button className={`vm-round${screen ? " on" : ""}`} onClick={() => void toggleDive()} aria-label={screen ? "Dejar de compartir pantalla" : "Mon Dive: compartir pantalla"} title={screen ? "Dejar de compartir pantalla" : "Mon Dive: que Mon IA vea tu pantalla"}><MonitorUp size={20}/></button>}
+      {(screen || canShareScreen() || isAndroid()) && <button className={`vm-round${screen || phoneDive ? " on" : ""}`} onClick={() => void toggleDive()} aria-label={screen ? "Dejar de compartir pantalla" : "Mon Dive: compartir pantalla"} title={screen ? "Dejar de compartir pantalla" : "Mon Dive: que Mon IA vea tu pantalla"}><MonitorUp size={20}/></button>}
       <button className={`vm-round${control ? " on" : " hide-touch"}`} onClick={() => void toggleControl()} disabled={ctlBusy && !control} aria-label={control ? "Parar el control del equipo" : "Dar control del ratón y teclado a Mon IA"} title={control ? "Parar el control" : "Mon Dive con control (MonLocal en Windows)"}><MousePointer2 size={20}/></button>
       <button className={`vm-round${settings.subtitles ? " on" : ""}`} aria-label="Subtítulos" onClick={() => { const n = { ...settings, subtitles: !settings.subtitles }; setSettings(n); localStorage.setItem("mon-voice", JSON.stringify(n)); }}><Captions size={20}/></button>
       <button className={`vm-round${help ? " on" : ""}`} onClick={() => setHelp(h => !h)} aria-label="¿Qué le puedo decir a Mon?" title="¿Qué le puedo decir?"><HelpCircle size={20}/></button>
@@ -583,7 +613,22 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
       </div>}
       {screen && <DivePreview session={screen} said={said} onStop={() => screen.stop()}/>}
       {camera && <DivePreview session={camera} said={said} mirror={camera.facing === "user"} title="Mon ve tu cámara" onStop={() => void toggleCamera(false)} onFlip={() => void flipCamera()}/>}
-      {still && !camera && !screen && <StillPreview src={still} said={said} onStop={() => setStill("")}/>}
+      {still && !camera && !screen && <StillPreview src={still} said={said} live={!!phoneDive} onStop={() => { setStill(""); setPhoneDive(""); }}/>}
+      {pairAsk && <div className="vm-sheet" role="dialog" aria-label="Vincular la app Mon Dive" style={{ position: "static", marginTop: 12 }}>
+        <b>Vincula la app Mon Dive</b>
+        <p className="tiny">Escribe el código de 6 cifras que muestra la app. Solo se pide la primera vez.</p>
+        <div className="row" style={{ gap: 8, justifyContent: "center" }}>
+          <input className="pair-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={pairCode} onChange={e => setPairCode(e.target.value.replace(/\D/g, ""))} aria-label="Código de la app Mon Dive" placeholder="000000"/>
+          <button className="primary small" disabled={pairCode.length !== 6} onClick={() => void divePair(pairCode).then(t => { setPairCode(""); return startPhoneDive(t); }).catch(e => setError((e as Error).message))}>Vincular</button>
+          <button className="ghost small" onClick={() => setPairAsk(false)}>Cancelar</button></div>
+      </div>}
+      {ctlHelp && <div className="vm-sheet" role="note" style={{ position: "static", marginTop: 12 }}>
+        <b>Para que Mon mueva el ratón necesitas MonLocal</b>
+        <p className="tiny">Es una app gratis para Windows. Ya no hace falta instalar nada más ni escribir el dominio de Mon IA.</p>
+        <ol className="tiny ctl-steps"><li><a href={MONLOCAL_DOWNLOAD} target="_blank" rel="noopener noreferrer">Descarga MonLocal para Windows</a> y ábrelo. Si Windows avisa que la app no es conocida, toca «Más información» y «Ejecutar de todas formas».</li>
+          <li>Deja la ventana de MonLocal abierta.</li><li>Vuelve aquí y toca otra vez el botón del cursor. MonLocal te pide permiso una vez por sesión.</li></ol>
+        {!isWindows() && <p className="tiny muted">Por ahora el control del ratón funciona solo en Windows. En otras computadoras usa Mon Chrome o compartir pantalla.</p>}
+        <button className="ghost small" onClick={() => setCtlHelp(false)}>Entendido</button></div>}
       {help && <div className="vm-sheet vm-help" role="note" style={{ position: "static", marginTop: 12 }}>
         <div className="row between"><b>Puedes decirle a Mon…</b><button className="ghost small" onClick={() => setHelp(false)} aria-label="Cerrar"><X size={16}/></button></div>
         {VOICE_HELP.map(g => <div key={g.group} className="vm-help-group"><small className="muted">{g.group}</small><div className="vm-help-chips">{g.items.map(i => <button key={i} className="chip" onClick={() => { setHelp(false); setHeard(i); void routeRef.current(i).then(done => { if (!done) sendTypedNow(i); }); }}>{i}</button>)}</div></div>)}
@@ -592,7 +637,8 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
       {error && <p className="vm-error" role="alert">{error}</p>}
       {diveHelp && <div className="vm-sheet" role="note" style={{ position: "static", marginTop: 12 }}>
         <b>Mon Dive en el teléfono</b>
-        <p className="tiny">El navegador del teléfono no deja compartir la pantalla en vivo. Puedes usar la cámara, subir una captura con el botón de la imagen o instalar la app de Android de Mon IA, que sí comparte la pantalla.</p>
+        <p className="tiny">El navegador del teléfono no deja compartir la pantalla en vivo. Puedes usar la cámara, subir una captura con el botón de la imagen{isAndroid() ? <> o instalar la app <a href={ANDROID_DIVE_DOWNLOAD} target="_blank" rel="noopener noreferrer">Mon Dive para Android</a> (gratis): ábrela, toca «Compartir pantalla» y vuelve aquí</> : ""}.</p>
+        {isAndroid() && <p className="tiny muted">Para instalarla, Android puede pedir permiso para instalar apps desde Chrome: acepta solo para este archivo.</p>}
         <p className="tiny muted">Mon Dive ve tu pantalla y te guía paso a paso con la voz. Verás en una vista previa lo que Mon ve y las marcas con las que te señala dónde tocar. Para que además mueva el ratón (con tu aprobación en cada paso) usa el botón del cursor: necesita MonLocal en tu PC con Windows.</p>
         <button className="ghost small" onClick={() => setDiveHelp(false)}>Entendido</button></div>}
     </div>
