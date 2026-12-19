@@ -52,6 +52,8 @@ const MonGames = lazy(() => import("./components/MonGames"));
 const VoiceMode = lazy(() => import("./components/VoiceMode"));
 const SecretVault = lazy(() => import("./components/SecretVault"));
 import CommandPalette from "./components/CommandPalette";
+import MonBrowserWindow from "./components/MonBrowserWindow";
+import { openBrowser } from "./lib/monBrowser";
 import { detectSecretIntent, matchSecret, vault as secretVault, type SecretIntent } from "./lib/secretVault";
 import { featureOn, sys, useFeatures, useLite, type FeatureId } from "./lib/systems";
 import type { AgentDoc } from "./components/Sandbox";
@@ -252,6 +254,7 @@ export default function App() {
       case "diseno": { const f = pick(["clasico", "moderno", "suave", "aurora", "terminal"] as const, ""); setPrefs({ design: f }); return `Diseño ${f}.`; }
       case "fondo": { const f = pick(["futurista", "liso"] as const, ""); setPrefs({ fx: f === "liso" ? "off" : "on" }); return `Fondo ${f}.`; }
       case "pantalla": if (!fsSupported) throw new Error("Tu navegador no permite pantalla completa aquí."); toggleFs(); return fsOn ? "Saliste de pantalla completa." : "Pantalla completa.";
+      case "navegador": openBrowser("panel"); return "";
       case "terminal": setTab("terminal"); return ""; case "code": setTab("code"); return ""; case "pics": setTab("pics"); return ""; case "stickys": setTab("stickys"); return "";
       case "juegos": setTab("games"); return ""; case "publicaciones": setTab("pubs"); return ""; case "planes": setTab("plans"); return ""; case "config": setTab("settings"); return "";
       case "uso": {
@@ -357,6 +360,7 @@ export default function App() {
       onTab={t => openTab(t)} onNew={() => { setAgent(null); chats.setActiveId(null); setTab("chat"); }} onPrompt={t => { setTab("chat"); void chats.startNew(t); }}
       lite={lite} setLite={setLite} theme={resolvedTheme} toggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")} onDuet={openDuet} onVoice={cloud ? () => setVoiceOpen(true) : undefined}
       onAdmin={isAdmin ? () => setGate(adminRemembered(user?.uid) ? "panel" : "phrase") : undefined}/>}
+    <MonBrowserWindow signedIn={!!actor && !guest} onLogin={loginOrDemo} onToChat={t => { setTab("chat"); setTimeout(() => window.dispatchEvent(new CustomEvent("mon-chat-prefill", { detail: t })), 60); }}/>
     {secretBox && <Suspense fallback={null}><SecretVault intent={secretBox.intent} fromVoice={secretBox.fromVoice} signedIn={!!actor && !guest} onLogin={() => { setSecretBox(null); loginOrDemo(); }} onClose={() => setSecretBox(null)}/></Suspense>}
     {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={async (t, img) => { if (await catchSecret(t, img, true)) { setVoiceOpen(false); return true; } return chats.send(t, false, img); }} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}/></Suspense>}
     <ModsLayer uid={actor && !guest ? actor.uid : null}/>

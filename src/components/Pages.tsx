@@ -4,6 +4,7 @@ import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from "f
 import { doc, updateDoc } from "firebase/firestore";
 import { Check, Clock, X, Cloud, Monitor, Smartphone, RefreshCw, ShieldCheck, Cpu, Users, Plus, Trash2, Copy } from "lucide-react";
 import PhoneLocalManager from "./PhoneLocalManager";
+import LocalBackups from "./LocalBackups";
 import Mascot from "./Mascot";
 import type { User } from "firebase/auth";
 import { db } from "../lib/firebase";
@@ -208,10 +209,12 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
       {aiMode === "cloud" && <p className="muted tiny">Modo actual: modelos Mon en la nube (requiere Internet).</p>}
       {aiMode === "computer" && <>
         <MonLocalManager />
+        <LocalBackups mode="computer"/>
+        <PhoneLocalManager computer/>
         <div className="notice"><b>Separación local / nube</b><p className="tiny">El chat de texto utiliza el modelo que selecciones y mantiene las conversaciones en el almacenamiento local de este navegador. Las imágenes y funciones de IA en la nube no se ejecutan en este modo.</p><p className="tiny">Estado del puente: {localStatus.ok ? `MonLocal detectado (${localStatus.engine || "activo"})` : "No comprobado en este momento"}</p><button className="secondary small" onClick={() => void refreshLocal()} disabled={checkingLocal}><RefreshCw size={14}/> {checkingLocal ? "Comprobando…" : "Comprobar MonLocal"}</button></div>
       </>}
       {aiMode === "arduino" && <div className="notice"><b>Arduino Local</b><p className="tiny">Abre el laboratorio Arduino para instalar las herramientas, detectar tu placa, copiar un programa o cargarlo por USB. La placa exacta y el puerto se seleccionan antes de cargar.</p></div>}
-      {aiMode === "phone" && <PhoneLocalManager/>}
+      {aiMode === "phone" && <><PhoneLocalManager/><LocalBackups mode="phone"/></>}
       <p className="tiny muted"><ShieldCheck size={13}/> La selección no elimina ni modifica tus proveedores ni tus claves.</p>
     </div>
     <div className="panel"><h3>Personalización</h3>

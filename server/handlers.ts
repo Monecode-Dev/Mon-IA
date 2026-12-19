@@ -49,6 +49,8 @@ import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, no
 import { ROUTINES_MAX, ROUTINES_PROMPT, ROUTINE_TAG, afterRun, cleanTime, dueRoutines, firstRun, normalizeRoutines, parseRoutineTag, routineId, stripRoutineTags, type Routine } from "./routines.js";
 import { DEFAULT_SEARCH_MODEL, requestSearchFromGemini, SearchNoResultsError, SearchProviderError, sourcesContext, type SearchResult } from "./search.js";
 import { parseGameMove } from "./monGames.js";
+import { browseContext, browseLimitFor, checkUrl } from "./browserCore.js";
+import { bestDriver, runBrowser } from "./browserAgent.js";
 import { SECRET_MAX_ITEMS, SecretError, normalizeSecret, parseNewSecret, summarize, tryUnlock } from "./secrets.js";
 import { normalizeWorkMode, workModeInstruction, cleanProjectMemoryText, projectMemoryTextAllowed, normalizeProjectMemory, PROJECT_MEMORY_MAX_ITEMS, type ProjectMemoryItem, type WorkMode } from "./workMode.js";
 import { SPACES_PER_USER, SPACE_MAX_MEMBERS, SPACE_MSG_MAX, callsMon, fillTemplate, inviteCode, normalizeExtensions, spaceSystem, validCode, type Extension, type SpaceMember } from "./ecosystem.js";
@@ -923,6 +925,18 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       if (found?.text) { extra.push(sourcesContext(found)); step(`Encontró ${found.sources.length} fuentes`); void bump("sources"); }
       else step("La búsqueda web no respondió: contestó sin fuentes");
     }
+    // Mon Navegador: lo que vio el navegador justo antes de este mensaje (solo de esta persona y de los últimos 30 min).
+    let browseSources: { n: number; title: string; url: string; domain: string }[] = [];
+    const browseId = str(data.browseId, 40);
+    if (browseId && /^[A-Za-z0-9]{10,30}$/.test(browseId) && (action === "send" || action === "edit")) {
+      const b = (await db.doc(`users/${uid}/browse/${browseId}`).get().catch(() => null))?.data();
+      if (b && Date.now() - Number(b.atMs ?? 0) < 30 * 60_000) {
+        const pagesSeen = (Array.isArray(b.pages) ? b.pages : []) as { url: string; title: string; excerpt: string }[];
+        extra.push(browseContext(String(b.goal ?? text), String(b.summary ?? ""), pagesSeen));
+        browseSources = pagesSeen.filter(p => /^https?:\/\//i.test(String(p.url))).slice(0, 6).map((p, i) => ({ n: i + 1, title: String(p.title || p.url).slice(0, 120), url: String(p.url).slice(0, 1500), domain: (() => { try { return new URL(String(p.url)).hostname; } catch { return ""; } })() }));
+        step(`Navegó por ${pagesSeen.length} página(s) con Mon Navegador`);
+      }
+    }
     if (isDuet && allowed("routines")) extra.push(ROUTINES_PROMPT);
     // Mínimons: Mon Duet puede pasarles trabajos largos (corren en segundo plano y quedan en su tablero).
     const minimonsOn = isDuet && allowed("minimons") && PLAN_ORDER.indexOf(access.plan) >= PLAN_ORDER.indexOf("pro");
@@ -974,7 +988,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       reply = await generateReply({
         chatRef, model: replyModel, limits: data.lite === true ? { ...limits, maxOutputTokens: Math.min(limits.maxOutputTokens, 900) } : limits, displayName: u.displayName, nowMs, effort, agent, duet, connectors, learns, continuePartial, fallbackModels: modelsForPlan(limitedGuest ? "free" : access.plan),
         extraContext: extra.join("\n\n"), postProcess,
-        fields: () => ({ ...(steps.length ? { steps } : {}), ...(found?.sources.length ? { sources: found.sources } : {}) }),
+        fields: () => ({ ...(steps.length ? { steps } : {}), ...(found?.sources.length ? { sources: found.sources } : browseSources.length ? { sources: browseSources } : {}) }),
         onDelta: delta => { if (stopAsked) throw new Error("detenido por la persona"); acc += delta; void writeWorking(); return response?.sendChunk({ delta }); },
         onStatus: st => { curStatus = st; step(st); void writeWorking(true); return response?.sendChunk({ status: st }); }
       });
@@ -1132,6 +1146,63 @@ export const requestFamilyPlan = onCall(async request => {
     createdAt: FieldValue.serverTimestamp(), paymentReference: reference, isFamily: true, familyUids
   });
   return { id: ref.id };
+});
+
+/**
+ * Mon Navegador: Mon IA y Mon Code abren páginas con su propio navegador (Chromium en api/browse, o el modo ligero),
+ * hacen clic, escriben en buscadores y resumen lo que vieron. Nunca inicia sesión, compra ni envía datos privados.
+ * Gasta 1 mensaje del plan y cuenta en el límite diario de sesiones (config/browser → perDay por plan).
+ */
+export const browse = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, async (request, response) => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para usar el navegador de Mon.", { kind: "login_required" });
+  const cfg = await appConfig();
+  const isAdminReq = request.auth?.token.admin === true;
+  if (cfg.maintenance.active && !isAdminReq) throw new HttpsError("unavailable", cfg.maintenance.message, { kind: "maintenance" });
+  const data = request.data ?? {};
+  const goal = str(data.goal, 1500); const startUrl = str(data.url, 2000);
+  if (goal.length < 3 && !startUrl) throw new HttpsError("invalid-argument", "Dime qué quieres que haga en la web o qué página abrir.");
+  if (startUrl) { const c = checkUrl(startUrl); if (!c.ok) throw new HttpsError("invalid-argument", c.reason); }
+  const nowMs = Date.now();
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const plan = userPlanOf(u, nowMs); const usageUid = familyUsageUid(uid, u, nowMs);
+  const access = resolveAccess({ isAdmin: isAdminReq, unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  const bcfg = await cached("browserCfg", CACHE_MS, async () => (await db.doc("config/browser").get()).data() ?? {});
+  if (bcfg.enabled === false && !isAdminReq) throw new HttpsError("failed-precondition", "El navegador de Mon está en pausa por mantenimiento. Inténtalo más tarde.", { kind: "feature_off" });
+  const limit = access.unlimited ? Infinity : browseLimitFor(access.plan, bcfg.perDay as Record<string, unknown> | undefined);
+  const qref = db.doc(`browseUsage/${uid}`); const day = dayKey(nowMs);
+  const okQuota = await db.runTransaction(async tx => {
+    const d = (await tx.get(qref)).data() ?? {};
+    const n = d.day === day ? Number(d.n) || 0 : 0;
+    if (n >= limit) return false;
+    tx.set(qref, { day, n: n + 1 }); return true;
+  });
+  if (!okQuota) throw new HttpsError("resource-exhausted", `Ya usaste las ${limit} sesiones del navegador de hoy en tu plan. Vuelve mañana o mejora tu plan.`, { kind: "user_limit" });
+  const refundQuota = () => qref.set({ n: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+  const reserved = await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
+  if (!reserved.ok) { await refundQuota(); throw new HttpsError("resource-exhausted", "Se acabaron los mensajes de tu plan por ahora.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null }); }
+  const planModels = modelsForPlan(access.plan).filter(m => !/Picture/i.test(m));
+  const wanted = str(data.model, 60);
+  const model = planModels.includes(wanted) ? wanted : (planModels.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : planModels[0]);
+  const feats = await featuresCfg();
+  const send = (chunk: unknown) => { try { return response?.sendChunk(chunk); } catch { return false; } };
+  try {
+    const driver = await bestDriver(s => send({ status: s }));
+    const result = await runBrowser(driver, goal || `Abre la página y resume lo más importante.`, {
+      think: async messages => (await runRoutes({ model, maxTokens: 600, temperature: 0.2, messages, fallbackModels: planModels.filter(m => m !== model) })).answer,
+      search: async query => { const r = await webSearch(query, "sources", feats); return { text: r.text, sources: r.sources.map(x => ({ title: x.title, url: x.url })) }; },
+      onEvent: e => send({ browser: e, ...(e.status ? { status: e.status } : {}) })
+    }, { startUrl: startUrl || undefined, maxSteps: Number(data.maxSteps) || undefined, deadlineMs: nowMs + 230_000 });
+    const ref = db.collection(`users/${uid}/browse`).doc();
+    await ref.set({ goal: goal || startUrl, ...result, atMs: Date.now(), source: str(data.source, 20) || "chat" });
+    return { id: ref.id, ...result, usage: usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs) };
+  } catch (e) {
+    await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined); await refundQuota();
+    if (e instanceof HttpsError) throw e;
+    console.error("Mon Navegador", e);
+    throw new HttpsError("unavailable", "El navegador no pudo terminar. Inténtalo de nuevo en un momento.", { kind: "browser" });
+  }
 });
 
 /** /judge: 5 Mons opinan por separado y un juez califica sin saber quién dijo qué. Gasta 6 mensajes del plan. */

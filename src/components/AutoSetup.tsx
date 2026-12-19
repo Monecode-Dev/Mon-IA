@@ -3,6 +3,7 @@ import { Check, Circle, Loader2, Sparkles, X } from "lucide-react";
 import { MON_LOCAL_URL, checkMonLocal, saveLocalModel } from "../lib/monLocal";
 import { PHONE_MODELS, downloadPhoneModel, downloadedPhoneModels, phoneChat, phoneSupport, savePhoneConfig, savePhoneModel } from "../lib/phoneLocal";
 import { COMPUTER_MODELS, initialSteps, pickComputerModel, pickPhoneModel, type SetupStep } from "../lib/autoSetup";
+import { detectEngines, pickOllamaModel, saveEnginePref } from "../lib/localEngines";
 
 const GB = 1024 ** 3;
 const gb = (n?: number | null) => (n == null ? "?" : `${(n / GB).toFixed(1)} GB`);
@@ -35,7 +36,7 @@ export default function AutoSetup({ mode, onDone }: { mode: "computer" | "phone"
     // 1) MonLocal
     upd("monlocal", { state: "run" });
     const st = await checkMonLocal(2500);
-    if (!st.ok) { upd("monlocal", { state: "fail", note: "no está instalado o abierto" }); setGuide("monlocal"); return; }
+    if (!st.ok) { await runComputerBackup(); return; }
     upd("monlocal", { state: "ok", note: `versión ${st.version || "activa"}` });
     // 2) Ollama
     upd("motor", { state: "run" });
@@ -77,6 +78,42 @@ export default function AutoSetup({ mode, onDone }: { mode: "computer" | "phone"
     saveLocalModel(pick.tag, { context: 4096, temperature: 0.7, topP: 0.9, maxOutputTokens: 1024 }, "");
     upd("listo", { state: "ok", note: "modelo elegido y guardado" });
     setDone("Listo. Ahora, arriba en «Modos de IA», deja elegido «Local Computadora» y abre un chat.");
+  }
+
+  /** Sin MonLocal: Ollama directo, LM Studio o, si no hay nada instalado, un modelo dentro del navegador. */
+  async function runComputerBackup() {
+    setSteps(initialSteps([["monlocal", "Programa MonLocal"], ["otros", "Ollama o LM Studio"], ["navegador", "Modelo dentro del navegador"], ["prueba", "Probarlo"]]));
+    upd("monlocal", { state: "skip", note: "no está abierto; busco otros motores" });
+    upd("otros", { state: "run" });
+    const eng = await detectEngines();
+    const ol = eng.find(e => e.id === "ollama"); const lm = eng.find(e => e.id === "lmstudio");
+    const olModel = ol?.ok ? pickOllamaModel(ol.models, "") : null;
+    if (olModel) {
+      saveLocalModel(olModel, { context: 4096, temperature: 0.7, topP: 0.9, maxOutputTokens: 1024 }, ""); saveEnginePref("auto");
+      upd("otros", { state: "ok", note: `Ollama con ${olModel}` }); upd("navegador", { state: "skip", note: "no hace falta" }); upd("prueba", { state: "skip" });
+      setDone("Listo: Mon IA usará Ollama de esta computadora. Elige «Local Computadora» y abre un chat."); return;
+    }
+    if (lm?.ok) {
+      saveEnginePref("auto"); upd("otros", { state: "ok", note: `LM Studio con ${lm.models[0]}` }); upd("navegador", { state: "skip", note: "no hace falta" }); upd("prueba", { state: "skip" });
+      setDone("Listo: Mon IA usará LM Studio de esta computadora. Elige «Local Computadora» y abre un chat."); return;
+    }
+    upd("otros", { state: "skip", note: "no hay ninguno abierto" });
+    upd("navegador", { state: "run" });
+    const s = await phoneSupport();
+    const id = pickPhoneModel(s, PHONE_MODELS);
+    if (!id) { upd("navegador", { state: "fail", note: s.wasm ? `espacio insuficiente (${s.freeMB ?? "?"} MB libres)` : "este navegador no puede ejecutar modelos; usa Chrome o Edge actualizado" }); setGuide("monlocal"); return; }
+    const pm = PHONE_MODELS.find(m => m.id === id)!;
+    if (!(await downloadedPhoneModels()).includes(id)) {
+      abort.current = new AbortController();
+      await downloadPhoneModel(id, (p, l, t) => upd("navegador", { note: `${pm.name}: ${Math.round(p * 100)} % · ${l} de ${t} MB` }), abort.current.signal);
+    }
+    savePhoneModel(id); saveEnginePref("browser");
+    upd("navegador", { state: "ok", note: `${pm.name} (${pm.license}), sin instalar nada` });
+    upd("prueba", { state: "run" });
+    const t0 = performance.now();
+    try { await phoneChat("Eres Mon IA. Responde en español en una sola frase.", [{ role: "user", content: "Di hola." }], () => undefined); upd("prueba", { state: "ok", note: `respondió en ${((performance.now() - t0) / 1000).toFixed(1)} s` }); }
+    catch (e) { upd("prueba", { state: "fail", note: (e as Error).message || "no se pudo probar" }); return; }
+    setDone("Listo: funciona sin instalar nada, dentro de este navegador. Para modelos más capaces instala MonLocal u Ollama (guía abajo en «Motores»).");
   }
 
   async function runPhone() {

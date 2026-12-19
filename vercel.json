@@ -97,6 +97,10 @@
     { "path": "/api/cronRoutines", "schedule": "0 13 * * *" }
   ],
   "functions": {
+    "api/browse.ts": {
+      "maxDuration": 300,
+      "includeFiles": "node_modules/@sparticuz/chromium/bin/**"
+    },
     "api/**/*.ts": {
       "maxDuration": 300
     }

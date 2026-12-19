@@ -1,7 +1,8 @@
 // Agente de Mon Code: trabaja como un programador (planea por pasos, escribe, ejecuta, mira la pantalla, prueba,
 // corrige) y te va mandando capturas de cómo va. También conserva el modo «revisar antes de aplicar».
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Bot, Camera, Check, CircleDashed, FileDiff, Loader2, MessageSquarePlus, Play, RotateCcw, Square, X } from "lucide-react";
+import { ArrowUp, Bot, Camera, Check, CircleDashed, Compass, FileDiff, Loader2, MessageSquarePlus, Play, RotateCcw, Square, X } from "lucide-react";
+import { openBrowser } from "../../lib/monBrowser";
 import { enterSends } from "../../lib/device";
 import { streamCall } from "../../lib/api";
 import { ALL_MODELS, EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
@@ -105,6 +106,8 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   const isWebNow = () => langById(langNow.current).runner === "web";
   /** Pedido que lleva IA dentro y espera a que se elija su modelo; aiNow: el modelo de ese trabajo ("none" = sin IA). */
   const [askAi, setAskAi] = useState<string | null>(null); const aiNow = useRef("");
+  // Mon Navegador: lo que Mon vio en la web se agrega a la instrucción (para leer documentación o revisar tu app publicada).
+  useEffect(() => { const f = (e: Event) => { const d = String((e as CustomEvent).detail ?? ""); if (d) setText(t => `${t ? `${t}\n\n` : ""}${d}`); }; window.addEventListener("mon-browser-to-code", f); return () => window.removeEventListener("mon-browser-to-code", f); }, []);
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, build, askAi]);
   const add = (t: Turn) => setTurns(x => [...x, t]);
   /** Archivos que la IA pidió leer o que cambiaron en este trabajo (en proyectos grandes van completos). */
@@ -476,6 +479,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
         <select className="mini-select" value={mode} onChange={e => setMode(e.target.value as Mode)} aria-label="Modo de trabajo"><option value="automatico">Automático</option><option value="crear">Crear</option><option value="corregir">Corregir</option><option value="explicar">Explicar</option><option value="optimizar">Optimizar</option></select>
         <select className="mini-select" value={effort} onChange={e => setEffort(e.target.value as EffortId)} aria-label="Esfuerzo">{EFFORTS.filter(x => efforts.includes(x.id)).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
         <span className="spacer"/>
+        <button className="ghost small" onClick={() => openBrowser("code")} title="Navegador de Mon: lee documentación o revisa tu app publicada" aria-label="Abrir el navegador de Mon"><Compass size={16}/></button>
         {!busy && <VoiceButton value={text} onChange={setText}/>}
         {busy && text.trim() && <button className="send" onClick={() => addNote()} aria-label="Añadir indicación" title="Añadir indicación sin detener el trabajo"><MessageSquarePlus size={16}/></button>}
         {busy ? <button className="send" onClick={() => abort.current?.abort()} aria-label="Cancelar"><Square size={14}/></button>

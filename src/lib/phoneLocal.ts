@@ -45,6 +45,7 @@ export async function phoneSupport(): Promise<PhoneSupport> {
 let mod: typeof import("@wllama/wllama") | null = null;
 let manager: WllamaType | null = null;   // solo para descargar/listar (no carga modelos)
 let engine: WllamaType | null = null; let engineModel = ""; let engineCtx = 0; let loading: Promise<void> | null = null;
+let engineReq = 0; // memoria pedida en Configuración (engineCtx es la que de verdad se pudo cargar)
 async function lib() { return mod ??= await import("@wllama/wllama"); }
 async function newWllama(): Promise<WllamaType> {
   const { Wllama, LoggerWithoutDebug } = await lib();
@@ -87,30 +88,46 @@ export async function deletePhoneModel(id: string): Promise<void> {
   await (await getManager()).cacheManager.delete(pm.url);
 }
 export async function unloadPhoneModel(): Promise<void> {
-  const e = engine; engine = null; engineModel = ""; engineCtx = 0;
+  const e = engine; engine = null; engineModel = ""; engineCtx = 0; engineReq = 0;
   if (e) await e.exit().catch(() => undefined);
 }
 export const loadedPhoneModel = () => engineModel;
 
-/** Carga el modelo en memoria (una vez por visita). Si WebGPU falla, reintenta solo con CPU. */
+/** Intentos de carga, del más completo al más ligero: así funciona hasta en teléfonos con poca memoria. */
+export function loadLadder(ctx: number, ramGB: number | null): { n_ctx: number; cpu: boolean }[] {
+  const first = ramGB !== null && ramGB <= 2 ? Math.min(ctx, 2048) : ctx;
+  const out = [{ n_ctx: first, cpu: false }, { n_ctx: first, cpu: true }, { n_ctx: Math.min(first, 2048), cpu: true }, { n_ctx: 1024, cpu: true }];
+  return out.filter((a, i) => out.findIndex(b => b.n_ctx === a.n_ctx && b.cpu === a.cpu) === i);
+}
+/**
+ * Carga el modelo en memoria (una vez por visita). Si falla, reintenta sin aceleración gráfica, con menos memoria
+ * de conversación y, como último respaldo, con el modelo más ligero que ya esté descargado.
+ */
 export async function ensurePhoneModel(id: string, onStatus?: (s: string) => void): Promise<void> {
   const pm = phoneModelById(id); if (!pm) throw new Error("Elige un modelo para el teléfono en Configuración → Local Teléfono.");
   const ctx = readPhoneConfig().context;
-  if (engine && engineModel === id && engineCtx === ctx) return;
-  if (loading) { await loading; if (engine && engineModel === id && engineCtx === ctx) return; }
+  if (engine && engineModel === id && engineReq === ctx) return;
+  if (loading) { await loading; if (engine && engineModel === id && engineReq === ctx) return; }
   loading = (async () => {
     await unloadPhoneModel();
-    if (!(await downloadedPhoneModels()).includes(id)) throw new Error(`Primero descarga «${pm.name}» en Configuración → Local Teléfono.`);
-    onStatus?.("Cargando el modelo en el teléfono");
-    let w = await newWllama();
-    try { await w.loadModelFromUrl(pm.url, { n_ctx: ctx, useCache: true }); }
-    catch {
-      await w.exit().catch(() => undefined);
-      onStatus?.("Cargando el modelo (solo CPU)");
-      w = await newWllama();
-      await w.loadModelFromUrl(pm.url, { n_ctx: ctx, n_gpu_layers: 0, useCache: true });
+    const have = await downloadedPhoneModels();
+    if (!have.includes(id)) throw new Error(`Primero descarga «${pm.name}» en Configuración → Local Teléfono.`);
+    const ram = (await phoneSupport()).ramGB;
+    const tries: { model: PhoneModel; n_ctx: number; cpu: boolean }[] = loadLadder(ctx, ram).map(t => ({ model: pm, ...t }));
+    const lighter = PHONE_MODELS.filter(m => m.sizeMB < pm.sizeMB && have.includes(m.id)).sort((a, b) => a.sizeMB - b.sizeMB)[0];
+    if (lighter) tries.push({ model: lighter, n_ctx: 2048, cpu: true }, { model: lighter, n_ctx: 1024, cpu: true });
+    let lastErr: unknown = null;
+    for (const [i, t] of tries.entries()) {
+      onStatus?.(i === 0 ? "Cargando el modelo en el teléfono" : t.model !== pm ? `Poca memoria: uso el modelo más ligero (${t.model.name})` : t.cpu && i === 1 ? "Cargando el modelo (solo procesador)" : "Cargando con menos memoria");
+      const w = await newWllama();
+      try {
+        await w.loadModelFromUrl(t.model.url, { n_ctx: t.n_ctx, useCache: true, ...(t.cpu ? { n_gpu_layers: 0 } : {}) });
+        engine = w; engineModel = t.model.id === id ? id : t.model.id; engineCtx = t.n_ctx; engineReq = ctx;
+        if (t.model.id !== id) savePhoneModel(t.model.id);
+        return;
+      } catch (e) { lastErr = e; await w.exit().catch(() => undefined); }
     }
-    engine = w; engineModel = id; engineCtx = ctx;
+    throw new Error(`No hay memoria suficiente para cargar el modelo en este teléfono. Cierra otras apps y vuelve a intentar, elige un modelo más ligero o activa el respaldo en la nube. (${(lastErr as Error)?.message?.slice(0, 120) ?? "sin detalle"})`);
   })();
   try { await loading; } finally { loading = null; }
 }
@@ -133,9 +150,8 @@ export function fitHistory(system: string, history: PhoneMsg[], context: number,
 
 /** Responde en streaming con el modelo del teléfono. */
 export async function phoneChat(system: string, history: PhoneMsg[], onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<string> {
-  const id = readPhoneModel();
-  await ensurePhoneModel(id, onStatus);
-  const cfg = readPhoneConfig();
+  await ensurePhoneModel(readPhoneModel(), onStatus);
+  const cfg = { ...readPhoneConfig(), context: engineCtx || readPhoneConfig().context };
   onStatus?.("Pensando en el teléfono");
   let answer = "";
   await engine!.createChatCompletion({

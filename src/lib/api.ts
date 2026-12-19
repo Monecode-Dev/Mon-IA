@@ -1,6 +1,6 @@
 import { auth } from "./firebase";
 import type { Attachment, DuetRepeat, DuetState, MyUsage, UsageSummary } from "./types";
-import { readAiMode, readLocalModel, readLocalModelConfig, MON_LOCAL_URL } from "./monLocal";
+import { readAiMode } from "./monLocal";
 import { LOCAL_CANON_CONTEXT } from "./localCanon";
 
 /** Error del servidor con el mismo formato que usaban las funciones de Firebase (code = "functions/<código>"). */
@@ -56,7 +56,7 @@ function httpError(status: number): ApiError {
 
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
 /** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
-const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research"]);
+const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research", "browse"]);
 export async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   const res = await send(`/api/${name}`, { method: "POST", headers: await headers(), body: JSON.stringify({ data }), signal });
@@ -210,44 +210,56 @@ function duetChannelFor(name: string, req: unknown): { duetChannel?: string } {
 /** Zona horaria del dispositivo (Mon Duet la usa para fechas y recordatorios). */
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Guatemala"; } catch { return "America/Guatemala"; } };
 
-export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[]; /** Mon Sources: buscar en la web con fuentes. */ sources?: boolean; /** Mon Ligero: respuestas cortas. */ lite?: boolean; /** false = sin emojis. */ emojis?: boolean; /** Agente integrado en el chat; no ejecuta herramientas locales por sí mismo. */ workMode?: "app" | "tools" | "auto"; /** Proyecto de Mon Code activo; el servidor verifica propiedad. */ projectId?: string | null }
+export interface ChatRequest { action: "send" | "regenerate" | "edit" | "continue"; chatId: string; newChat?: boolean; text?: string; image?: string; messageId?: string; model: string; effort?: string; agentId?: string; messages?: { role: "user" | "assistant" | "system"; content: string }[]; /** Mon Sources: buscar en la web con fuentes. */ sources?: boolean; /** Mon Ligero: respuestas cortas. */ lite?: boolean; /** false = sin emojis. */ emojis?: boolean; /** Agente integrado en el chat; no ejecuta herramientas locales por sí mismo. */ workMode?: "app" | "tools" | "auto"; /** Proyecto de Mon Code activo; el servidor verifica propiedad. */ projectId?: string | null; /** Resultado de Mon Navegador que el chat debe usar. */ browseId?: string }
+
+/**
+ * «Respaldo en la nube» de los modos locales (solo si la persona lo activó en Configuración): cuando ningún motor
+ * del dispositivo puede responder, contesta un modelo Mon en la nube con el mismo historial. Gasta un mensaje del plan.
+ */
+async function cloudBackup(chatId: string, system: string, history: { role: string; content: string }[], onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void) {
+  if (!auth?.currentUser || auth.currentUser.isAnonymous) throw new ApiError("local/unavailable", "Lo local no pudo responder y el respaldo en la nube necesita que inicies sesión.");
+  onStatus?.("Lo local no pudo: respondo con la nube (respaldo activado)");
+  const messages = history.filter(m => m.role === "user" || m.role === "assistant").slice(-20).map(m => ({ role: m.role, content: String(m.content).slice(0, 8000) }));
+  const res = await send("/api/appAI", { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { model: "Mon-5.5", appName: "Mon IA", system: system.slice(0, 3000), messages, maxTokens: 1024 } }), signal });
+  if (!res.ok || !res.body) { const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string; details?: unknown } } | null; throw body?.error ? toApiError(body.error) : httpError(res.status); }
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = ""; let answer = ""; let err: ApiError | null = null;
+  const handle = (line: string) => { if (!line.trim()) return; let o: { chunk?: { delta?: string }; result?: { text?: string }; error?: { code?: string; message?: string; details?: unknown } }; try { o = JSON.parse(line); } catch { return; } if (o.chunk?.delta) { answer += o.chunk.delta; onDelta(o.chunk.delta); } if (o.error) err = toApiError(o.error); if (o.result?.text && !answer) { answer = o.result.text; onDelta(answer); } };
+  for (;;) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i: number; while ((i = buf.indexOf("\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 1); } }
+  handle(buf);
+  if (err) throw err;
+  if (!answer.trim()) throw new ApiError("local/empty-response", "El respaldo en la nube no devolvió texto.");
+  return { chatId, messageId: `backup-${Date.now()}`, provider: "Nube (respaldo)", model: "Mon-5.5", localAnswer: answer };
+}
 
 /** Llama al chat con streaming: el servidor envía líneas JSON { chunk: { delta } } y al final { result } o { error }. */
 export async function streamChat(req: ChatRequest, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void) {
   const mode = readAiMode();
   if (mode === "computer") {
     if (req.image) throw new ApiError("local/vision-unavailable", "Este modelo local no tiene una capacidad de visión verificada. Quita la imagen o cambia de modo manualmente.");
-    const model = readLocalModel();
-    if (!model) throw new ApiError("local/model-not-selected", "Selecciona primero un modelo local instalado en Configuración → MonLocal.");
     const history = req.messages?.length ? req.messages : (req.text ? [{ role: "user" as const, content: req.text }] : []);
     if (!history.length) throw new ApiError("local/empty-message", "No hay mensajes para enviar al modelo local.");
     const system = `Eres Mon IA, asistente de Clan Peluche. Estás ejecutándote localmente en el dispositivo. No afirmes que has consultado Firestore, la enciclopedia remota ni proveedores externos. No cambies automáticamente a servicios en la nube. Responde en español por defecto.\n\n${LOCAL_CANON_CONTEXT}\n\nEste extracto es una copia offline limitada; si preguntan por información de Clan Peluche que no aparece aquí, di que no está disponible en el contexto local. No inventes ni extrapoles.`;
-    const messages = [{ role: "system" as const, content: system }, ...history];
-    const modelConfig = readLocalModelConfig();
-    onStatus?.("Consultando modelo local");
-    let response: Response;
+    const messages = [{ role: "system" as const, content: system }, ...history.filter(m => m.role !== "system")];
+    const { computerChat, readCloudBackup, ENGINE_NAMES } = await import("./localEngines");
     try {
-      response = await fetch(`${MON_LOCAL_URL}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, ...modelConfig }), signal, cache: "no-store" });
+      const r = await computerChat(messages, onDelta, signal, onStatus);
+      return { chatId: req.chatId, messageId: `local-${Date.now()}`, provider: `${ENGINE_NAMES[r.engine]} (local)`, model: r.model, localAnswer: r.answer };
     } catch (e) {
-      if ((e as Error).name === "AbortError") throw e;
-      throw new ApiError("local/unavailable", "No se pudo conectar con MonLocal. La conversación no se envió a la nube.");
+      if ((e as Error).name === "AbortError" || signal?.aborted) throw e;
+      if (readCloudBackup()) return cloudBackup(req.chatId, system, history, onDelta, signal, onStatus);
+      throw new ApiError("local/unavailable", `${(e as Error).message}\n\nAbre MonLocal, Ollama o LM Studio, o descarga un modelo en el navegador en Configuración → Modos de IA. La conversación no se envió a la nube.`);
     }
-    if (!response.ok || !response.body) { const data = await response.json().catch(() => null) as { error?: string } | null; throw new ApiError("local/inference-failed", data?.error || `El motor local respondió ${response.status}.`); }
-    const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ""; let answer = "";
-    const handle = (line: string) => { if (!line.trim()) return; const item = JSON.parse(line) as { message?: { content?: string }; error?: string }; if (item.error) throw new ApiError("local/inference-failed", item.error); const delta = item.message?.content || ""; if (delta) { answer += delta; onDelta(delta); } };
-    try {
-      for (;;) { const { done, value } = await reader.read(); if (done) break; buffer += decoder.decode(value, { stream: true }); let i: number; while ((i = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, i); buffer = buffer.slice(i + 1); handle(line); } }
-      buffer += decoder.decode(); handle(buffer);
-    } catch (e) { await reader.cancel().catch(() => undefined); throw e; }
-    if (!answer) throw new ApiError("local/empty-response", "El modelo local terminó sin devolver texto.");
-    return { chatId: req.chatId, messageId: `local-${Date.now()}`, provider: "Ollama local", model, localAnswer: answer };
   }
   if (mode === "phone") {
     if (req.image) throw new ApiError("local/vision-unavailable", "El modelo del teléfono no puede ver imágenes. Quita la imagen o cambia a modo Nube.");
     const { readPhoneModel, phoneModelById, phoneChat, canonFor } = await import("./phoneLocal");
     const pm = phoneModelById(readPhoneModel());
-    if (!pm) throw new ApiError("local/model-not-selected", "Descarga y elige un modelo en Configuración → Modos de IA → Local Teléfono.");
     const history = req.messages?.length ? req.messages : (req.text ? [{ role: "user" as const, content: req.text }] : []);
+    if (!pm) {
+      const { readCloudBackup } = await import("./localEngines");
+      if (readCloudBackup() && history.length) return cloudBackup(req.chatId, "Eres Mon IA, asistente de Clan Peluche. Responde en español, claro y breve.", history, onDelta, signal, onStatus);
+      throw new ApiError("local/model-not-selected", "Descarga y elige un modelo en Configuración → Modos de IA → Local Teléfono.");
+    }
     if (!history.length) throw new ApiError("local/empty-message", "No hay mensajes para enviar al modelo del teléfono.");
     const question = [...history].reverse().find(m => m.role === "user")?.content ?? "";
     const system = `Eres Mon IA, asistente de Clan Peluche, funcionando sin Internet dentro de este teléfono. Responde en español, claro y breve. No digas que consultaste Internet ni la enciclopedia completa.\n\n${canonFor(LOCAL_CANON_CONTEXT, question)}\n\nEste es un extracto offline; si preguntan algo de Clan Peluche que no aparece aquí, di que no lo tienes en el modo local. No inventes.`;
@@ -255,13 +267,54 @@ export async function streamChat(req: ChatRequest, onDelta: (d: string) => void,
     try { answer = await phoneChat(system, history.filter(m => m.role !== "system") as { role: "user" | "assistant"; content: string }[], onDelta, signal, onStatus); }
     catch (e) {
       if ((e as Error).name === "AbortError" || signal?.aborted) throw e;
+      const { readCloudBackup } = await import("./localEngines");
+      if (readCloudBackup()) return cloudBackup(req.chatId, system, history, onDelta, signal, onStatus);
       throw new ApiError("local/inference-failed", (e as Error).message?.startsWith("Primero") || (e as Error).message?.startsWith("Elige") ? (e as Error).message : "El modelo del teléfono no pudo responder (puede faltar memoria). Prueba un modelo más pequeño o cierra otras apps.");
     }
     if (!answer.trim()) throw new ApiError("local/empty-response", "El modelo del teléfono terminó sin devolver texto.");
     return { chatId: req.chatId, messageId: `phone-${Date.now()}`, provider: "Teléfono (sin Internet)", model: pm.name, localAnswer: answer };
   }
   if (mode !== "cloud") throw new ApiError("local/mode-unavailable", "Arduino Local es un laboratorio de desarrollo, no un proveedor de chat. Cambia de modo manualmente para conversar.");
+  // Mon Navegador: si la persona lo activó para este mensaje, primero navega y luego el chat responde con lo que vio.
+  if ((req.action === "send" || req.action === "edit") && req.text) {
+    const { takeBrowseNext, browseForChat } = await import("./monBrowser");
+    if (takeBrowseNext()) {
+      const id = await browseForChat(req.text, req.model, signal, onStatus);
+      if (id) req = { ...req, browseId: id };
+    }
+  }
   return streamCall<{ chatId: string; messageId: string; provider: string; model: string; pending?: boolean; guestLeft?: number; proposalId?: string; usage?: UsageSummary }>("chat", req, onDelta, signal, onStatus);
+}
+
+/** Acción con streaming que entrega cada trozo tal cual (Mon Navegador manda pasos y capturas, no solo texto). */
+export async function streamEvents<Final>(name: string, req: unknown, onChunk: (chunk: Record<string, unknown>) => void, signal?: AbortSignal): Promise<Final> {
+  if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
+  const res = await send(`/api/${name}`, { method: "POST", headers: await headers(true), body: JSON.stringify({ data: { ...(req as object), tz: localTz() } }), signal });
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string; details?: unknown } } | null;
+    throw body?.error ? toApiError(body.error) : httpError(res.status);
+  }
+  const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = ""; let final: Final | null = null;
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    let msg: { chunk?: Record<string, unknown>; result?: Final; error?: { code?: string; message?: string; details?: unknown } };
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.chunk) onChunk(msg.chunk);
+    if (msg.error) throw toApiError(msg.error);
+    if (msg.result) final = msg.result;
+  };
+  for (;;) {
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try { chunk = await reader.read(); }
+    catch (e) { if ((e as Error).name === "AbortError" || signal?.aborted) throw e; throw new ApiError("functions/unavailable", "Se cortó la conexión con el navegador de Mon.", { kind: "partial" }); }
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    let i: number;
+    while ((i = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, i); buffer = buffer.slice(i + 1); handle(line); }
+  }
+  handle(buffer);
+  if (!final) throw new ApiError("functions/unavailable", "El navegador de Mon no terminó. Inténtalo otra vez.", { kind: "partial" });
+  return final;
 }
 
 /** Igual que streamChat, para cualquier acción con streaming (p. ej. Mon Code). */
