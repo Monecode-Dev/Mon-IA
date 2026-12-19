@@ -612,7 +612,7 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
       {screen && <DivePreview session={screen} said={said} onStop={() => screen.stop()}/>}
       {camera && <DivePreview session={camera} said={said} mirror={camera.facing === "user"} title="Mon ve tu cámara" onStop={() => void toggleCamera(false)} onFlip={() => void flipCamera()}/>}
       {still && !camera && !screen && <StillPreview src={still} said={said} live={!!phoneDive} onStop={() => { setStill(""); setPhoneDive(""); }}/>}
-      {pairAsk && <div className="vm-sheet" role="dialog" aria-label="Vincular la app Mon Dive" style={{ position: "static", marginTop: 12 }}>
+      {pairAsk && <div className="vm-sheet inline" role="dialog" aria-label="Vincular la app Mon Dive">
         <b>Vincula la app Mon Dive</b>
         <p className="tiny">Escribe el código de 6 cifras que muestra la app. Solo se pide la primera vez.</p>
         <div className="row" style={{ gap: 8, justifyContent: "center" }}>
@@ -620,20 +620,20 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
           <button className="primary small" disabled={pairCode.length !== 6} onClick={() => void divePair(pairCode).then(t => { setPairCode(""); return startPhoneDive(t); }).catch(e => setError((e as Error).message))}>Vincular</button>
           <button className="ghost small" onClick={() => setPairAsk(false)}>Cancelar</button></div>
       </div>}
-      {ctlHelp && <div className="vm-sheet" role="note" style={{ position: "static", marginTop: 12 }}>
+      {ctlHelp && <div className="vm-sheet inline" role="note">
         <b>Para que Mon mueva el ratón necesitas MonLocal</b>
         <p className="tiny">Es una app gratis para Windows. Ya no hace falta instalar nada más ni escribir el dominio de Mon IA.</p>
         <ol className="tiny ctl-steps"><li><a href={MONLOCAL_DOWNLOAD} target="_blank" rel="noopener noreferrer">Descarga MonLocal para Windows</a> y ábrelo. Si Windows avisa que la app no es conocida, toca «Más información» y «Ejecutar de todas formas».</li>
           <li>Deja la ventana de MonLocal abierta.</li><li>Vuelve aquí y toca otra vez el botón del cursor. MonLocal te pide permiso una vez por sesión.</li></ol>
         {!isWindows() && <p className="tiny muted">Por ahora el control del ratón funciona solo en Windows. En otras computadoras usa Mon Chrome o compartir pantalla.</p>}
         <button className="ghost small" onClick={() => setCtlHelp(false)}>Entendido</button></div>}
-      {help && <div className="vm-sheet vm-help" role="note" style={{ position: "static", marginTop: 12 }}>
+      {help && <div className="vm-sheet inline vm-help" role="note">
         <div className="row between"><b>Puedes decirle a Mon…</b><button className="ghost small" onClick={() => setHelp(false)} aria-label="Cerrar"><X size={16}/></button></div>
         {VOICE_HELP.map(g => <div key={g.group} className="vm-help-group"><small className="muted">{g.group}</small><div className="vm-help-chips">{g.items.map(i => <button key={i} className="chip" onClick={() => { setHelp(false); setHeard(i); void routeRef.current(i).then(done => { if (!done) sendTypedNow(i); }); }}>{i}</button>)}</div></div>)}
         <p className="tiny muted">Si no es una orden, Mon te responde como siempre. Las órdenes no gastan mensajes.</p>
       </div>}
       {error && <p className="vm-error" role="alert">{error}</p>}
-      {diveHelp && <div className="vm-sheet" role="note" style={{ position: "static", marginTop: 12 }}>
+      {diveHelp && <div className="vm-sheet inline" role="note">
         <b>Mon Dive en el teléfono</b>
         <p className="tiny">El navegador del teléfono no deja compartir la pantalla en vivo. Puedes usar la cámara, subir una captura con el botón de la imagen{isAndroid() ? <> o instalar la app <a href={ANDROID_DIVE_DOWNLOAD} target="_blank" rel="noopener noreferrer">Mon Dive para Android</a> (gratis): ábrela, toca «Compartir pantalla» y vuelve aquí</> : ""}.</p>
         {isAndroid() && <p className="tiny muted">Para instalarla, Android puede pedir permiso para instalar apps desde Chrome: acepta solo para este archivo.</p>}
