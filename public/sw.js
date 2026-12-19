@@ -42,9 +42,12 @@ self.addEventListener("notificationclick", e => {
   }));
 });
 
-// Avisos al teléfono (Web Push): llegan aunque Mon IA esté cerrada. El servidor solo manda un título corto y a qué apartado ir.
+// Avisos al teléfono (Web Push): llegan aunque Mon IA esté cerrada. El aviso viene vacío (sin datos de la persona).
+// Si Mon IA ya está a la vista, no se muestra nada aparte (la respuesta ya se ve en pantalla).
 self.addEventListener("push", e => {
-  let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = { title: "Mon IA", body: e.data ? e.data.text() : "" }; }
-  const title = String(d.title || "Mon IA").slice(0, 80);
-  e.waitUntil(self.registration.showNotification(title, { body: String(d.body || "").slice(0, 160), icon: "/icons/icon-192.png", badge: "/icons/icon-192.png", tag: d.tag || undefined, data: { tab: d.tab || "chat" } }));
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+    if (list.some(c => c.visibilityState === "visible" && c.focused)) return;
+    let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = {}; }
+    return self.registration.showNotification(String(d.title || "Mon IA terminó").slice(0, 80), { body: String(d.body || "Tu respuesta o tu rutina ya está lista. Toca para verla.").slice(0, 160), icon: "/icons/icon-192.png", badge: "/icons/icon-192.png", tag: "mon-listo", data: { tab: d.tab || "chat" } });
+  }));
 });

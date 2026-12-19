@@ -1,7 +1,7 @@
 // Mon Platform Intelligence: paleta de comandos globales (Ctrl+K). Ir a cualquier apartado, acciones rápidas
 // y los comandos que el administrador agrega en el panel (abren un chat con ese pedido).
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, CornerDownLeft, Feather, MessageSquarePlus, Moon, Search, Shield, Sparkles } from "lucide-react";
+import { AudioLines, CornerDownLeft, Feather, MessageSquarePlus, Moon, Search, Shield, Smartphone, Sparkles } from "lucide-react";
 import Mascot from "./Mascot";
 
 interface Item { id: string; label: string; hint: string; icon: React.ReactNode; run: () => void }
@@ -10,7 +10,7 @@ const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,
 export default function CommandPalette(p: {
   onClose: () => void; isAdmin: boolean; commands: { name: string; prompt: string }[]; tabs: Record<string, string>; visible: (tab: string) => boolean;
   onTab: (t: string) => void; onNew: () => void; onPrompt: (text: string) => void; lite: boolean; setLite: (on: boolean) => void;
-  theme: "dark" | "light"; toggleTheme: () => void; onDuet: () => void; onVoice?: () => void; onAdmin?: () => void;
+  theme: "dark" | "light"; toggleTheme: () => void; onDuet: () => void; onVoice?: () => void; onAdmin?: () => void; onHandoff?: () => void;
 }) {
   const [q, setQ] = useState(""); const [sel, setSel] = useState(0); const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => { inputRef.current?.focus(); }, []);
@@ -20,6 +20,7 @@ export default function CommandPalette(p: {
       { id: "new", label: "Nueva conversación", hint: "Acción", icon: <MessageSquarePlus size={16}/>, run: done(p.onNew) },
       { id: "duet", label: "Hablar con Mon Duet", hint: "Acción", icon: <Mascot kind="duet" size={18} still/>, run: done(p.onDuet) },
       ...(p.onVoice ? [{ id: "voice", label: "Modo voz", hint: "Acción", icon: <AudioLines size={16}/>, run: done(p.onVoice) }] : []),
+      ...(p.onHandoff ? [{ id: "handoff", label: "Seguir esta conversación en otro dispositivo", hint: "Acción", icon: <Smartphone size={16}/>, run: done(p.onHandoff) }] : []),
       { id: "lite", label: p.lite ? "Apagar Mon Ligero" : "Encender Mon Ligero (internet lento)", hint: "Ajuste", icon: <Feather size={16}/>, run: done(() => p.setLite(!p.lite)) },
       { id: "theme", label: p.theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro", hint: "Ajuste", icon: <Moon size={16}/>, run: done(p.toggleTheme) },
       ...Object.entries(p.tabs).filter(([t]) => p.visible(t)).map(([t, label]) => ({ id: `tab-${t}`, label: `Ir a ${label}`, hint: "Apartado", icon: <CornerDownLeft size={16}/>, run: done(() => p.onTab(t)) })),

@@ -1,7 +1,7 @@
 import { useCompose } from "../lib/compose";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, EyeOff, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, EyeOff, ImagePlus, Lock, Smartphone, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { enterSends } from "../lib/device";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
@@ -98,6 +98,8 @@ interface Props {
   /** Chat temporal: no se guarda en el historial ni en la memoria; se borra al salir. */ tempOn?: boolean; setTempOn?: (on: boolean) => void;
   /** Abre el modo voz (hablar con Mon IA por micrófono). */
   onVoice?: () => void;
+  /** Muestra el código QR para seguir esta conversación en otro dispositivo. */
+  onHandoff?: () => void;
   /** Agente central integrado al chat: solo app, herramientas o selección automática. */
   workMode: WorkMode; setWorkMode: (mode: WorkMode) => void; projectContext: ActiveProjectContext | null;
 }
@@ -421,6 +423,7 @@ export default function ChatView(p: Props) {
   </section>;
 
   return <section className="chat-view">
+    {p.onHandoff && !p.tempOn && <button className="handoff-chip" onClick={p.onHandoff} title="Abrir esta conversación en otro teléfono o computadora"><Smartphone size={13}/> Seguir en otro dispositivo</button>}
     <div className="messages" role="log" aria-live="polite" ref={logRef} onScroll={onLogScroll}>
       {p.messages.map(m => <div key={m.id} className={`message ${m.role}`}>
         {m.role === "assistant" && <div className="avatar">{m.human ? <UserRound size={17}/> : <img src="/brand/mon-ia-mark.webp" alt="" width={30} height={30}/>}</div>}
