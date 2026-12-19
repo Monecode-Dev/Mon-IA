@@ -1,3 +1,4 @@
+import { peekPrefill } from "../lib/voiceCommands";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { Wrench, ArrowLeftRight, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
@@ -50,7 +51,9 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
   const setLayout = (p: Partial<Layout>) => setLayoutState(o => { const n = { ...o, ...p }; localStorage.setItem(LAYOUT_KEY, JSON.stringify(n)); return n; });
   const [quick, setQuick] = useState(false);
-  const [side, setSide] = useState<"files" | "ai" | "tools">(() => window.matchMedia("(max-width: 900px)").matches ? "ai" : "files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
+  const [side, setSide] = useState<"files" | "ai" | "tools">(() => peekPrefill("code") || window.matchMedia("(max-width: 900px)").matches ? "ai" : "files");
+  // Pedido por voz para Mon Code: se abre el panel de la IA para que lo tome.
+  useEffect(() => { const f = (e: Event) => { if ((e as CustomEvent<{ tab?: string }>).detail?.tab === "code") setSide("ai"); }; window.addEventListener("mon:prefill", f); return () => window.removeEventListener("mon:prefill", f); }, []); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
   const [runKey, setRunKey] = useState(0); const [logs, setLogs] = useState<Log[]>([]); const [showConsole, setShowConsole] = useState(false);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false); const [github, setGithub] = useState(false); const [pushNote, setPushNote] = useState<string | undefined>(undefined);
   // Modelo de la IA del proyecto (window.MonIA): solo modelos del plan; cada respuesta gasta 1 mensaje del plan.

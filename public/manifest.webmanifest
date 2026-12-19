@@ -10,6 +10,18 @@
   "orientation": "any",
   "background_color": "#060a18",
   "theme_color": "#060a18",
+  "shortcuts": [
+    { "name": "Hablar con Mon", "short_name": "Hablar", "description": "Abre el modo voz", "url": "/?voz=1", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Nuevo chat", "short_name": "Nuevo chat", "url": "/?nuevo=1", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Mostrar con la cámara", "short_name": "Cámara", "description": "Modo voz con la cámara encendida", "url": "/?camara=1", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Nota de voz", "short_name": "Nota de voz", "url": "/?tab=notes", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "share_target": {
+    "action": "/compartir",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "title": "title", "text": "text", "url": "url", "files": [{ "name": "file", "accept": ["image/*", "application/pdf", "audio/*", "video/*", "text/*"] }] }
+  },
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

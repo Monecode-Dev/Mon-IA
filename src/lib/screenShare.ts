@@ -2,10 +2,15 @@
 // Todo ocurre en el navegador: no se instala nada y no se graba video; solo se manda una captura cuando haces una pregunta.
 export interface ScreenSession { frame(): Promise<string | null>; stop(): void; label: string; stream: MediaStream }
 
+/** La app de Android de Mon IA (APK) expone su propio puente para compartir la pantalla en vivo. */
+export const hasNativeScreen = () => typeof window !== "undefined" && !!(window as unknown as { MonAndroid?: { screenAvailable?: () => boolean } }).MonAndroid?.screenAvailable?.();
 /** Compartir pantalla solo existe en navegadores de computadora (Chrome, Edge, Firefox, Safari de escritorio). */
 export function canShareScreen(): boolean {
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) return false;
-  return !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  // Android no deja compartir pantalla desde ninguna página web (aunque algunos navegadores tengan la función, falla).
+  // En iPhone y iPad, Safari lo permite desde iOS 27: si existe la función, se ofrece. En la app de Android de Mon IA hay un puente propio.
+  if (/Android/i.test(navigator.userAgent)) return hasNativeScreen();
+  return true;
 }
 
 /** Tamaños y calidades que se prueban hasta que la captura quepa en el límite del chat (~500 KB). */

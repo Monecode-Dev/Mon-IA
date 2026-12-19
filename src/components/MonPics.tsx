@@ -1,3 +1,4 @@
+import { usePrefill } from "../lib/usePrefill";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, type Timestamp } from "firebase/firestore";
 import { Copy, Download, ImagePlus, LogIn, Send, Sparkles, Trash2, Wand2, X } from "lucide-react";
@@ -39,6 +40,9 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
   const [model, setModel] = useState<"Mon-2.4-Picture" | "Mon-2.4-Picture-Edit">("Mon-2.4-Picture");
   useEffect(() => setModel(publicConfig.images.defaultModel), [publicConfig.images.defaultModel]);
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
+  // Pedido por voz («crea una imagen de…»): llena la descripción y la crea.
+  const [autoRun, setAutoRun] = useState(false);
+  usePrefill("pics", p => { setPrompt(p.text); if (p.run && uid) setAutoRun(true); });
   const [pics, setPics] = useState<Pic[]>([]); const [usage, setUsage] = useState<{ perDay: number; used: number; enabled: boolean } | null>(null);
   const [copied, setCopied] = useState(""); const [editing, setEditing] = useState<Pic | null>(null); const [pub, setPub] = useState<Pic | null>(null);
   const [photo, setPhoto] = useState(""); const [strength, setStrength] = useState(0.45);
@@ -54,6 +58,7 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
   }, [uid]);
   const left = usage ? Math.max(0, usage.perDay - usage.used) : null;
 
+  useEffect(() => { if (autoRun && prompt.trim() && !busy) { setAutoRun(false); void create(); } }, [autoRun, prompt]); // eslint-disable-line react-hooks/exhaustive-deps
   async function create(again?: string) {
     const p = (again ?? prompt).trim(); if (p.length < 3 || busy) return;
     const extra = again ? undefined : STYLES.find(s => s[0] === style)?.[1];

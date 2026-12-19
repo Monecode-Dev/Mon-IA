@@ -1,3 +1,4 @@
+import { useCompose } from "../lib/compose";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
 import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, EyeOff, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
@@ -165,6 +166,8 @@ export default function ChatView(p: Props) {
       const ok = await p.onSend(q, false, data); if (!ok) setText(text);
     } catch (e) { setImgErr((e as Error).message || "No pude leer la foto."); }
   }
+  // Algo que llegó de otra app o de otro dispositivo: se deja listo en la caja para que lo revises y lo mandes.
+  useCompose(r => { if (r.text) setText(t => t.trim() ? `${t}\n${r.text}` : r.text); if (r.file) void pick(r.file); });
   async function pick(f?: File | null) {
     setImgErr(""); if (!f) return;
     try {

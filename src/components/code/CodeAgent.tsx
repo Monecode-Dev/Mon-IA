@@ -1,3 +1,4 @@
+import { usePrefill } from "../../lib/usePrefill";
 // Agente de Mon Code: trabaja como un programador (planea por pasos, escribe, ejecuta, mira la pantalla, prueba,
 // corrige) y te va mandando capturas de cómo va. También conserva el modo «revisar antes de aplicar».
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -213,6 +214,8 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     if (left.length) { setText(t => [t, ...left].filter(Boolean).join("\n")); setStatus("Tu indicación llegó cuando ya había terminado: está en la caja, envíala para aplicarla."); }
     notesNow.current = []; usedNotes.current = 0;
   }
+  // Pedido por voz («en Mon Code haz una calculadora»): se escribe aquí y se manda.
+  usePrefill("code", p => { if (p.run) void send(p.text); else setText(p.text); });
   async function send(instruction = text.trim(), errors = "", fix = false, ai = aiModel) {
     if (busy) { if (!fix && instruction === text.trim()) addNote(instruction); return; }
     if (!instruction) return;

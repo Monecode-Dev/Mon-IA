@@ -1,3 +1,4 @@
+import { usePrefill } from "../lib/usePrefill";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, type Timestamp } from "firebase/firestore";
 import { Download, ImagePlus, LogIn, Sparkles, Trash2, Wand2, X } from "lucide-react";
@@ -24,6 +25,8 @@ export default function MonStickys({ uid, onLogin, onPlans }: { uid: string | nu
 function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
   const [prompt, setPrompt] = useState(""); const [style, setStyle] = useState("Kawaii");
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
+  const [autoRun, setAutoRun] = useState(false);
+  usePrefill("stickys", p => { setPrompt(p.text); if (p.run && uid) setAutoRun(true); });
   const [items, setItems] = useState<Sticker[]>([]); const [usage, setUsage] = useState<{ perDay: number; used: number; enabled: boolean } | null>(null);
   const [open, setOpen] = useState<{ src: string; name: string; id?: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -35,6 +38,7 @@ function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
       s => setItems(s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Sticker, "id">) }))), e => setError(e));
   }, [uid]);
   const left = usage ? Math.max(0, usage.perDay - usage.used) : null;
+  useEffect(() => { if (autoRun && prompt.trim() && !busy) { setAutoRun(false); void create(); } }, [autoRun, prompt]); // eslint-disable-line react-hooks/exhaustive-deps
   async function create() {
     const p = prompt.trim(); if (p.length < 3 || busy) return;
     setBusy(true); setError(null);
