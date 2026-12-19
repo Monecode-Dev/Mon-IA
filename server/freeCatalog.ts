@@ -4,7 +4,7 @@
 // números conservadores y se dice. Mon IA además se detiene al 90 % de cada límite (router.ts → SAFETY_RATIO).
 import { NON_CHAT_MODEL, cooldownKey, hasAnyLimit, type QuotaLimits, type Route } from "./router.js";
 
-export const CATALOG_CHECKED = "2026-12-18";
+export const CATALOG_CHECKED = "2026-12-19";
 
 export interface ProviderPreset {
   /** Límites del proveedor (por modelo, salvo que pooled sea true). */
@@ -28,6 +28,8 @@ export interface ProviderPreset {
 export const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
   gemini: {
     limits: { rpm: 10, rpd: 250 }, official: false, autoConfirm: true,
+    // Gemini Helium (18 dic 2026): Google confirma que está en el nivel gratis, pero no publica su límite. Se arranca con poco.
+    modelLimits: { "gemini-helium": { rpm: 5, rpd: 100 } },
     note: "Google ya no publica las cifras del nivel gratis en su documentación: las muestra en AI Studio → Rate limit. Estas son conservadoras; si tu consola dice más, puedes subirlas.",
     restrictions: "Nivel gratis de la API de Gemini: Google puede usar los datos para mejorar sus productos. Los modelos «pro» y de video no tienen cupo gratis: la autoconfiguración no los usa."
   },
@@ -123,16 +125,16 @@ export const MON_ROLES: Record<string, MonRole> = {
 };
 /** Preferencias por papel: el primer patrón que coincide da más puntos. */
 const PREFS: Record<MonRole, RegExp[]> = {
-  fast: [/gemini-[\d.]+-flash-lite/, /glm-4\.5-flash$/, /gpt-oss-20b/, /llama-3\.1-8b/, /gemma-3n|gemma-3-(4|12)b/, /ministral|mistral-small/, /gemini-[\d.]+-flash(?!-lite)/, /glm-4\.7-flash$/],
-  general: [/gemini-[\d.]+-flash(?!-lite)/, /glm-4\.7-flash$/, /gpt-oss-120b/, /llama-3\.3-70b|llama-4/, /qwen-?3/, /mistral-(medium|small)/, /deepseek/, /gemma-3-27b/, /gemini-[\d.]+-flash-lite/, /glm-4\.5-flash$/],
+  fast: [/gemini-helium/, /gemini-[\d.]+-flash-lite/, /glm-4\.5-flash$/, /gpt-oss-20b/, /llama-3\.1-8b/, /gemma-3n|gemma-3-(4|12)b/, /ministral|mistral-small/, /gemini-[\d.]+-flash(?!-lite)/, /glm-4\.7-flash$/],
+  general: [/gemini-helium/, /gemini-[\d.]+-flash(?!-lite)/, /glm-4\.7-flash$/, /gpt-oss-120b/, /llama-3\.3-70b|llama-4/, /qwen-?3/, /mistral-(medium|small)/, /deepseek/, /gemma-3-27b/, /gemini-[\d.]+-flash-lite/, /glm-4\.5-flash$/],
   smart: [/gpt-oss-120b/, /glm-4\.7-flash$/, /gemini-[\d.]+-flash(?!-lite)/, /qwen-?3/, /deepseek/, /llama-3\.3-70b|llama-4/, /mistral-medium/],
-  vision: [/gemini-[\d.]+-flash(?!-lite)/, /glm-4\.6v-flash$/, /gemini-[\d.]+-flash-lite/, /pixtral|mistral-(small|medium)/, /llama-4/, /-vl\b|vision/],
-  code: [/qwen.*coder|devstral|codestral/, /gpt-oss-120b/, /glm-4\.7-flash$/, /gemini-[\d.]+-flash(?!-lite)/, /deepseek/, /qwen-?3/, /llama-3\.3-70b/],
+  vision: [/gemini-helium/, /gemini-[\d.]+-flash(?!-lite)/, /glm-4\.6v-flash$/, /gemini-[\d.]+-flash-lite/, /pixtral|mistral-(small|medium)/, /llama-4/, /-vl\b|vision/],
+  code: [/qwen.*coder|devstral|codestral/, /gemini-helium/, /gpt-oss-120b/, /glm-4\.7-flash$/, /gemini-[\d.]+-flash(?!-lite)/, /deepseek/, /qwen-?3/, /llama-3\.3-70b/],
   thinking: [/deepseek-r1|qwq|thinking/, /gpt-oss-120b/, /glm-4\.7-flash$/, /qwen-?3/, /gemini-[\d.]+-flash(?!-lite)/]
 };
 /** Modelos que nunca se ponen solos: de pago sin cupo gratis, vista previa inestable o que no son de chat. */
 const NEVER = /(^|[\/-])(pro|preview|exp|experimental|ultra)([\/.-]|$)|flashx|-customtools|safeguard|guard/i;
-const VISION_HINT = /gemini-[\d.]+-flash|glm-4\.6v|pixtral|llama-4|-vl\b|vision/i;
+const VISION_HINT = /gemini-helium|gemini-[\d.]+-flash|glm-4\.6v|pixtral|llama-4|-vl\b|vision/i;
 
 export interface Candidate { providerId: string; modelId: string }
 export function roleScore(role: MonRole, modelId: string): number {

@@ -86,6 +86,10 @@ describe("configurar todo por mí: modelos Mon", () => {
     const r = pickRoutes("vision", cands, new Set(["zai/glm-4.6v-flash"]));
     expect(r).toEqual([{ providerId: "zai", modelId: "glm-4.6v-flash", supportsVision: true }]);
   });
+  it("Gemini Helium (gratis desde el 18 dic) va primero y con límite propio prudente", () => {
+    expect(pickRoutes("general", [...cands, { providerId: "gemini", modelId: "gemini-helium" }])[0].modelId).toBe("gemini-helium");
+    expect(PROVIDER_PRESETS.gemini.modelLimits?.["gemini-helium"]).toEqual({ rpm: 5, rpd: 100 });
+  });
   it("Mon rápido prefiere los modelos ligeros", () => expect(pickRoutes("fast", cands)[0].modelId).toBe("gemini-3.5-flash-lite"));
 });
 
