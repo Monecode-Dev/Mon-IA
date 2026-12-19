@@ -424,7 +424,7 @@ async function runRoutes(opts: RunOpts): Promise<RunResult> {
     return runRoutesOnce(opts);
   }
 }
-async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
+async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResult> {
   const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
   // Respaldo automático: si el modelo elegido no puede responder, se prueban los demás modelos Mon que la persona tiene en su plan.
   const plan: { mon: string; route: Route }[] = [];
@@ -449,15 +449,21 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
   let mixed: { answer: string; provider: string; modelId: string; monModel: string } | null = null;
   let retryAtMs: number | null = null;
   let busy = 0; let broken = 0; // busy = saturado/temporal · broken = mal configurado (clave, modelo, permisos)
-  for (const { mon, route } of plan) {
+  let attempts = 0; let paused = 0; // paused = rutas saltadas SOLO por estar en pausa
+  // Último recurso: si TODO estaba en pausa y no se probó nada, se prueban de todos modos las 3 primeras
+  // (mejor intentar que contestar «están al límite» sin haber preguntado a nadie).
+  for (const { mon, route } of lastResort ? plan.slice(0, 3) : plan) {
     const tag = `${route.providerId}${mon !== opts.model ? ` (${mon})` : ""}`;
     const canSee = routeSupportsVision(route, requiresVision);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
     const routeMessages = canSee ? opts.messages : opts.textOnlyMessages!;
     // Pausa recordada en este servidor: se salta al instante, sin leer Firestore ni esperar otra vez el fallo.
     const rKey = routeKey(route.providerId, route.modelId);
-    const local = localPauses.get(rKey, Date.now());
+    const pause = localPauses.get(rKey, Date.now());
+    if (lastResort && pause && !pause.busy) continue; // mal configurado o retirado: ni como último recurso
+    const local = lastResort ? null : pause;
     if (local) {
+      if (local.busy) paused++;
       skipped.push(`${tag}: pausa local`);
       if (local.busy) { busy++; retryAtMs = retryAtMs === null ? local.untilMs : Math.min(retryAtMs, local.untilMs); } else broken++;
       continue;
@@ -475,13 +481,16 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
       forgetProvider(route.providerId);
       cfg = { ...cfg, status: "ok", enabled: true };
     }
+    if (lastResort) cfg = { ...cfg, cooldownUntilMs: null, modelCooldowns: null };
     const slot = await reserveProvider(cfg, route, Date.now());
+    if (!slot.ok && slot.reason === "cooldown") paused++;
     if (!slot.ok) {
       skipped.push(`${tag}: ${slot.reason}`);
       if (String(slot.reason ?? "").startsWith("limite") || slot.reason === "cooldown") busy++; else broken++; // desactivado, sin confirmar, de pago o sin límites = configuración
       if (slot.retryAtMs) retryAtMs = retryAtMs === null ? slot.retryAtMs : Math.min(retryAtMs, slot.retryAtMs);
       continue;
     }
+    attempts++;
     let answer = ""; let usage: { input: number; output: number } | undefined; let started = false;
     try {
       for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: skipped.length ? 12_000 : undefined })) {
@@ -552,6 +561,10 @@ async function runRoutesOnce(opts: RunOpts): Promise<RunResult> {
     return { answer, provider: route.providerId, modelId: route.modelId, monModel: mon };
   }
   if (mixed) return mixed;
+  if (!lastResort && attempts === 0 && paused > 0) {
+    console.warn("Todas las rutas estaban en pausa: último recurso", opts.model);
+    return runRoutesOnce(opts, true);
+  }
   // Ningún proveedor pudo responder: se devuelve el mensaje y NUNCA se usa uno de pago.
   if (busy === 0 && broken > 0) throw new HttpsError("failed-precondition", "Los proveedores de este modelo no están bien configurados (clave, modelo o permisos).", { kind: "providers_unconfigured", model: opts.model, skipped });
   throw new HttpsError("resource-exhausted", "Todos los proveedores gratuitos están temporalmente limitados.", { kind: "providers", retryAtMs, skipped });
