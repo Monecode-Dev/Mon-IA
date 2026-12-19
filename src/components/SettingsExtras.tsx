@@ -1,4 +1,5 @@
 // Configuración de los grandes sistemas: Mon Ligero, Mon Memoria y el modo voz.
+import { useWakeSetting, wakeSupported } from "../lib/wakeWord";
 import { useEffect, useState } from "react";
 import { Brain, Feather, Mic, Pencil, Plus, Trash2 } from "lucide-react";
 import ErrorCard from "./ErrorCard";
@@ -14,9 +15,16 @@ export function LitePanel({ lite, setLite }: { lite: boolean; setLite: (on: bool
 
 export function VoicePanel({ cloudAllowed }: { cloudAllowed: boolean }) {
   return <div className="panel"><h3><Mic size={16}/> Modo voz</h3>
-    <p className="muted tiny">Abre el modo voz con el botón de ondas junto al micrófono del chat. Aquí eliges cómo suena Mon IA.</p>
+    <p className="muted tiny">Abre el modo voz con el botón de ondas (arriba o junto al micrófono del chat) o con Ctrl+Mayús+Espacio. En el modo voz puedes manejar todo Mon IA hablando: di «¿qué puedo decir?» para ver ejemplos.</p>
     <VoiceSettings cloudAllowed={cloudAllowed}/>
+    <WakeRow/>
   </div>;
+}
+function WakeRow() {
+  const [on, set] = useWakeSetting();
+  if (!wakeSupported()) return <p className="muted tiny">«Oye Mon» no funciona en este navegador. Prueba con Chrome o Edge.</p>;
+  return <label className="switch-row"><input type="checkbox" checked={on} onChange={e => set(e.target.checked)}/>
+    <span>«Oye Mon»: con Mon IA abierta, di «Oye Mon» y se abre el modo voz. <small className="muted">El micrófono queda escuchando mientras la pestaña está visible. En algunos teléfonos Android puede sonar un aviso cada pocos segundos.</small></span></label>;
 }
 
 /** Mon Memoria: lo que Mon IA recuerda de ti entre conversaciones. Puedes verlo, editarlo, borrarlo o apagarlo. */

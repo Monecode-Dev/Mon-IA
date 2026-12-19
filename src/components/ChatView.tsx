@@ -1,6 +1,7 @@
+import { useCompose } from "../lib/compose";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, EyeOff, ImagePlus, Lock, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { enterSends } from "../lib/device";
 import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
@@ -96,6 +97,8 @@ interface Props {
   sourcesOn?: boolean; setSourcesOn?: (on: boolean) => void; lite?: boolean; onOpenTab?: (tab: string) => void;
   /** Abre el modo voz (hablar con Mon IA por micrófono). */
   onVoice?: () => void;
+  /** Chat temporal: no queda en el historial, no usa ni guarda memoria y se borra al salir. */
+  temp?: boolean; onTemp?: (on: boolean) => void;
   /** Agente central integrado al chat: solo app, herramientas o selección automática. */
   workMode: WorkMode; setWorkMode: (mode: WorkMode) => void; projectContext: ActiveProjectContext | null;
 }
@@ -164,6 +167,8 @@ export default function ChatView(p: Props) {
       const ok = await p.onSend(q, false, data); if (!ok) setText(text);
     } catch (e) { setImgErr((e as Error).message || "No pude leer la foto."); }
   }
+  // Algo que llegó de otra app o de otro dispositivo: se deja listo en la caja para que lo revises y lo mandes.
+  useCompose(r => { if (r.text) setText(t => t.trim() ? `${t}\n${r.text}` : r.text); if (r.file) void pick(r.file); });
   async function pick(f?: File | null) {
     setImgErr(""); if (!f) return;
     try {
@@ -403,6 +408,8 @@ export default function ChatView(p: Props) {
         : <div className="hero-mascot"><Mascot kind="chat" size={92} title="Conejito de Mon IA"/></div>}
       <h1>{p.agent ? p.agent.name : p.initial}</h1>
       {p.agent?.description && <p className="hero-sub">{p.agent.description}</p>}
+      {p.onTemp && !p.localMode && p.signedIn && <button className={`temp-toggle${p.temp ? " on" : ""}`} onClick={() => p.onTemp!(!p.temp)} aria-pressed={!!p.temp} title="No se guarda en tu historial ni en tu memoria, y se borra al salir">
+        <EyeOff size={14}/> {p.temp ? "Chat temporal activado" : "Chat temporal"}</button>}
       {notices}
       {composer}
       {isDuet && !p.localMode && <DuetBoard uid={p.uid} refreshKey={p.messages.length} onSend={t => void p.onSend(t)} disabled={p.sending || p.usage?.level === "out"}/>}
@@ -415,6 +422,7 @@ export default function ChatView(p: Props) {
   </section>;
 
   return <section className="chat-view">
+    {p.temp && <div className="temp-bar" role="status"><EyeOff size={14}/><span>Chat temporal: no se guarda en tu historial ni en tu memoria, y se borra al salir.</span>{p.onTemp && <button className="ghost small" onClick={() => p.onTemp!(false)}>Salir</button>}</div>}
     <div className="messages" role="log" aria-live="polite" ref={logRef} onScroll={onLogScroll}>
       {p.messages.map(m => <div key={m.id} className={`message ${m.role}`}>
         {m.role === "assistant" && <div className="avatar">{m.human ? <UserRound size={17}/> : <img src="/brand/mon-ia-mark.webp" alt="" width={30} height={30}/>}</div>}

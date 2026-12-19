@@ -33,7 +33,7 @@ function localAlias(mode: AiMode): string {
   return mode === "phone" ? (phoneModelById(readPhoneModel())?.name ?? "Modelo del teléfono") : (readLocalAlias() || "Modelo local");
 }
 
-export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean; emojis?: boolean; workMode?: "app" | "tools" | "auto"; projectId?: string } = {}) {
+export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean; emojis?: boolean; workMode?: "app" | "tools" | "auto"; projectId?: string; temp?: boolean } = {}) {
   /** Computadora (Ollama) y teléfono (en el navegador) guardan las conversaciones solo en este dispositivo. */
   const isLocal = aiMode === "computer" || aiMode === "phone";
   const [chats, setChats] = useState<ChatMeta[]>([]);
@@ -151,7 +151,7 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     }
     if (activeId && !forceNew) return Boolean(await run({ action: "send", chatId: activeId, text, image, model, effort }));
     const id = newId(); setActiveId(id);
-    const ok = await run({ action: "send", chatId: id, newChat: true, text, image, model, effort, agentId });
+    const ok = await run({ action: "send", chatId: id, newChat: true, text, image, model, effort, agentId, ...(extraRef.current.temp && !agentId ? { temp: true } : {}) });
     if (!ok) setActiveId(null);
     return Boolean(ok);
   }, [uid, sending, activeId, model, effort, agentId, run, ensureUser, aiMode, localChats, saveLocal]);

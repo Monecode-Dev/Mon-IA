@@ -1,3 +1,4 @@
+import { usePrefill } from "../lib/usePrefill";
 import { useMemo, useRef, useState } from "react";
 import { LogIn, RotateCcw, Sparkles, Upload, Wand2, X } from "lucide-react";
 import ErrorCard from "./ErrorCard";
@@ -51,6 +52,7 @@ export default function Mon3D({ uid, onLogin, onPlans }: { uid: string | null; o
 
 function Studio({ onPlans }: { onPlans: () => void }) {
   const [prompt, setPrompt] = useState(""); const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
+  usePrefill("model3d", p => setPrompt(p.text));
   const [history, setHistory] = useState<{ prompt: string; code: string }[]>([]);
   const current = history[history.length - 1];
   const [ref, setRef] = useState<{ name: string; data: string } | null>(null); const refInput = useRef<HTMLInputElement>(null);

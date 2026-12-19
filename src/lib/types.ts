@@ -16,7 +16,7 @@ export interface Attachment { name: string; url: string; type: string; size: num
 export interface Takeover { by: string; sinceMs: number; heartbeatMs: number }
 export interface ChatMeta { id: string; title: string; updatedAt?: Timestamp; model?: string; takeover?: Takeover | null; agentId?: string; agentName?: string; agentEmoji?: string; duetChannelId?: string; duetChannelName?: string; /** Monlearns activos en la conversación. */ learns?: string[];
   /** Mon Background: la IA sigue escribiendo en el servidor (aunque se cierre la pestaña). */ working?: { since: number; atMs: number; status: string; text: string }; stopReq?: number;
-  /** Rutina de Mon Duet: hay una respuesta nueva sin leer. */ routineId?: string; routineUnread?: boolean }
+  /** Rutina de Mon Duet: hay una respuesta nueva sin leer. */ routineId?: string; routineUnread?: boolean; /** Chat temporal: no se muestra en el historial y se borra al salir. */ temp?: boolean }
 export interface ChatMessage {
   id: string; role: "user" | "assistant"; content: string;
   provider?: string; model?: string; partial?: boolean;

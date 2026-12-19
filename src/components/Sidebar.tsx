@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { AtSign, Blocks, Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug, Workflow, Users, Store, Newspaper, Scale, Loader2, Terminal } from "lucide-react";
+import { AtSign, Blocks, Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug, Workflow, Users, Store, Newspaper, Scale, Loader2, Terminal, GraduationCap, NotebookPen } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
 /** Muestra Mon Videos y Mon Música (se crean en el navegador, sin proveedores externos). */
 export const STUDIO_ON = true;
-export type Tab = "chat" | "terminal" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "siteai" | "connectors" | "monlearns" | "mods" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings" | "flow" | "spaces" | "store" | "pulse" | "lab" | "monGames";
+export type Tab = "chat" | "terminal" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "siteai" | "connectors" | "monlearns" | "mods" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings" | "flow" | "spaces" | "store" | "pulse" | "lab" | "monGames" | "study" | "notes";
 
 interface Props {
   user: User | null; localMode: boolean; tab: Tab; setTab: (t: Tab) => void; open: boolean; close: () => void;
@@ -25,7 +25,7 @@ interface Props {
 export default function Sidebar(p: Props) {
   const [q, setQ] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
-  const shown = useMemo(() => p.chats.filter(c => c.title.toLowerCase().includes(q.trim().toLowerCase())), [p.chats, q]);
+  const shown = useMemo(() => p.chats.filter(c => !c.temp && c.title.toLowerCase().includes(q.trim().toLowerCase())), [p.chats, q]);
   const nav = (t: Tab, icon: React.ReactNode, label: string, extra = "") =>
     <button className={`${p.tab === t ? "nav active" : "nav"}${extra ? ` ${extra}` : ""}`} onClick={() => { p.setTab(t); p.close(); }}>{icon}<span>{label}</span></button>;
 
@@ -50,6 +50,8 @@ export default function Sidebar(p: Props) {
         {STUDIO_ON && nav("videos", <Mascot kind="video" size={20} still/>, "Mon Videos")}
         {STUDIO_ON && nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}
         {nav("model3d", <Mascot kind="build" size={20} still/>, "Mon 3D")}
+        {!p.localMode && nav("study", <GraduationCap size={17}/>, "Mon Estudio")}
+        {!p.localMode && nav("notes", <NotebookPen size={17}/>, "Notas de voz")}
         {!p.localMode && p.extra?.flow && nav("flow", <Workflow size={17}/>, "Mon Flow")}
         {!p.localMode && p.extra?.spaces && nav("spaces", <Users size={17}/>, "Espacios")}
         {!p.localMode && p.extra?.pulse && nav("pulse", <Newspaper size={17}/>, "Mon Pulse")}

@@ -1,30 +1,48 @@
 // Modo voz: hablar con Mon IA como en una llamada. Escucha por el micrófono, deja de grabar sola cuando te callas,
 // responde en el chat (queda guardado) y lee la respuesta en voz alta mientras se escribe.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Captions, Check, Globe, MonitorUp, Mic, MicOff, MousePointer2, RefreshCw, SendHorizontal, Settings2, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Camera, Captions, Check, Globe, HelpCircle, ImagePlus, Maximize2, MonitorUp, Mic, MicOff, Minimize2, MousePointer2, RefreshCw, SendHorizontal, Settings2, SwitchCamera, X } from "lucide-react";
 import type { ChatMessage } from "../lib/types";
 import { micError, startDictation, voiceSupported, type DictationSession } from "../lib/voice";
 import { canShareScreen, screenError, startScreen, type ScreenSession } from "../lib/screenShare";
-import { cloudAudio, readVoice, sentences, speakable, spanishVoices, type VoiceSettings as VS } from "../lib/voiceMode";
+import { cloudAudio, readVoice, saveVoice, sentences, speakable, spanishVoices, type VoiceSettings as VS } from "../lib/voiceMode";
+import { canUseCamera, cameraError, shrinkImageFile, startCamera, type CameraSession } from "../lib/cameraShare";
+import { parseVoiceCommand, VOICE_HELP, VOICE_HELP_SPOKEN, type VoiceCmd } from "../lib/voiceCommands";
 import VoiceSettings from "./VoiceSettings";
 import { chromeRiskOf, describeAction, describeChromeAction, parseActions, parseChromeActions, parseConfirm, parsePointers, riskOf, type ChromeDiveAction, type DiveAction } from "../lib/divePointer";
 import { controlAct, controlMarks, controlShot, controlStatus, startControl, stopControl, type ControlSession } from "../lib/monControl";
 import { monChromeAct, monChromeCapture, monChromePing, monChromeStart, monChromeStatus, monChromeStop, monChromeTabs, type MonChromePage, type MonChromeSession, type MonChromeTab } from "../lib/monChrome";
 
 /** Vista previa de lo que Mon IA ve, con las marcas con las que señala dónde tocar. */
-function DivePreview({ session, said, onStop }: { session: ScreenSession; said: string; onStop: () => void }) {
+function DivePreview({ session, said, onStop, mirror, title, onFlip }: { session: ScreenSession; said: string; onStop: () => void; mirror?: boolean; title?: string; onFlip?: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => { const v = ref.current; if (v) { v.srcObject = session.stream; void v.play().catch(() => undefined); } }, [session]);
   const pointers = parsePointers(said);
   return <div className="dive-preview" aria-label="Lo que Mon IA ve de tu pantalla">
-    <div className="dive-badge"><span className="dive-dot"/> Mon está viendo · {session.label}<button className="ghost small" onClick={onStop} aria-label="Dejar de compartir pantalla"><X size={14}/> Parar</button></div>
-    <div className="dive-frame">
+    <div className="dive-badge"><span className="dive-dot"/> {title ?? "Mon está viendo"} · {session.label}{onFlip && <button className="ghost small" onClick={onFlip} aria-label="Cambiar de cámara"><SwitchCamera size={14}/></button>}<button className="ghost small" onClick={onStop} aria-label={mirror !== undefined ? "Apagar la cámara" : "Dejar de compartir pantalla"}><X size={14}/> Parar</button></div>
+    <div className={`dive-frame${mirror ? " mirror" : ""}`}>
       <video ref={ref} muted playsInline/>
       {pointers.map((p, i) => <span key={i} className="dive-mark" style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}><i/>{p.label && <b>{p.label}</b>}</span>)}
     </div>
     <p className="tiny muted">{pointers.length ? "Mon te señala dónde mirar. Hazlo en tu pantalla real." : "Mon IA solo ve y te guía con la voz; tú haces los clics."}</p>
   </div>;
 }
+
+/** Captura o foto que subiste (sirve en el teléfono, donde no se puede compartir la pantalla): Mon la ve y señala sobre ella. */
+function StillPreview({ src, said, onStop }: { src: string; said: string; onStop: () => void }) {
+  const pointers = parsePointers(said);
+  return <div className="dive-preview" aria-label="Captura que Mon IA está viendo">
+    <div className="dive-badge"><span className="dive-dot"/> Mon está viendo tu captura<button className="ghost small" onClick={onStop} aria-label="Quitar la captura"><X size={14}/> Quitar</button></div>
+    <div className="dive-frame still"><img src={src} alt="Captura que le mostraste a Mon IA"/>
+      {pointers.map((p, i) => <span key={i} className="dive-mark" style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}><i/>{p.label && <b>{p.label}</b>}</span>)}
+    </div>
+    <p className="tiny muted">Pregúntale lo que quieras sobre esta imagen. Para otra pantalla, sube otra captura.</p>
+  </div>;
+}
+
+/** Resultado de una orden para la app: lo que Mon dice y, si toca, lo que manda al chat. */
+export interface VoiceCmdResult { say: string; minimize?: boolean; send?: string; image?: string; close?: boolean }
 
 type Phase = "listening" | "transcribing" | "thinking" | "speaking" | "paused";
 
@@ -34,9 +52,13 @@ function chromePageContext(page: MonChromePage): string {
 }
 const LABEL: Record<Phase, string> = { listening: "Te escucho…", transcribing: "Entendiendo…", thinking: "Pensando…", speaking: "Hablando · toca para interrumpir", paused: "En pausa · toca para hablar" };
 
-export default function VoiceMode({ onClose, send, messages, sending, streaming, status, signedIn, onLogin, cloudAllowed }: {
+export default function VoiceMode({ onClose, send, messages, sending, streaming, status, signedIn, onLogin, cloudAllowed, onStop, onCommand, startMini, startCamera: startWithCamera }: {
   onClose: () => void; send: (t: string, image?: string) => Promise<boolean>; messages: ChatMessage[]; sending: boolean; streaming: string; status: string; onStop: () => void;
   signedIn: boolean; onLogin: () => void; cloudAllowed: boolean;
+  /** Mon Voz Total: órdenes para manejar la app con la voz (abrir apartados, chats, ajustes, crear…). */
+  onCommand?: (cmd: VoiceCmd) => Promise<VoiceCmdResult | null> | VoiceCmdResult | null;
+  /** Abrir ya en pequeño (barra flotante) o con la cámara encendida (atajo del teléfono). */
+  startMini?: boolean; startCamera?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>("paused");
   const [level, setLevel] = useState(0);
@@ -44,6 +66,13 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
   const [error, setError] = useState(""); const [typed, setTyped] = useState("");
   const [muted, setMuted] = useState(false); const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<VS>(readVoice);
+  // Barra flotante: sigues hablando con Mon mientras usas la app.
+  const [mini, setMini] = useState(!!startMini); const [help, setHelp] = useState(false);
+  // Mon Live con cámara (teléfono y computadora) y capturas subidas (Mon Dive en el teléfono).
+  const [camera, setCamera] = useState<CameraSession | null>(null); const cameraRef = useRef<CameraSession | null>(null); cameraRef.current = camera;
+  const [still, setStill] = useState(""); const stillRef = useRef(""); stillRef.current = still;
+  const stillInput = useRef<HTMLInputElement>(null);
+  const sendProp = useRef(send); sendProp.current = send;
   // Mon Dive: pantalla compartida para que Mon IA la vea mientras hablas.
   const [screen, setScreen] = useState<ScreenSession | null>(null); const [diveHelp, setDiveHelp] = useState(false);
   const screenRef = useRef<ScreenSession | null>(null); screenRef.current = screen;
@@ -82,6 +111,8 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
     window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f);
   }, [onClose]);
   const session = useRef<DictationSession | null>(null);
+  const messagesRef = useRef(messages); messagesRef.current = messages;
+  const routeRef = useRef<(t: string) => Promise<boolean>>(async () => false);
   const alive = useRef(true);
   const spoken = useRef(""); const queue = useRef<string[]>([]); const speakingNow = useRef(false); const awaiting = useRef(false);
   const audio = useRef<HTMLAudioElement | null>(null); const lastStream = useRef(""); const lastMsgId = useRef<string | null>(null);
@@ -169,6 +200,12 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
         const image = await shared.frame().catch(() => null);
         if (image) return await send(`🖥️ ${text}`, image);
       }
+      const cam = cameraRef.current;
+      if (cam) {
+        const image = await cam.frame().catch(() => null);
+        if (image) return await send(`📷 ${text}`, image);
+      }
+      if (stillRef.current) return await send(`🖥️ ${text}`, stillRef.current);
       return await send(text);
     } catch (e) {
       setError((e as Error).message || "No se pudo capturar la pestaña para Mon Chrome.");
@@ -194,10 +231,14 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
         onPartial: t => setHeard(t),
         onTranscribing: () => setPhase("transcribing"),
         onText: text => {
-          session.current = null; setHeard(text); setPhase("thinking");
-          spoken.current = ""; awaiting.current = true; lastMsgId.current = messages[messages.length - 1]?.id ?? null; setSaid(""); autoCount.current = 0; repeats.current = 0;
-          void sendWithContext(text).then(ok => {
-            if (!ok) { awaiting.current = false; setPhase("paused"); setError("No se pudo enviar. Revisa el chat."); }
+          session.current = null; setHeard(text);
+          void routeRef.current(text).then(done => {
+            if (done) return;
+            setPhase("thinking");
+            spoken.current = ""; awaiting.current = true; lastMsgId.current = messagesRef.current[messagesRef.current.length - 1]?.id ?? null; setSaid(""); autoCount.current = 0; repeats.current = 0;
+            void sendWithContext(text).then(ok => {
+              if (!ok) { awaiting.current = false; setPhase("paused"); setError("No se pudo enviar. Revisa el chat."); }
+            });
           });
         },
         onError: msg => { setError(msg); },
@@ -210,7 +251,8 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
   useEffect(() => {
     alive.current = true;
     if (voiceSupported()) void listen(); else setError("Este navegador no permite usar el micrófono. Puedes escribir abajo.");
-    return () => { alive.current = false; session.current?.cancel(); stopSpeaking(); screenRef.current?.stop(); if (controlRef.current) void stopControl(); if (chromeRef.current) void monChromeStop(); };
+    if (startWithCamera) void toggleCamera(true);
+    return () => { alive.current = false; session.current?.cancel(); stopSpeaking(); screenRef.current?.stop(); cameraRef.current?.stop(); if (controlRef.current) void stopControl(); if (chromeRef.current) void monChromeStop(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sending && phase !== "speaking") setPhase("thinking"); }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -264,10 +306,72 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
     return () => window.clearInterval(t);
   }, [chromeControl]);
 
+  // ───── Mon Voz Total: órdenes para la app ─────
+  /** Mon dice algo sin pasar por el chat (respuesta a una orden). Luego sigue escuchando. */
+  function sayLocal(text: string) {
+    stopSpeaking(); awaiting.current = false; setSaid(text); spoken.current = speakable(text);
+    const t = speakable(text);
+    if (t && !muted) enqueue([t]); else { setPhase("paused"); afterSpeech.current(); }
+  }
+  async function toggleCamera(on: boolean) {
+    if (!on) { cameraRef.current?.stop(); setCamera(null); return true; }
+    if (cameraRef.current) return true;
+    if (!canUseCamera()) { setError("Este navegador no deja usar la cámara."); return false; }
+    if (chromeRef.current || controlRef.current) { setError("Detén Mon Chrome o el control del equipo antes de usar la cámara."); return false; }
+    screenRef.current?.stop(); setStill(""); setError("");
+    try { setCamera(await startCamera(() => setCamera(null))); return true; }
+    catch (e) { setError(cameraError(e)); return false; }
+  }
+  async function flipCamera() {
+    const c = cameraRef.current;
+    if (!c) { await toggleCamera(true); return; }
+    try { setCamera(await c.flip()); } catch (e) { setCamera(null); setError(cameraError(e)); }
+  }
+  async function pickStill(file: File | undefined) {
+    if (!file) return;
+    try { const img = await shrinkImageFile(file); cameraRef.current?.stop(); setCamera(null); screenRef.current?.stop(); setStill(img); setError(""); sayLocal("Ya veo tu captura. ¿Qué necesitas?"); }
+    catch (e) { setError((e as Error).message || "No se pudo usar esa imagen."); }
+  }
+  async function runCmd(cmd: VoiceCmd): Promise<boolean> {
+    // Mientras Mon controla una página o el equipo, solo se aceptan las órdenes de la propia voz.
+    const busyControl = !!(chromeRef.current || controlRef.current);
+    switch (cmd.kind) {
+      case "stop": stopSpeaking(); if (sending) onStop(); awaiting.current = false; setSaid(""); setPhase("paused"); afterSpeech.current(); return true;
+      case "exit": stopSpeaking(); onClose(); return true;
+      case "minimize": setMini(true); sayLocal("Aquí sigo, en pequeño. Dime qué abrir."); return true;
+      case "expand": setMini(false); sayLocal("Aquí estoy."); return true;
+      case "help": setMini(false); setHelp(true); sayLocal(VOICE_HELP_SPOKEN); return true;
+      case "repeat": { const last = [...messagesRef.current].reverse().find(m => m.role === "assistant"); sayLocal(last?.content || "Todavía no he dicho nada en esta conversación."); return true; }
+      case "rate": { const rate = Math.min(1.6, Math.max(0.6, Math.round((settingsRef.current.rate + cmd.delta) * 100) / 100)); const n = { ...settingsRef.current, rate }; setSettings(n); settingsRef.current = n; saveVoice(n); sayLocal(cmd.delta > 0 ? "Listo, hablo más rápido." : "Listo, hablo más despacio."); return true; }
+      case "voiceSettings": setMini(false); setShowSettings(true); sayLocal("Aquí puedes elegir mi voz y la velocidad."); return true;
+      case "camera": if (busyControl) return false; { const ok = await toggleCamera(cmd.on); if (ok) sayLocal(cmd.on ? "Listo, ya veo por tu cámara. Pregúntame lo que quieras." : "Apagué la cámara."); else sayLocal("No pude abrir la cámara."); return true; }
+      case "flipCamera": if (busyControl) return false; await flipCamera(); sayLocal("Cambié de cámara."); return true;
+      case "screen":
+        if (!cmd.on) { screenRef.current?.stop(); setStill(""); sayLocal("Ya no veo tu pantalla."); return true; }
+        if (screenRef.current) { sayLocal("Ya estoy viendo tu pantalla."); return true; }
+        if (canShareScreen()) { setMini(false); sayLocal("Toca el botón de la pantalla, arriba, y elige qué compartir. El navegador pide que ese paso lo hagas tú."); return true; }
+        setMini(false); sayLocal("En este teléfono el navegador no deja compartir la pantalla en vivo. Toma una captura y súbela con el botón de la imagen, o usa la app de Android de Mon IA."); return true;
+      default: break;
+    }
+    if (busyControl || !onCommand) return false;
+    const r = await onCommand(cmd);
+    if (!r) return false;
+    if (r.close) { stopSpeaking(); onClose(); return true; }
+    if (r.minimize) setMini(true);
+    if (r.send) { const text = r.send; const image = r.image; await new Promise(res => setTimeout(res, 150)); await sendTurn(text, image); return true; }
+    sayLocal(r.say);
+    return true;
+  }
+  routeRef.current = async (text: string) => {
+    const cmd = parseVoiceCommand(text);
+    if (!cmd) return false;
+    try { return await runCmd(cmd); } catch (e) { setError((e as Error).message || "No se pudo hacer eso."); return false; }
+  };
+
   async function sendTurn(text: string, image?: string) {
     session.current?.cancel(); stopSpeaking(); setHeard(text); setPhase("thinking");
-    spoken.current = ""; awaiting.current = true; lastMsgId.current = messages[messages.length - 1]?.id ?? null; setSaid(""); handledSaid.current = ""; handledChromeSaid.current = "";
-    const ok = await send(text, image);
+    spoken.current = ""; awaiting.current = true; lastMsgId.current = messagesRef.current[messagesRef.current.length - 1]?.id ?? null; setSaid(""); handledSaid.current = ""; handledChromeSaid.current = "";
+    const ok = await sendProp.current(text, image);
     if (!ok) { awaiting.current = false; setPhase("paused"); setError("No se pudo enviar. Revisa el chat."); }
   }
   async function toggleControl() {
@@ -397,21 +501,44 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
   }
   function sendTyped() {
     const t = typed.trim(); if (!t || sending) return;
-    session.current?.cancel(); stopSpeaking(); setTyped(""); setHeard(t); setPhase("thinking");
+    session.current?.cancel(); stopSpeaking(); setTyped(""); setHeard(t);
+    void routeRef.current(t).then(done => { if (!done) sendTypedNow(t); });
+  }
+  function sendTypedNow(t: string) {
+    setPhase("thinking");
     spoken.current = ""; awaiting.current = true; lastMsgId.current = messages[messages.length - 1]?.id ?? null; setSaid(""); handledSaid.current = ""; handledChromeSaid.current = "";
     void sendWithContext(t);
   }
   const scale = phase === "listening" ? 1 + level * 0.35 : phase === "speaking" ? 1.06 : 1;
+  const stillPicker = <input ref={stillInput} type="file" accept="image/*" hidden onChange={e => { void pickStill(e.target.files?.[0]); e.target.value = ""; }}/>;
+  const miniSlot = typeof document !== "undefined" ? document.getElementById("vm-mini-slot") : null;
+  if (mini) { const bar = <div className={`vm-mini${miniSlot ? "" : " floating"}`} role="dialog" aria-label="Mon IA te escucha">
+    {stillPicker}
+    <button className={`vm-mini-orb ${phase}`} style={{ transform: `scale(${phase === "listening" ? 1 + level * 0.25 : 1})` }} onClick={tapOrb} aria-label={LABEL[phase]}><span/></button>
+    <div className="vm-mini-text" aria-live="polite">
+      <b>{phase === "thinking" && status ? `${status}…` : LABEL[phase]}</b>
+      <small>{error ? error : said ? speakable(said).slice(-90) : heard || "Di «abre Mon Code», «nuevo chat» o pregunta algo."}</small>
+    </div>
+    {camera && <span className="vm-mini-cam" title="La cámara está encendida"><Camera size={15}/></span>}
+    <button className={`vm-round small${muted ? " on" : ""}`} onClick={() => { const m = !muted; setMuted(m); if (m) { session.current?.cancel(); setPhase("paused"); } }} aria-label={muted ? "Activar micrófono" : "Silenciar micrófono"}>{muted ? <MicOff size={17}/> : <Mic size={17}/>}</button>
+    <button className="vm-round small" onClick={() => setMini(false)} aria-label="Agrandar el modo voz"><Maximize2 size={17}/></button>
+    <button className="vm-round small vm-close" onClick={onClose} aria-label="Salir del modo voz"><X size={17}/></button>
+  </div>; return miniSlot ? createPortal(bar, miniSlot) : bar; }
   return <div className="voice-mode" role="dialog" aria-label="Modo voz con Mon IA">
+    {stillPicker}
     <div className="vm-top">
       <button className="vm-round" onClick={() => setShowSettings(s => !s)} aria-label="Ajustes de voz"><Settings2 size={20}/></button>
-      <span className="vm-title">{chromeControl ? "Mon Chrome · navegador" : control ? "Mon Dive · con control" : screen ? "Mon Dive · viendo tu pantalla" : "Mon IA · modo voz"}</span>
+      <button className="vm-round" onClick={() => setMini(true)} aria-label="Hacer pequeño el modo voz y seguir usando la app" title="Pequeño: sigue hablando mientras usas Mon IA"><Minimize2 size={20}/></button>
+      <span className="vm-title">{chromeControl ? "Mon Chrome · navegador" : control ? "Mon Dive · con control" : screen ? "Mon Dive · viendo tu pantalla" : camera ? "Mon Live · con cámara" : still ? "Mon Dive · tu captura" : "Mon IA · modo voz"}</span>
+      {canUseCamera() && <button className={`vm-round${camera ? " on" : ""}`} onClick={() => void toggleCamera(!camera)} aria-label={camera ? "Apagar la cámara" : "Mostrarle algo a Mon con la cámara"} title={camera ? "Apagar la cámara" : "Mon Live: mostrar algo con la cámara"}><Camera size={20}/></button>}
       <button className={`vm-round${chromeControl || chromeOpen ? " on" : " hide-touch"}`} onClick={() => void toggleChrome()} disabled={chromeBusy && !chromeControl} aria-label={chromeControl ? "Detener Mon Chrome" : "Abrir Mon Chrome"} title={chromeControl ? "Detener el control de la pestaña" : "Mon Chrome: controlar una pestaña web"}><Globe size={20}/></button>
+      {!canShareScreen() && !screen && <button className={`vm-round${still ? " on" : ""}`} onClick={() => stillInput.current?.click()} aria-label="Mon Dive: subir una captura de pantalla o una foto" title="Subir una captura para que Mon la vea"><ImagePlus size={20}/></button>}
       {(screen || canShareScreen()) && <button className={`vm-round${screen ? " on" : ""}`} onClick={() => void toggleDive()} aria-label={screen ? "Dejar de compartir pantalla" : "Mon Dive: compartir pantalla"} title={screen ? "Dejar de compartir pantalla" : "Mon Dive: que Mon IA vea tu pantalla"}><MonitorUp size={20}/></button>}
       <button className={`vm-round${control ? " on" : " hide-touch"}`} onClick={() => void toggleControl()} disabled={ctlBusy && !control} aria-label={control ? "Parar el control del equipo" : "Dar control del ratón y teclado a Mon IA"} title={control ? "Parar el control" : "Mon Dive con control (MonLocal en Windows)"}><MousePointer2 size={20}/></button>
       <button className={`vm-round${settings.subtitles ? " on" : ""}`} aria-label="Subtítulos" onClick={() => { const n = { ...settings, subtitles: !settings.subtitles }; setSettings(n); localStorage.setItem("mon-voice", JSON.stringify(n)); }}><Captions size={20}/></button>
+      <button className={`vm-round${help ? " on" : ""}`} onClick={() => setHelp(h => !h)} aria-label="¿Qué le puedo decir a Mon?" title="¿Qué le puedo decir?"><HelpCircle size={20}/></button>
     </div>
-    <div className="vm-center">
+    <div className={`vm-center${camera || screen || still || help || chromeOpen || control ? " has-view" : ""}`}>
       <button className={`vm-orb ${phase}`} style={{ transform: `scale(${scale})` }} onClick={tapOrb} aria-label={LABEL[phase]}><span/></button>
       <p className="vm-state" aria-live="polite">{phase === "thinking" && status ? `${status}…` : LABEL[phase]}</p>
       {settings.subtitles && <div className="vm-subs">
@@ -453,10 +580,17 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
         {auto && !pending && <div className="row" style={{ justifyContent: "center" }}><button className="ghost small" onClick={() => { setAuto(false); autoCount.current = 0; }}>Pausar autónomo</button></div>}
       </div>}
       {screen && <DivePreview session={screen} said={said} onStop={() => screen.stop()}/>}
+      {camera && <DivePreview session={camera} said={said} mirror={camera.facing === "user"} title="Mon ve tu cámara" onStop={() => void toggleCamera(false)} onFlip={() => void flipCamera()}/>}
+      {still && !camera && !screen && <StillPreview src={still} said={said} onStop={() => setStill("")}/>}
+      {help && <div className="vm-sheet vm-help" role="note" style={{ position: "static", marginTop: 12 }}>
+        <div className="row between"><b>Puedes decirle a Mon…</b><button className="ghost small" onClick={() => setHelp(false)} aria-label="Cerrar"><X size={16}/></button></div>
+        {VOICE_HELP.map(g => <div key={g.group} className="vm-help-group"><small className="muted">{g.group}</small><div className="vm-help-chips">{g.items.map(i => <button key={i} className="chip" onClick={() => { setHelp(false); setHeard(i); void routeRef.current(i).then(done => { if (!done) sendTypedNow(i); }); }}>{i}</button>)}</div></div>)}
+        <p className="tiny muted">Si no es una orden, Mon te responde como siempre. Las órdenes no gastan mensajes.</p>
+      </div>}
       {error && <p className="vm-error" role="alert">{error}</p>}
       {diveHelp && <div className="vm-sheet" role="note" style={{ position: "static", marginTop: 12 }}>
-        <b>Mon Dive necesita una computadora</b>
-        <p className="tiny">No se instala nada: abre Mon IA en <b>Chrome o Edge</b> desde una computadora, toca el botón de la pantalla y elige qué compartir. Los celulares no permiten compartir pantalla desde el navegador.</p>
+        <b>Mon Dive en el teléfono</b>
+        <p className="tiny">El navegador del teléfono no deja compartir la pantalla en vivo. Puedes usar la cámara, subir una captura con el botón de la imagen o instalar la app de Android de Mon IA, que sí comparte la pantalla.</p>
         <p className="tiny muted">Mon Dive ve tu pantalla y te guía paso a paso con la voz. Verás en una vista previa lo que Mon ve y las marcas con las que te señala dónde tocar. Para que además mueva el ratón (con tu aprobación en cada paso) usa el botón del cursor: necesita MonLocal en tu PC con Windows.</p>
         <button className="ghost small" onClick={() => setDiveHelp(false)}>Entendido</button></div>}
     </div>

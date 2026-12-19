@@ -1,3 +1,4 @@
+import { usePrefill } from "../lib/usePrefill";
 import { useEffect, useRef, useState } from "react";
 import { Download, FileText, LogIn, Mic, Paperclip, Send, Sparkles, Trash2, Wand2, X } from "lucide-react";
 import PublishMedia from "./PublishMedia";
@@ -59,6 +60,7 @@ function Studio({ kind, onPlans, onLogin }: { kind: MediaKind; onPlans: () => vo
   // Duración: 8 s (rápido) o 15 s (más tomas). Se graba en tiempo real, así que tarda lo mismo que dura.
   const [length, setLength] = useState<8 | 15>(8);
   const [busy, setBusy] = useState<string | null>(null); const [error, setError] = useState<unknown>(null);
+  usePrefill(kind === "video" ? "videos" : "music", p => setPrompt(p.text));
   const [items, setItems] = useState<Item[]>([]); const [editing, setEditing] = useState<Item | null>(null);
   const [rec, setRec] = useState<{ html: string; vertical: boolean } | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
