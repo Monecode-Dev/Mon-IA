@@ -40,7 +40,7 @@ export default function MonLocalManager() {
       const [h, r] = await Promise.all([api<{ engine: string; engineVersion?: string }>('/health'), api<Resources>('/system/resources')]);
       setEngine(h.engine === "Ollama" ? `Ollama ${h.engineVersion || "conectado"}` : "Ollama no está iniciado"); setResources(r);
       if (h.engine === "Ollama") { const m = await api<{ models: Model[] }>('/models'); setModels(m.models || []); setModelsLoaded(true); } else { setModels([]); setModelsLoaded(false); }
-    } catch (e) { setModelsLoaded(false); setEngine("MonLocal no detectado"); setMessage(e instanceof Error ? e.message : "No se pudo consultar MonLocal."); }
+    } catch (e) { setModelsLoaded(false); setEngine("MonLocal no detectado"); setMessage(e instanceof TypeError ? "MonLocal no está abierto en esta computadora. Ábrelo, o pulsa «Configurar todo»: si no lo tienes, Mon IA busca otro motor o usa un modelo dentro del navegador." : e instanceof Error ? e.message : "No se pudo consultar MonLocal."); }
     finally { setBusy(false); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
