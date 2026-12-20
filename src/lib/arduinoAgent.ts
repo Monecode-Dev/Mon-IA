@@ -69,6 +69,14 @@ export const GOAL_EXAMPLES = [
   "Enciende el ventilador del relé si la temperatura pasa de 30 °C y apágalo cuando baje de 27 °C."
 ];
 
+/** Proyectos listos: con un toque eligen piezas, objetivo y revisión automática. */
+export const AGENT_PRESETS: { id: string; label: string; does: string; parts: PartId[]; goal: string; checkEveryMin: number }[] = [
+  { id: "escritorio", label: "Asistente de escritorio", does: "Le escribes o presionas el botón y te responde en la pantalla.", parts: ["boton", "led", "dht11", "oled"], goal: GOAL_EXAMPLES[0], checkEveryMin: 0 },
+  { id: "planta", label: "Cuidador de plantas", does: "Revisa luz y temperatura cada 15 minutos y te avisa con un pitido.", parts: ["dht11", "ldr", "buzzer", "oled"], goal: GOAL_EXAMPLES[1], checkEveryMin: 15 },
+  { id: "saludo", label: "Saludo al acercarte", does: "Mueve el servo cuando alguien se acerca.", parts: ["ultrasonico", "servo", "led"], goal: GOAL_EXAMPLES[2], checkEveryMin: 1 },
+  { id: "ventilador", label: "Ventilador automático", does: "Enciende un ventilador de baja tensión con el relé si hace calor.", parts: ["dht11", "rele", "lcd"], goal: GOAL_EXAMPLES[3], checkEveryMin: 5 }
+];
+
 export interface AgentConfig {
   board: AgentBoardId; parts: PartId[]; name: string; goal: string; checkEveryMin: number;
   /** Clave de la placa (solo WiFi). Vacía = el código deja un aviso para pegarla. */

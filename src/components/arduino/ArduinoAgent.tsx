@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Check, Copy, Cpu, Download, KeyRound, Pause, Play, Plug, RefreshCw, Send, Square, Trash2, Unplug, Wand2 } from "lucide-react";
 import { call, describeError, streamChat, type DeviceAi, type DeviceReply } from "../../lib/api";
 import type { AiMode } from "../../lib/monLocal";
-import { AGENT_BOARDS, AGENT_PARTS, CHECK_OPTIONS, DEFAULT_HOST, GOAL_EXAMPLES, bridgeErrorLine, bridgeReplyLines, buildAgent, parseBridgeLine, type AgentBoardId, type PartId } from "../../lib/arduinoAgent";
+import { AGENT_BOARDS, AGENT_PARTS, AGENT_PRESETS, CHECK_OPTIONS, DEFAULT_HOST, GOAL_EXAMPLES, bridgeErrorLine, bridgeReplyLines, buildAgent, parseBridgeLine, type AgentBoardId, type PartId } from "../../lib/arduinoAgent";
 import CodeEditor from "../code/CodeEditor";
 import VoiceButton from "../VoiceButton";
 import ErrorCard from "../ErrorCard";
@@ -27,6 +27,7 @@ export default function ArduinoAgent({ dark, aiMode, model, effort, onOpenInEdit
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [presetMsg, setPresetMsg] = useState("");
   const [view, setView] = useState<View>("materiales");
   const [custom, setCustom] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -106,6 +107,16 @@ export default function ArduinoAgent({ dark, aiMode, model, effort, onOpenInEdit
         <li><b>Tú pones los límites.</b> Mon IA solo puede usar las acciones que tu circuito tiene (encender un LED, mover un servo…) y el servidor revisa cada valor antes de mandarlo.</li>
         <li><b>Sigue funcionando sin internet.</b> Si se cae la conexión, la placa entiende comandos básicos como «enciende luz» o «servo 90».</li>
       </ul>
+    </div>
+
+    <div className="panel">
+      <h2>Empieza con un proyecto listo</h2>
+      <p className="tiny muted">Toca uno y Mon IA elige las piezas y las instrucciones por ti. Después puedes cambiar lo que quieras.</p>
+      <div className="arduino-cards">{AGENT_PRESETS.map(p =>
+        <button key={p.id} className="arduino-card arduino-preset" onClick={() => { setParts(p.parts); setGoal(p.goal); setCheck(p.checkEveryMin); setName(p.label); setCustom(null); setPresetMsg(`Listo: «${p.label}». Elige tu placa y revisa la guía del paso 5.`); }}>
+          <span><strong>{p.label}</strong><small className="muted">{p.does}</small></span>
+        </button>)}</div>
+      {presetMsg && <p className="tiny ok-text" role="status">{presetMsg}</p>}
     </div>
 
     <div className="panel">

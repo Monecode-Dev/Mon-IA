@@ -597,6 +597,7 @@ button.ghost{border-radius:9px}
 .arduino-cards,.arduino-parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
 .arduino-card,.arduino-part{display:flex;gap:9px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);cursor:pointer;position:relative}
 .arduino-card input,.arduino-part input{margin-top:3px;flex:none}.arduino-card span,.arduino-part span{display:grid;gap:3px;min-width:0}.arduino-card small,.arduino-part small{font-size:12px}
+.arduino-preset{text-align:left;color:inherit;font:inherit}.arduino-preset:hover{border-color:var(--accent)}
 .arduino-card.on,.arduino-part.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
 .arduino-part.off{opacity:.55;cursor:not-allowed}.arduino-part span{padding-right:58px}
 .arduino-kind{position:absolute;top:9px;right:10px;font-style:normal;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--panel-2);color:var(--muted)}

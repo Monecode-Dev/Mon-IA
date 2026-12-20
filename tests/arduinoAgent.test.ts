@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_BOARDS, KEY_PLACEHOLDER, actionsSpecFor, bridgeErrorLine, bridgeReplyLines, buildAgent, cString, parseBridgeLine, usableParts, agentBoard } from "../src/lib/arduinoAgent";
+import { AGENT_BOARDS, AGENT_PRESETS, KEY_PLACEHOLDER, actionsSpecFor, bridgeErrorLine, bridgeReplyLines, buildAgent, cString, parseBridgeLine, usableParts, agentBoard } from "../src/lib/arduinoAgent";
 import { batteryLife, ledResistor, nextE12, resistorBands, voltageDivider } from "../src/lib/arduinoTools";
 import { parseActionSpec } from "../server/deviceai";
 
@@ -51,6 +51,13 @@ describe("Mon IA Agente: guía y código", () => {
     expect(all).toContain("pin 34");
     expect(all).toContain("110/220 V");
     expect(plan.warnings.join(" ")).toContain("RELE_ACTIVO_EN_BAJO");
+  });
+  it("los proyectos listos arman una guía completa en cada placa", () => {
+    for (const p of AGENT_PRESETS) for (const b of AGENT_BOARDS) {
+      const plan = buildAgent({ board: b.id, parts: p.parts, name: p.label, goal: p.goal, checkEveryMin: p.checkEveryMin });
+      expect(plan.parts.length).toBeGreaterThan(0);
+      expect(plan.code).toContain("void loop()");
+    }
   });
   it("el objetivo no puede romper el código", () => {
     expect(cString("hola \"mundo\" \\ ??\nfin", 100)).toBe("hola \\\"mundo\\\" \\\\ ?\\? fin");
