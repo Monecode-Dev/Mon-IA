@@ -31,7 +31,7 @@ export default function MonFloat({ win, messages, streaming, sending, onSend, on
   const last = messages.slice(-8);
   async function send() { const t = text.trim(); if (!t || sending) return; setText(""); if (!(await onSend(t))) setText(t); }
   return createPortal(<div className="pip-root">
-    <div className="pip-head"><img src="/brand/mon-ia-mark.webp" alt="" width={20} height={20}/><b>Mon IA</b>
+    <div className="pip-head"><img src={`${location.origin}/brand/mon-ia-mark.webp`} alt="" width={20} height={20}/><b>Mon IA</b>
       <button className="ghost small" onClick={() => win.close()} aria-label="Cerrar la ventana flotante"><X size={15}/></button></div>
     <div className="pip-msgs">
       {!last.length && !streaming && <p className="muted tiny">Pregúntale algo a Mon sin salir de lo que estás haciendo. La conversación también queda en Mon IA.</p>}
