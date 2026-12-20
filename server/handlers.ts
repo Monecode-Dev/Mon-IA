@@ -53,7 +53,7 @@ import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, no
 import { ROUTINES_MAX, ROUTINES_PROMPT, ROUTINE_TAG, afterRun, cleanTime, dueRoutines, firstRun, normalizeRoutines, parseRoutineTag, routineId, stripRoutineTags, type Routine } from "./routines.js";
 import { DEFAULT_SEARCH_MODEL, requestSearchFromGemini, SearchNoResultsError, SearchProviderError, sourcesContext, type SearchResult } from "./search.js";
 import { FreeSearchError, exaSearch, searchBudgetLeft, tavilySearch, type FreeSearchId } from "./freeSearch.js";
-import { CATALOG_CHECKED, MON_ROLES, PROVIDER_PRESETS, SEARCH_PRESETS, looksVision, pickRoutes, presetPatch, roleScore, type Candidate } from "./freeCatalog.js";
+import { CATALOG_CHECKED, MON_ROLES, PROVIDER_PRESETS, SEARCH_PRESETS, looksVision, pickRoutes, presetPatch, roleScore, type Candidate, type MonRole } from "./freeCatalog.js";
 import { parseGameMove } from "./monGames.js";
 import { browseContext, browseLimitFor, checkUrl } from "./browserCore.js";
 import { bestDriver, runBrowser } from "./browserAgent.js";
@@ -276,12 +276,40 @@ const PROVIDER_CACHE_MS = Number(process.env.MON_PROVIDER_CACHE_MS ?? 5_000);
 export function resetRouteMemory(): void {
   localPauses.clearAll();
   localCounts.clearAll();
+  configCache.delete("universalCands");
   quickSlow.clearAll();
   lastGood = null;
   for (const k of [...configCache.keys()]) if (k.startsWith("provider:")) configCache.delete(k);
 }
 async function providerData(id: string): Promise<FirebaseFirestore.DocumentData | null> {
   return cached(`provider:${id}`, PROVIDER_CACHE_MS, async () => { const s = await db.doc(`aiProviders/${id}`).get(); return s.exists ? s.data()! : null; });
+}
+/**
+ * «Respaldo de todos»: los modelos de chat de TODOS los proveedores gratis activos y con clave (de la lista de modelos
+ * que guarda el panel), los mejores para el papel del modelo Mon, uno por proveedor primero. Se leen cada minuto.
+ */
+const UNIVERSAL_MAX = 6;
+async function universalRoutes(role: MonRole): Promise<Route[]> {
+  const cands = await cached("universalCands", 60_000, async () => {
+    const out: Candidate[] = [];
+    const provs = await db.collection("aiProviders").get().catch(() => null);
+    for (const p of provs?.docs ?? []) {
+      const d = p.data(); const cfg = toProviderConfig(p.id, d);
+      if (!cfg.enabled || !cfg.freeTierConfirmed || cfg.requiresBilling || cfg.status === "disabled_billing") continue;
+      if (!(await apiKeyFor(p.id))) continue;
+      for (const m of (Array.isArray(d.models) ? d.models : []) as unknown[]) {
+        if (typeof m !== "string" || NON_CHAT_MODEL.test(m)) continue;
+        if (cfg.freeModels?.length && !cfg.freeModels.includes(m)) continue;
+        if (p.id === "openrouter" && !m.endsWith(":free")) continue;
+        out.push({ providerId: p.id, modelId: m });
+      }
+    }
+    return out;
+  });
+  // Primero los mejores para el papel (código, razonar…); si sobran lugares, los buenos de uso general.
+  const first = role === "vision" || role === "general" ? [] : pickRoutes(role, cands, new Set(), UNIVERSAL_MAX);
+  const seenU = new Set(first.map(r => `${r.providerId}/${r.modelId}`));
+  return [...first, ...pickRoutes("general", cands, new Set(), UNIVERSAL_MAX).filter(r => !seenU.has(`${r.providerId}/${r.modelId}`))].slice(0, UNIVERSAL_MAX);
 }
 /** Tras escribir en el proveedor, la siguiente lectura trae lo nuevo. */
 function forgetProvider(id: string): void { configCache.delete(`provider:${id}`); }
@@ -451,7 +479,8 @@ class PartialAnswer extends Error { constructor(public answer: string, public pr
  */
 type RunOpts = { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number; /** Saludo o mensaje corto: se cambia antes de modelo si uno no arranca (ver quick.ts). */ quick?: boolean;
   /** Avisos para la persona mientras espera (p. ej. «estás en la fila»). */ onStatus?: (status: string) => unknown;
-  /** Uso interno de la carrera de respaldo: cancelar, rutas ya probadas y no volver a lanzar otra carrera. */ signal?: AbortSignal; exclude?: Set<string>; noHedge?: boolean };
+  /** Uso interno de la carrera de respaldo: cancelar, rutas ya probadas y no volver a lanzar otra carrera. */ signal?: AbortSignal; exclude?: Set<string>; noHedge?: boolean;
+  /** No sumar el «respaldo de todos» (los demás proveedores gratis activos). */ noUniversal?: boolean };
 type RunResult = { answer: string; provider: string; modelId: string; monModel: string };
 /**
  * Si todos los modelos están llenos solo por este minuto (mucha gente a la vez), la persona espera en una fila amable
@@ -492,6 +521,16 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
       // Un modelo de voz, imagen o transcripción no sabe chatear: se salta sin gastar tiempo (antes fallaba con 400 en cada mensaje).
       if (NON_CHAT_MODEL.test(route.modelId)) continue;
       seen.add(key); plan.push({ mon, route });
+    }
+  }
+  // Respaldo de todos: después de los modelos Mon del plan, cualquier otro proveedor gratis activo y con clave
+  // (Mistral, Groq, Z.ai, Cerebras, OpenRouter…) con su mejor modelo para este papel. Así, si Gemini se queda sin cupo,
+  // la carga se reparte entre todos los demás en vez de decir «al límite».
+  if (!opts.noUniversal) {
+    for (const route of await universalRoutes(MON_ROLES[opts.model] ?? "general")) {
+      const key = `${route.providerId}/${route.modelId}`;
+      if (seen.has(key)) continue;
+      seen.add(key); plan.push({ mon: opts.model, route });
     }
   }
   // Los «pro», «preview», «customtools»… casi nunca tienen cupo gratis: se prueban al final, no primero.
@@ -624,7 +663,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
       const quickTimeout = !!opts.quick && !started && status === 408;
       if (quickTimeout) quickSlow.pause(rKey, Date.now() + QUICK_SLOW_MS, true);
       // Todo lo que se anota del fallo va en UNA sola escritura (antes eran hasta tres por modelo fallido).
-      const update: Record<string, unknown> = { lastError: { status, modelId: route.modelId, atMs: Date.now(), message: (e instanceof Error ? e.message : "error").slice(0, 200) } };
+      const update: Record<string, unknown> = { lastError: { status, modelId: route.modelId, atMs: Date.now(), message: (e instanceof ProviderError && e.detail ? `${e.message} ${e.detail}` : e instanceof Error ? e.message : "error").slice(0, 300) } };
       if (e instanceof ProviderError && e.cls === "billing") {
         // 402: el proveedor pide pago. Se bloquea; se vuelve a probar al cambiar la clave o cada 30 minutos (un 402 no cobra).
         Object.assign(update, { status: "disabled_billing", enabled: false, billingKeyFp: keyFingerprint(apiKey), billingCheckAtMs: Date.now() });
@@ -648,7 +687,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
           if (e instanceof ProviderError && e.cls === "quota") retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);
         }
       }
-      console.error("Fallo de proveedor", route.providerId, route.modelId, status || "red");
+      console.error("Fallo de proveedor", route.providerId, route.modelId, status || "red", e instanceof ProviderError && e.detail ? `| ${e.detail}` : "");
       // Se guarda el último error para verlo en el panel (Proveedores IA).
       if (!quickTimeout) {
         await db.doc(`aiProviders/${route.providerId}`).set(update, { merge: true }).catch(() => undefined);

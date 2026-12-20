@@ -9,9 +9,11 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { writeFileSync } from "node:fs";
 import { getFirestore } from "firebase-admin/firestore";
 
-process.env.GROQ_API_KEY = "gsk_test"; process.env.GEMINI_API_KEY = "gem_test"; process.env.OPENROUTER_API_KEY = "or_test"; process.env.ZAI_API_KEY = "zai_test";
+process.env.GROQ_API_KEY = "gsk_test"; process.env.GEMINI_API_KEY = "gem_test"; process.env.OPENROUTER_API_KEY = "or_test"; process.env.ZAI_API_KEY = "zai_test"; process.env.MISTRAL_API_KEY = "mis_test";
 const USERS = Number(process.env.CARGA_USUARIOS ?? 30);
 const LABEL = process.env.CARGA_ETIQUETA ?? "prueba";
+/** «gemini_agotado»: como el 20 dic por la tarde, todos los modelos de Gemini contestan 429 (cupo del día agotado). */
+const ESCENARIO = process.env.CARGA_ESCENARIO ?? "normal";
 
 // ───────── Proveedores simulados ─────────
 type Sim = { rpm?: number; fail?: number; hangRate?: number; ttft: [number, number] };
@@ -26,8 +28,13 @@ const SIM: Record<string, Sim> = {
   "openai/gpt-oss-120b": { rpm: 30, ttft: [500, 1200] },
   "glm-4.7-flash": { rpm: 20, hangRate: 0.1, ttft: [1000, 3000] },
   "gemini-4-carbon": { fail: 429, ttft: [200, 400] },
-  "muse-ember:free": { fail: 404, ttft: [100, 300] }
+  "muse-ember:free": { fail: 404, ttft: [100, 300] },
+  // Configurados en el panel pero sin estar en ninguna ruta de modelo Mon (los usa el «respaldo de todos»).
+  "llama-3.3-70b-versatile": { rpm: 30, ttft: [400, 900] },
+  "mistral-small-latest": { rpm: 60, ttft: [500, 1200] },
+  "mistral-medium-latest": { rpm: 60, ttft: [700, 1500] }
 };
+if (ESCENARIO === "gemini_agotado") for (const m of Object.keys(SIM)) if (/gemini/.test(m)) SIM[m] = { fail: 429, ttft: [200, 400] };
 const calls: Record<string, { ok: number; fail: number; hang: number }> = {};
 const windowHits: Record<string, number[]> = {};
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -78,10 +85,11 @@ describe("carga: muchas personas a la vez", () => {
     vi.stubGlobal("fetch", vi.fn(fakeFetch));
     for (let i = 0; i < 2; i++) { vi.resetModules(); servers.push(await import("../server/handlers.js") as never); }
     const db = getFirestore();
-    await db.doc("aiProviders/gemini").set(provider("https://gemini.test/v1beta/openai", { rpm: 10, rpd: 250 }, { modelLimits: { "gemini-helium": { rpm: 5, rpd: 100 } } }));
-    await db.doc("aiProviders/groq").set(provider("https://groq.test/openai/v1", { rpm: 10, rpd: 100, tpd: 200_000 }));
-    await db.doc("aiProviders/openrouter").set(provider("https://openrouter.test/api/v1", { rpm: 20, rpd: 50 }, { pooledQuota: true }));
-    await db.doc("aiProviders/zai").set(provider("https://zai.test/api/paas/v4", { rpm: 20, rpd: 1000 }, { pooledQuota: true, freeModels: ["glm-4.7-flash"] }));
+    await db.doc("aiProviders/gemini").set(provider("https://gemini.test/v1beta/openai", { rpm: 10, rpd: 250 }, { modelLimits: { "gemini-helium": { rpm: 5, rpd: 100 } }, models: ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-carbon"] }));
+    await db.doc("aiProviders/groq").set(provider("https://groq.test/openai/v1", { rpm: 10, rpd: 100, tpd: 200_000 }, { models: ["llama-3.1-8b-instant", "openai/gpt-oss-120b", "llama-3.3-70b-versatile", "allam-2-7b"] }));
+    await db.doc("aiProviders/openrouter").set(provider("https://openrouter.test/api/v1", { rpm: 20, rpd: 50 }, { pooledQuota: true, models: ["nvidia/nemotron-nano-9b-v2:free", "muse-ember:free"] }));
+    await db.doc("aiProviders/zai").set(provider("https://zai.test/api/paas/v4", { rpm: 20, rpd: 1000 }, { pooledQuota: true, freeModels: ["glm-4.7-flash"], models: ["glm-4.7-flash"] }));
+    await db.doc("aiProviders/mistral").set(provider("https://mistral.test/v1", { rpm: 30, rpd: 2000 }, { models: ["mistral-small-latest", "mistral-medium-latest"] }));
     await db.doc("config/modelMap").set({ routes: {
       "Mon-5.5": [{ providerId: "gemini", modelId: "gemini-3.5-flash-lite" }, { providerId: "gemini", modelId: "gemini-3-pro-preview-customtools" }, { providerId: "groq", modelId: "allam-2-7b" }, { providerId: "gemini", modelId: "antigravity-preview" }, { providerId: "openrouter", modelId: "nvidia/nemotron-nano-9b-v2:free" }],
       "Mon-5.3-flash": [{ providerId: "groq", modelId: "llama-3.1-8b-instant" }, { providerId: "gemini", modelId: "gemini-helium" }],

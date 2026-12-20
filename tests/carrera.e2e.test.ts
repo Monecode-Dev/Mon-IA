@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getFirestore } from "firebase-admin/firestore";
 
-process.env.GROQ_API_KEY = "gsk_test"; process.env.GEMINI_API_KEY = "gem_test";
+process.env.GROQ_API_KEY = "gsk_test"; process.env.GEMINI_API_KEY = "gem_test"; process.env.MISTRAL_API_KEY = "mis_test";
 process.env.MON_FIRST_TOKEN_MS = "3000"; process.env.MON_HEDGE_MS = "400";
 const h = await import("../server/handlers.js");
 const db = getFirestore();
@@ -96,6 +96,25 @@ describe("carrera de respaldo", () => {
     const f = fake({ principal: s => slowSse("Hola", 700, s), respaldo: s => slowSse("Hola del respaldo", 50, s) });
     expect((await send("car5", "hola")).r.model).toBe("principal");
     expect(f.hits).toEqual(["principal"]);
+  });
+});
+
+describe("respaldo de todos los proveedores", () => {
+  it("si todas las rutas del plan fallan, responde otro proveedor gratis activo aunque no esté en ninguna ruta", async () => {
+    await db.doc("aiProviders/mistral").set({ ...provider("https://mistral.test/v1"), models: ["mistral-small-latest", "mistral-embed"] });
+    h.resetRouteMemory();
+    const f = fake({ principal: () => new Response("{}", { status: 429 }), respaldo: () => new Response("{}", { status: 429 }), normal: () => new Response("{}", { status: 429 }), "mistral-small-latest": s => slowSse("Hola desde Mistral", 50, s) });
+    const { r } = await send("todos1");
+    expect(r.model).toBe("mistral-small-latest");
+    expect(f.hits).not.toContain("mistral-embed"); // los que no son de chat nunca entran
+    await db.doc("aiProviders/mistral").delete();
+  });
+  it("un pedido demasiado grande para un modelo (400 por contexto) no lo pausa: responde el siguiente", async () => {
+    fake({ principal: () => new Response(JSON.stringify({ error: { message: "Please reduce the length of the messages or completion. max_tokens is too large" } }), { status: 400 }), respaldo: s => slowSse("Respuesta corta", 50, s) });
+    expect((await send("grande1")).r.model).toBe("respaldo");
+    const g = (await db.doc("aiProviders/gemini").get()).data()!;
+    expect(g.modelCooldowns?.principal ?? 0).toBeLessThan(Date.now());
+    expect(String(g.lastError?.message)).toContain("reduce the length");
   });
 });
 

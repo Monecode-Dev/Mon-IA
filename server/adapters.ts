@@ -4,9 +4,17 @@ export type ContentPart = { type: "text"; text: string } | { type: "image_url"; 
 export interface ChatMsg { role: "system" | "user" | "assistant"; content: string | ContentPart[] }
 
 export class ProviderError extends Error {
-  constructor(public status: number, public cls: ErrorClass, message: string, public retryAfterSec?: number) {
+  constructor(public status: number, public cls: ErrorClass, message: string, public retryAfterSec?: number, public detail?: string) {
     super(message);
   }
+}
+/** El pedido es demasiado grande para ESE modelo (contexto, max_tokens o tokens por minuto): no es mala configuración. */
+const TOO_LARGE_TEXT = /context.?length|context.?window|too (large|long)|reduce the length|maximum context|max_?tokens|max_completion_tokens|tokens per minute|\bTPM\b|request too large|prompt is too long/i;
+/** Resumen corto del error del proveedor para los registros del servidor (sin claves ni correos). */
+export function errorDetail(body: string): string {
+  let msg = body;
+  try { const j = JSON.parse(body) as { error?: { message?: unknown; code?: unknown } | string; message?: unknown }; msg = String((typeof j.error === "object" ? j.error?.message ?? j.error?.code : j.error) ?? j.message ?? body); } catch { /* texto plano */ }
+  return msg.replace(/(sk|gsk|csk|key|AIza)[-_A-Za-z0-9]{8,}/g, "[clave]").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[correo]").replace(/\s+/g, " ").trim().slice(0, 220);
 }
 
 export interface StreamEvent {
@@ -66,10 +74,14 @@ export async function* streamChat(opts: {
       const retryAfter = Number(res.headers.get("retry-after"));
       // El cuerpo solo se lee para saber si es saturación; no se reenvía al usuario (puede contener datos de la cuenta).
       const body = await res.text().catch(() => "");
-      let cls = classifyHttpError(res.status);
-      if (cls === "fatal" && res.status !== 401 && res.status !== 403 && res.status !== 404 && BUSY_TEXT.test(body.slice(0, 2000))) cls = "retryable";
-      throw new ProviderError(res.status, cls, `El proveedor respondió con HTTP ${res.status}.`,
-        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
+      const head = body.slice(0, 2000);
+      // Pedido demasiado grande para este modelo (p. ej. Groq gratis con 8 000 tokens por minuto y una tarea larga de Mon Code):
+      // se trata como 413 para saltarlo sin pausarlo y que responda otro modelo con más espacio.
+      const status = (res.status === 400 || res.status === 413 || res.status === 422) && TOO_LARGE_TEXT.test(head) ? 413 : res.status;
+      let cls = classifyHttpError(status);
+      if (cls === "fatal" && status !== 413 && status !== 401 && status !== 403 && status !== 404 && BUSY_TEXT.test(head)) cls = "retryable";
+      throw new ProviderError(status, cls, `El proveedor respondió con HTTP ${res.status}.`,
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined, errorDetail(head));
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
