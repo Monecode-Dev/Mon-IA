@@ -5921,6 +5921,7 @@ export const adminAutoConfig = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 12
   if (zone === "models") return { lines: await autoModels(uid) };
   if (zone === "platform") return { lines: await autoPlatform(uid) };
   throw new HttpsError("invalid-argument", "Zona desconocida.");
+});
 
 // ───────── Mon Pizarra, Mon Paneles y Mon en reuniones (cada pedido gasta 1 mensaje del plan) ─────────
 export const monCanvas = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
