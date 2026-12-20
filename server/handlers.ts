@@ -452,7 +452,7 @@ async function runRoutes(opts: RunOpts): Promise<RunResult> {
     return runRoutesOnce({ ...opts, quick: false });
   }
 }
-async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResult> {
+async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { mon: string; route: Route }[]): Promise<RunResult> {
   const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
   // Respaldo automático: si el modelo elegido no puede responder, se prueban los demás modelos Mon que la persona tiene en su plan.
   const plan: { mon: string; route: Route }[] = [];
@@ -478,13 +478,14 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
   let retryAtMs: number | null = null;
   let busy = 0; let broken = 0; // busy = saturado/temporal · broken = mal configurado (clave, modelo, permisos)
   let attempts = 0; let paused = 0; // paused = rutas saltadas SOLO por estar en pausa
+  const pausedPlan: { mon: string; route: Route }[] = []; // las que se saltaron por pausa, para el último recurso
   // Último recurso: si TODO estaba en pausa y no se probó nada, se prueban de todos modos las 3 primeras
   // (mejor intentar que contestar «están al límite» sin haber preguntado a nadie).
   if (opts.quick && !lastResort && lastGood && Date.now() - lastGood.atMs < QUICK_SLOW_MS) {
     const i = plan.findIndex(p => routeKey(p.route.providerId, p.route.modelId) === lastGood!.key);
     if (i > 0) plan.unshift(...plan.splice(i, 1));
   }
-  for (const { mon, route } of lastResort ? plan.slice(0, 3) : plan) {
+  for (const { mon, route } of lastResort ? (resortPlan ?? plan).slice(0, 3) : plan) {
     const tag = `${route.providerId}${mon !== opts.model ? ` (${mon})` : ""}`;
     const canSee = routeSupportsVision(route, requiresVision);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
@@ -495,12 +496,12 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
     if (lastResort && pause && !pause.busy) continue; // mal configurado o retirado: ni como último recurso
     const local = lastResort ? null : pause;
     if (local) {
-      if (local.busy) paused++;
+      if (local.busy) { paused++; pausedPlan.push({ mon, route }); }
       skipped.push(`${tag}: pausa local`);
       if (local.busy) { busy++; retryAtMs = retryAtMs === null ? local.untilMs : Math.min(retryAtMs, local.untilMs); } else broken++;
       continue;
     }
-    if (opts.quick && !lastResort && quickSlow.get(rKey, Date.now())) { skipped.push(`${tag}: ${QUICK_SLOW}`); busy++; paused++; continue; }
+    if (opts.quick && !lastResort && quickSlow.get(rKey, Date.now())) { skipped.push(`${tag}: ${QUICK_SLOW}`); busy++; paused++; pausedPlan.push({ mon, route }); continue; }
     const pData = await providerData(route.providerId);
     if (!pData) { skipped.push(`${tag}: no existe`); broken++; continue; }
     let cfg = toProviderConfig(route.providerId, pData);
@@ -516,7 +517,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
     }
     if (lastResort) cfg = { ...cfg, cooldownUntilMs: null, modelCooldowns: null };
     const slot = await reserveProvider(cfg, route, Date.now());
-    if (!slot.ok && slot.reason === "cooldown") paused++;
+    if (!slot.ok && slot.reason === "cooldown") { paused++; pausedPlan.push({ mon, route }); }
     if (!slot.ok) {
       skipped.push(`${tag}: ${slot.reason}`);
       if (String(slot.reason ?? "").startsWith("limite") || slot.reason === "cooldown") busy++; else broken++; // desactivado, sin confirmar, de pago o sin límites = configuración
@@ -600,9 +601,11 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
     return { answer, provider: route.providerId, modelId: route.modelId, monModel: mon };
   }
   if (mixed) return mixed;
-  if (!lastResort && attempts === 0 && paused > 0) {
-    console.warn("Todas las rutas estaban en pausa: último recurso", opts.model);
-    return runRoutesOnce(opts, true);
+  // Último recurso: antes de decir «están al límite», se prueban hasta 3 de las que se saltaron solo por estar en pausa
+  // (también si las que se probaron fallaron: una pausa puede venir de un fallo pasajero de hace minutos).
+  if (!lastResort && pausedPlan.length) {
+    console.warn(attempts ? "Las probadas fallaron y las demás estaban en pausa: último recurso" : "Todas las rutas estaban en pausa: último recurso", opts.model);
+    return runRoutesOnce(opts, true, pausedPlan);
   }
   // Ningún proveedor pudo responder: se devuelve el mensaje y NUNCA se usa uno de pago.
   if (busy === 0 && broken > 0) throw new HttpsError("failed-precondition", "Los proveedores de este modelo no están bien configurados (clave, modelo o permisos).", { kind: "providers_unconfigured", model: opts.model, skipped });
