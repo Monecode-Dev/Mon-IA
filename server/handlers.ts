@@ -252,12 +252,15 @@ const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${k
 const localPauses = new LocalPauses();
 /** Modelos que hace poco no arrancaron a tiempo ante un saludo: los próximos saludos los saltan (las preguntas normales sí los usan). */
 const quickSlow = new LocalPauses();
+/** El último modelo que respondió bien en este servidor: los saludos van primero a él (responde ya y la calidad de un saludo es la misma). */
+let lastGood: { key: string; atMs: number } | null = null;
 /** Datos del proveedor con caché de 5 s: con mucha gente a la vez, cada mensaje ya no lee el mismo documento varias veces. */
 const PROVIDER_CACHE_MS = Number(process.env.MON_PROVIDER_CACHE_MS ?? 5_000);
 /** Para pruebas: olvida pausas locales y datos de proveedores guardados en memoria. */
 export function resetRouteMemory(): void {
   localPauses.clearAll();
   quickSlow.clearAll();
+  lastGood = null;
   for (const k of [...configCache.keys()]) if (k.startsWith("provider:")) configCache.delete(k);
 }
 async function providerData(id: string): Promise<FirebaseFirestore.DocumentData | null> {
@@ -476,6 +479,10 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
   let attempts = 0; let paused = 0; // paused = rutas saltadas SOLO por estar en pausa
   // Último recurso: si TODO estaba en pausa y no se probó nada, se prueban de todos modos las 3 primeras
   // (mejor intentar que contestar «están al límite» sin haber preguntado a nadie).
+  if (opts.quick && !lastResort && lastGood && Date.now() - lastGood.atMs < QUICK_SLOW_MS) {
+    const i = plan.findIndex(p => routeKey(p.route.providerId, p.route.modelId) === lastGood!.key);
+    if (i > 0) plan.unshift(...plan.splice(i, 1));
+  }
   for (const { mon, route } of lastResort ? plan.slice(0, 3) : plan) {
     const tag = `${route.providerId}${mon !== opts.model ? ` (${mon})` : ""}`;
     const canSee = routeSupportsVision(route, requiresVision);
@@ -587,6 +594,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
       mixed ??= clean; skipped.push(`${tag}: mezcló idiomas`);
       continue;
     }
+    lastGood = { key: rKey, atMs: Date.now() };
     if (skipped.length) console.warn("Respaldo automático", opts.model, "→", mon, `${route.providerId}/${route.modelId}`, "| saltados:", skipped.join("; "));
     return { answer, provider: route.providerId, modelId: route.modelId, monModel: mon };
   }

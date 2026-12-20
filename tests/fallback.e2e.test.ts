@@ -177,6 +177,16 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     const r2 = await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la fotosíntesis", model: "Mon-6.3-smart" }, "gem6r"), sink) as { model: string };
     expect(hits2).toEqual([MAIN]); expect(r2.model).toBe(MAIN);
   });
+  it("un saludo va primero al último modelo que respondió bien; una pregunta normal sigue el orden del panel", async () => {
+    gem(() => new Response("bad key", { status: 401 })); // el principal falla sin quedar en pausa
+    await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la lluvia", model: "Mon-6.3-smart" }, "gem8a"), sink);
+    const greet = gem(() => sse("principal"));
+    expect((await send("gem8b")).model).toBe(BACKUP);
+    expect(greet).toEqual([BACKUP]);
+    const normal = gem(() => sse("principal"));
+    await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la nieve", model: "Mon-6.3-smart" }, "gem8c"), sink);
+    expect(normal).toEqual([MAIN]);
+  });
   it("una pregunta normal con el principal lento sí lo pausa", async () => {
     const hits = gem(() => new Promise<Response>(() => undefined));
     const r = await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame los volcanes", model: "Mon-6.3-smart" }, "gem6s"), sink) as { model: string };
