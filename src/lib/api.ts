@@ -382,6 +382,9 @@ export interface ErrorInfo { title: string; message: string; detail: string; act
 let adminView = false;
 /** El administrador ve los datos técnicos completos (proveedores y modelos reales); el público solo «modelos Mon». */
 export function setAdminView(v: boolean) { adminView = v; }
+/** Palabras de configuración interna: si un mensaje del servidor las trae, el público ve un texto amable en su lugar. */
+const TECH_TXT = /\b(alias|proveedor(es)?|secreto|panel|administrador|admin|firebase|firestore|api|http|endpoint|token|multimodal|cuota global|DISABLED)\b/i;
+const friendly = (msg: string | undefined, fallback: string) => (msg && !(!adminView && (TECH_TXT.test(msg) || VENDOR_TXT.test(msg))) ? msg : fallback);
 const VENDOR_TXT = /\b(google veo|veo ?\d|runway|fal(\.ai)?|gemini|omni flash|lyria|openai|chatgpt|anthropic|claude|groq|whisper|cerebras|openrouter|mistral|cloudflare|workers ai|hugging ?face|pollinations|llama|qwen|deepseek|flux)\b|\b[A-Z][A-Z0-9_]{2,}_(KEY|TOKEN|ID|SECRET)\b/i;
 
 export function describeError(e: unknown): ErrorInfo {
@@ -403,13 +406,14 @@ export function describeError(e: unknown): ErrorInfo {
     case "image_limit": return r("Ya creaste tus imágenes de hoy", `${at ? `Se renuevan ${at}. ` : ""}Con un plan mayor puedes crear más imágenes al día.`, "warn", "plans");
     case "providers": return d.area === "pics" || d.skipped?.some(x => x.startsWith("cloudflare"))
       ? r("Mon Pics no pudo crear la imagen", `Los modelos de imagen no respondieron ahora. Inténtalo de nuevo ${at ? `después de ${at}` : "en un momento"}.`, "warn", "retry")
-      : r("Los modelos gratuitos están al límite", `Ya se probaron todos los modelos de tu plan y ninguno respondió. Inténtalo de nuevo ${at ? `después de ${at}` : "en un minuto"}, o usa el modo Local (Configuración → Modos de IA), que no depende de Internet.`, "warn", "retry");
+      : r("Mon IA está muy ocupada ahora", `Mucha gente está usando Mon IA en este momento y no pudimos responderte. Pulsa «Reintentar» ${at ? `después de ${at}` : "en un minuto"}; tu mensaje sigue escrito.`, "warn", "retry");
     case "providers_unconfigured": return r("Este modelo no está disponible ahora", pub ? "Elige otro modelo en el selector y vuelve a intentarlo." : "Sus proveedores no están bien configurados. Elige otro modelo en el selector. (Administrador: revisa la pestaña «Proveedores IA» y «Modelos Mon»; abajo verás el motivo.)", "warn");
     case "images_retired": return r("La edición de fotos no está disponible ahora", pub ? "Estamos actualizando los modelos de Mon Pics. Vuelve a intentarlo más tarde." : "Cloudflare retiró los modelos de imagen que tiene configurados Mon Pics. (Administrador: en la pestaña de Mon Pics pulsa «Restaurar modelos normales» o elige FLUX.2 klein.)", "warn");
     case "images_paid_plan": return r("La edición de fotos no está disponible ahora", pub ? "Estamos actualizando los modelos de Mon Pics. Vuelve a intentarlo más tarde." : "Los modelos de imagen elegidos necesitan el plan de pago de Cloudflare. (Administrador: elige otro modelo en la pestaña de Mon Pics.)", "warn");
     case "images_forbidden": return r("Mon Pics no está disponible ahora", pub ? "Estamos preparando la creación de imágenes. Vuelve a intentarlo más tarde." : "La clave de imágenes no tiene permiso. (Administrador: en Cloudflare la clave debe tener el permiso «Workers AI» y el ID de cuenta debe ser el correcto.)", "warn");
     case "images_quota": return r("Mon Pics llegó a su límite gratis de hoy", `Todas las personas que usan Mon IA comparten las imágenes gratis del día. ${at ? `Vuelven ${at}.` : "Vuelven mañana."}`, "warn");
     case "image_too_big": return r("La imagen salió demasiado grande", err.message ?? "Prueba otra vez o con otro modelo.", "warn", "retry");
+    case "vision_unconfigured": return r("Este modelo no puede ver imágenes ahora", "Elige otro modelo en el selector o envía tu mensaje sin la imagen.", "warn");
     case "model_unconfigured": return r("Este modelo no está disponible ahora", "Elige otro modelo en el selector y vuelve a intentarlo.", "warn");
     case "images_unconfigured": return r("Mon Pics no está disponible ahora", "Estamos preparando la creación de imágenes. Vuelve a intentarlo más tarde.", "info");
     case "plan_required": return r("Esto es de un plan superior", err.message ?? "Mejora tu plan para usarlo.", "info", "plans");
@@ -439,13 +443,13 @@ export function describeError(e: unknown): ErrorInfo {
   }
   switch (code.replace(/^functions\//, "")) {
     case "unauthenticated": return r("Tu sesión terminó", "Vuelve a iniciar sesión para continuar.", "info", "login");
-    case "permission-denied": return r("No tienes acceso a esto", err.message ?? "Tu cuenta no puede hacer esta acción.", "warn");
+    case "permission-denied": return r("No tienes acceso a esto", friendly(err.message, "Tu cuenta no puede hacer esta acción."), "warn");
     case "invalid-argument": case "failed-precondition": case "already-exists": case "not-found":
-      return r("No se pudo completar", err.message ?? "Revisa lo que escribiste e inténtalo de nuevo.", "warn");
+      return r("No se pudo completar", friendly(err.message, "Esto no está disponible en este momento. Inténtalo otra vez en un rato."), "warn", "retry");
     // «unavailable» del servidor casi nunca es tu internet: es un modelo o servicio que no respondió a tiempo.
     case "unavailable": return r("Mon IA no pudo responder ahora", err.message && !(pub && VENDOR_TXT.test(err.message)) ? err.message : "Los modelos Mon no respondieron a tiempo. Inténtalo otra vez en un momento.", "warn", "retry");
     case "aborted": return r("No se pudo terminar", err.message ?? "Vuelve a intentarlo en un momento.", "warn", "retry");
-    case "resource-exhausted": return r("Se alcanzó un límite", err.message ?? "Inténtalo de nuevo en unos minutos.", "warn", "retry");
+    case "resource-exhausted": return r("Se alcanzó un límite", friendly(err.message, "Inténtalo de nuevo en unos minutos."), "warn", "retry");
     case "internal": return r("Algo falló de nuestro lado", "No es tu culpa. Inténtalo otra vez en un momento.", "error", "retry");
   }
   return r("Algo no salió bien", "Inténtalo otra vez en un momento.", "error", "retry");
@@ -457,7 +461,7 @@ export function explainError(e: unknown): string {
   const d = (err.details ?? {}) as { kind?: string; retryAtMs?: number | null };
   const when = d.retryAtMs ? ` Podrás volver a intentarlo hacia las ${new Date(d.retryAtMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}.` : "";
   if (err.code === "functions/local-not-ready") return "El modo local está seleccionado, pero todavía no está conectado. En Configuración → Modos de IA, selecciona Nube para seguir usando Mon IA.";
-  if (err.code === "auth/admin-restricted-operation" || err.code === "auth/operation-not-allowed") return "El chat sin cuenta todavía no está activado (Firebase → Authentication → Método de acceso → Anónimo). Mientras, inicia sesión con Google.";
+  if (err.code === "auth/admin-restricted-operation" || err.code === "auth/operation-not-allowed") return adminView ? "El chat sin cuenta todavía no está activado (Firebase → Authentication → Método de acceso → Anónimo). Mientras, inicia sesión con Google." : "El chat sin cuenta no está disponible ahora. Inicia sesión con Google (es gratis) para seguir.";
   if (err.code === "auth/network-request-failed") return "No hay conexión. Revisa tu internet e inténtalo otra vez.";
   if (err.code === "functions/resource-exhausted") {
     if (d.kind === "user_limit") return `Alcanzaste el límite de mensajes de tu plan.${when}`;
@@ -465,9 +469,9 @@ export function explainError(e: unknown): string {
     return `${err.message ?? "Se alcanzó un límite temporal."}${when}`;
   }
   if (err.code === "functions/unauthenticated") return "Inicia sesión para continuar.";
-  if (err.code === "functions/permission-denied" || err.code === "functions/failed-precondition" || err.code === "functions/invalid-argument" || err.code === "functions/unavailable") return err.message ?? "No se pudo completar la acción.";
+  if (err.code === "functions/permission-denied" || err.code === "functions/failed-precondition" || err.code === "functions/invalid-argument" || err.code === "functions/unavailable") return friendly(err.message, "No se pudo completar ahora. Inténtalo otra vez en un momento.");
   if (err.code === "functions/not-found" || err.code === "functions/internal") return err.code === "functions/not-found" ? (err.message ?? "No encontrado.") : "Ocurrió un error interno. Inténtalo de nuevo.";
-  return err.message ?? "Ocurrió un error inesperado.";
+  return friendly(err.message, "Algo no salió bien. Inténtalo otra vez en un momento.");
 }
 
 // ── Mon Pics: modelos (normal + respaldos) ──
