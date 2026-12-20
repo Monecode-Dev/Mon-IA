@@ -15,7 +15,7 @@ describe("Mon IA Agente: guía y código", () => {
       expect(plan.code).toContain("void setup()");
       expect(plan.code).toContain("void loop()");
       expect(plan.code).toContain("const unsigned long CHECK_EVERY_MS = 300000UL;");
-      expect(plan.code).toContain(`const uint8_t PIN_LED = ${b.pins.led};`);
+      expect(plan.code).toContain(`const uint8_t PIN_MON_LED = ${b.pins.led};`);
     }
   });
   it("las placas con WiFi llevan la clave y llaman a Mon IA; la de USB usa el Puente USB", () => {

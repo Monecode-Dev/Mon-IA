@@ -165,7 +165,7 @@ function librariesFor(b: AgentBoard, parts: PartId[]): AgentPlan["libraries"] {
 function warningsFor(b: AgentBoard, parts: PartId[], unsupported: PartId[]): string[] {
   const w: string[] = [];
   if (unsupported.includes("ultrasonico")) w.push("La NodeMCU ESP8266 no tiene pines libres para el sensor de distancia; lo dejé fuera. Usa un ESP32 si lo necesitas.");
-  if (b.id === "usb" && parts.includes("oled")) w.push("La pantalla OLED usa la mitad de la memoria de un Arduino UNO o Nano. Si la placa se reinicia o no muestra nada, cambia a la pantalla LCD o usa un Mega.");
+  if (b.id === "usb" && parts.includes("oled")) w.push("Con un Arduino UNO o Nano no alcanza la memoria para la pantalla OLED junto con todo lo demás (la OLED sola usa la mitad). Usa la pantalla LCD, o la OLED con un Arduino Mega.");
   if (b.logic === "3.3 V" && parts.includes("lcd")) w.push("La LCD funciona a 5 V y la placa a 3.3 V. Suele funcionar, pero con ESP32 o ESP8266 es mejor la pantalla OLED.");
   if (parts.includes("rele")) w.push("Muchos módulos de relé se activan al revés (con LOW). Si el relé se enciende cuando debería apagarse, cambia RELE_ACTIVO_EN_BAJO en el código.");
   if (!parts.some(id => ["led", "rele", "servo", "buzzer"].includes(id))) w.push("Sin LED, relé, servo ni zumbador, tu agente solo puede responder con texto. Agrega una pieza de acción para que haga cosas.");
@@ -254,21 +254,21 @@ function agentCode(cfg: AgentConfig, b: AgentBoard, parts: PartId[], actionsSpec
   // Pines
   add("// ───── Pines ─────");
   const pin = (n: string, v: string) => add(`const uint8_t ${n} = ${v};`);
-  if (has("boton")) pin("PIN_BOTON", P.boton);
-  if (has("led")) pin("PIN_LED", P.led);
-  if (has("rele")) { pin("PIN_RELE", P.rele); add("const bool RELE_ACTIVO_EN_BAJO = true;  // cambia a false si tu relé se enciende con HIGH"); }
-  if (has("servo")) pin("PIN_SERVO", P.servo);
-  if (has("buzzer")) pin("PIN_BUZZER", P.buzzer);
-  if (has("dht11")) pin("PIN_DHT", P.dht);
-  if (has("ldr")) pin("PIN_LDR", P.ldr);
-  if (has("ultrasonico")) { pin("PIN_TRIG", P.trig); pin("PIN_ECHO", P.echo); }
+  if (has("boton")) pin("PIN_MON_BOTON", P.boton);
+  if (has("led")) pin("PIN_MON_LED", P.led);
+  if (has("rele")) { pin("PIN_MON_RELE", P.rele); add("const bool RELE_ACTIVO_EN_BAJO = true;  // cambia a false si tu relé se enciende con HIGH"); }
+  if (has("servo")) pin("PIN_MON_SERVO", P.servo);
+  if (has("buzzer")) pin("PIN_MON_BUZZER", P.buzzer);
+  if (has("dht11")) pin("PIN_MON_DHT", P.dht);
+  if (has("ldr")) pin("PIN_MON_LDR", P.ldr);
+  if (has("ultrasonico")) { pin("PIN_MON_TRIG", P.trig); pin("PIN_MON_ECHO", P.echo); }
   add("");
 
   // Objetos
   if (has("oled")) add("Adafruit_SSD1306 display(128, 64, &Wire, -1);");
   if (has("lcd")) add("LiquidCrystal_I2C lcd(0x27, 16, 2);  // si no se ve nada, prueba 0x3F");
   if (has("servo")) add("Servo servo;");
-  if (has("dht11")) add("DHT dht(PIN_DHT, DHT11);");
+  if (has("dht11")) add("DHT dht(PIN_MON_DHT, DHT11);");
   add("int estadoLuz = 0, estadoRele = 0, anguloServo = 90;", "unsigned long ultimaRevision = 0;");
   if (has("boton")) add("bool botonAntes = false;");
   add("");
@@ -294,8 +294,8 @@ function agentCode(cfg: AgentConfig, b: AgentBoard, parts: PartId[], actionsSpec
   // Sensores
   add("// Lecturas de los sensores en texto, para que Mon IA las entienda.");
   if (has("ultrasonico")) add(
-    "long distanciaCm() {", "  digitalWrite(PIN_TRIG, LOW);", "  delayMicroseconds(2);", "  digitalWrite(PIN_TRIG, HIGH);", "  delayMicroseconds(10);", "  digitalWrite(PIN_TRIG, LOW);",
-    "  unsigned long d = pulseIn(PIN_ECHO, HIGH, 30000UL);", "  return d == 0 ? -1 : (long)(d / 58);", "}", ""
+    "long distanciaCm() {", "  digitalWrite(PIN_MON_TRIG, LOW);", "  delayMicroseconds(2);", "  digitalWrite(PIN_MON_TRIG, HIGH);", "  delayMicroseconds(10);", "  digitalWrite(PIN_MON_TRIG, LOW);",
+    "  unsigned long d = pulseIn(PIN_MON_ECHO, HIGH, 30000UL);", "  return d == 0 ? -1 : (long)(d / 58);", "}", ""
   );
   add("String readSensors() {", "  String s;");
   if (has("dht11")) add(
@@ -303,9 +303,9 @@ function agentCode(cfg: AgentConfig, b: AgentBoard, parts: PartId[], actionsSpec
     "  if (isnan(t) || isnan(h)) s += F(\"temperatura=sin dato; \");",
     "  else { s += F(\"temperatura=\"); s += String(t, 1); s += F(\" C; humedad=\"); s += String(h, 0); s += F(\" %; \"); }"
   );
-  if (has("ldr")) add(`  s += F("luz="); s += String(analogRead(PIN_LDR)); s += F(" de ${b.adcMax} (mas alto = mas luz); ");`);
+  if (has("ldr")) add(`  s += F("luz="); s += String(analogRead(PIN_MON_LDR)); s += F(" de ${b.adcMax} (mas alto = mas luz); ");`);
   if (has("ultrasonico")) add("  long d = distanciaCm();", "  if (d < 0) s += F(\"distancia=nada cerca; \");", "  else { s += F(\"distancia=\"); s += String(d); s += F(\" cm; \"); }");
-  if (has("boton")) add("  s += F(\"boton=\"); s += (digitalRead(PIN_BOTON) == LOW) ? F(\"presionado; \") : F(\"suelto; \");");
+  if (has("boton")) add("  s += F(\"boton=\"); s += (digitalRead(PIN_MON_BOTON) == LOW) ? F(\"presionado; \") : F(\"suelto; \");");
   if (has("led")) add("  s += F(\"led=\"); s += estadoLuz ? F(\"encendido; \") : F(\"apagado; \");");
   if (has("rele")) add("  s += F(\"rele=\"); s += estadoRele ? F(\"encendido; \") : F(\"apagado; \");");
   if (has("servo")) add("  s += F(\"servo=\"); s += String(anguloServo); s += F(\" grados; \");");
@@ -313,10 +313,10 @@ function agentCode(cfg: AgentConfig, b: AgentBoard, parts: PartId[], actionsSpec
 
   // Acciones
   add("// Acciones que Mon IA puede pedir. Solo existen las que están aquí.", "void doAction(const String& name, long v) {");
-  if (has("led")) add("  if (name == \"luz\") { estadoLuz = v ? 1 : 0; digitalWrite(PIN_LED, estadoLuz ? HIGH : LOW); }");
-  if (has("rele")) add("  if (name == \"rele\") { estadoRele = v ? 1 : 0; digitalWrite(PIN_RELE, (estadoRele != 0) != RELE_ACTIVO_EN_BAJO ? HIGH : LOW); }");
+  if (has("led")) add("  if (name == \"luz\") { estadoLuz = v ? 1 : 0; digitalWrite(PIN_MON_LED, estadoLuz ? HIGH : LOW); }");
+  if (has("rele")) add("  if (name == \"rele\") { estadoRele = v ? 1 : 0; digitalWrite(PIN_MON_RELE, (estadoRele != 0) != RELE_ACTIVO_EN_BAJO ? HIGH : LOW); }");
   if (has("servo")) add("  if (name == \"servo\") { anguloServo = (int)constrain(v, 0L, 180L); servo.write(anguloServo); }");
-  if (has("buzzer")) add("  if (name == \"pitido\") { digitalWrite(PIN_BUZZER, HIGH); delay((unsigned long)constrain(v, 50L, 2000L)); digitalWrite(PIN_BUZZER, LOW); }");
+  if (has("buzzer")) add("  if (name == \"pitido\") { digitalWrite(PIN_MON_BUZZER, HIGH); delay((unsigned long)constrain(v, 50L, 2000L)); digitalWrite(PIN_MON_BUZZER, LOW); }");
   add("  Serial.print(F(\"Accion: \"));", "  Serial.print(name);", "  Serial.print(' ');", "  Serial.println(v);", "}", "");
 
   // Comandos sin conexión
@@ -518,12 +518,12 @@ function agentCode(cfg: AgentConfig, b: AgentBoard, parts: PartId[], actionsSpec
     "  Serial.setTimeout(1000);",
     "  delay(300);"
   );
-  if (has("boton")) add("  pinMode(PIN_BOTON, INPUT_PULLUP);");
-  if (has("led")) add("  pinMode(PIN_LED, OUTPUT);", "  digitalWrite(PIN_LED, LOW);");
-  if (has("rele")) add("  pinMode(PIN_RELE, OUTPUT);", "  digitalWrite(PIN_RELE, RELE_ACTIVO_EN_BAJO ? HIGH : LOW);  // empieza apagado");
-  if (has("buzzer")) add("  pinMode(PIN_BUZZER, OUTPUT);", "  digitalWrite(PIN_BUZZER, LOW);");
-  if (has("servo")) add("  servo.attach(PIN_SERVO);", "  servo.write(anguloServo);");
-  if (has("ultrasonico")) add("  pinMode(PIN_TRIG, OUTPUT);", "  pinMode(PIN_ECHO, INPUT);");
+  if (has("boton")) add("  pinMode(PIN_MON_BOTON, INPUT_PULLUP);");
+  if (has("led")) add("  pinMode(PIN_MON_LED, OUTPUT);", "  digitalWrite(PIN_MON_LED, LOW);");
+  if (has("rele")) add("  pinMode(PIN_MON_RELE, OUTPUT);", "  digitalWrite(PIN_MON_RELE, RELE_ACTIVO_EN_BAJO ? HIGH : LOW);  // empieza apagado");
+  if (has("buzzer")) add("  pinMode(PIN_MON_BUZZER, OUTPUT);", "  digitalWrite(PIN_MON_BUZZER, LOW);");
+  if (has("servo")) add("  servo.attach(PIN_MON_SERVO);", "  servo.write(anguloServo);");
+  if (has("ultrasonico")) add("  pinMode(PIN_MON_TRIG, OUTPUT);", "  pinMode(PIN_MON_ECHO, INPUT);");
   if (has("dht11")) add("  dht.begin();");
   if (has("oled") || has("lcd")) add(b.id === "esp32" ? `  Wire.begin(${P.sda}, ${P.scl});` : b.id === "esp8266" ? `  Wire.begin(${P.sda}, ${P.scl});` : "  Wire.begin();");
   if (has("oled")) add("  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) Serial.println(F(\"No encontre la pantalla OLED (revisa SDA, SCL y la direccion 0x3C).\"));");
@@ -543,8 +543,8 @@ function agentCode(cfg: AgentConfig, b: AgentBoard, parts: PartId[], actionsSpec
   );
   if (has("boton")) add(
     "  // 2) El botón avisa a Mon IA.",
-    "  bool boton = digitalRead(PIN_BOTON) == LOW;",
-    "  if (boton && !botonAntes) { delay(30); if (digitalRead(PIN_BOTON) == LOW) ask(\"Presionaron el boton.\"); }",
+    "  bool boton = digitalRead(PIN_MON_BOTON) == LOW;",
+    "  if (boton && !botonAntes) { delay(30); if (digitalRead(PIN_MON_BOTON) == LOW) ask(\"Presionaron el boton.\"); }",
     "  botonAntes = boton;"
   );
   add(
