@@ -588,6 +588,42 @@ button.ghost{border-radius:9px}
 .arduino-ai-answer { margin-top:12px; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
 .arduino-ai-answer pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:420px; overflow:auto; margin:0 0 10px; }
 .arduino-output { white-space:pre-wrap; overflow-wrap:anywhere; max-height:300px; overflow:auto; padding:12px; border-radius:10px; background:#080d1b; color:#b8d7ff; font:12px/1.5 ui-monospace,Consolas,monospace; }
+/* Arduino: secciones Programar, Mon IA Agente y Taller */
+.arduino-sections{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0 16px}
+.arduino-sections button{display:flex;align-items:center;gap:9px;min-width:0;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--muted);cursor:pointer;text-align:left}
+.arduino-sections button span{display:grid;min-width:0}.arduino-sections button b{color:var(--text);font-size:14px;overflow-wrap:anywhere}.arduino-sections button small{font-size:11.5px;color:var(--muted)}
+.arduino-sections button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--panel));color:var(--accent)}
+.arduino-explain ul{margin:6px 0 0;padding-left:20px;display:grid;gap:7px;font-size:13.5px}
+.arduino-cards,.arduino-parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.arduino-card,.arduino-part{display:flex;gap:9px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);cursor:pointer;position:relative}
+.arduino-card input,.arduino-part input{margin-top:3px;flex:none}.arduino-card span,.arduino-part span{display:grid;gap:3px;min-width:0}.arduino-card small,.arduino-part small{font-size:12px}
+.arduino-card.on,.arduino-part.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
+.arduino-part.off{opacity:.55;cursor:not-allowed}.arduino-part span{padding-right:58px}
+.arduino-kind{position:absolute;top:9px;right:10px;font-style:normal;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--panel-2);color:var(--muted)}
+.arduino-kind.k-accion{color:var(--accent)}.arduino-kind.k-pantalla{color:var(--ok)}
+.arduino-devices{display:grid;gap:8px;margin-bottom:10px}
+.arduino-device{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.arduino-device.on{border-color:var(--accent)}
+.arduino-device .row{gap:8px;align-items:center}.arduino-device p{margin:4px 0 6px}
+.arduino-views{margin:6px 0 12px;max-width:100%}
+.arduino-list{padding-left:20px;display:grid;gap:6px;font-size:13.5px}
+.arduino-wire{padding:8px 0;border-top:1px solid var(--line)}.arduino-wire h3{margin:4px 0;font-size:14.5px}.arduino-wire ul{margin:0;padding-left:20px;display:grid;gap:4px;font-size:13.5px}
+.arduino-action{display:inline-block;margin:2px 6px 2px 0;padding:2px 8px;border-radius:999px;background:var(--panel-2);font-weight:600}
+.arduino-tester{display:grid;gap:6px}.arduino-tester>button{justify-self:start}
+.arduino-bridge{margin-top:14px;padding:12px;border:1px dashed var(--line);border-radius:12px}.arduino-bridge.main{border-style:solid;border-color:var(--accent)}.arduino-bridge h3{margin:0 0 6px;display:flex;gap:7px;align-items:center}
+.arduino-tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.arduino-tool{padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);display:grid;gap:7px;align-content:start}
+.arduino-tool h3{margin:0;font-size:14.5px;display:flex;gap:7px;align-items:center}.arduino-tool .field{display:grid;gap:4px;font-size:12.5px;color:var(--muted)}.arduino-tool p{margin:0}
+.arduino-bands{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.arduino-resistor{display:inline-flex;gap:5px;align-items:center;padding:4px 12px;border-radius:10px;background:#d9c49a;border:1px solid #b59f72}
+.arduino-resistor i{display:block;width:7px;height:22px;border-radius:2px;box-shadow:0 0 0 1px #0003}
+.arduino-checks{list-style:none;padding:0;margin:4px 0 10px;display:grid;gap:6px;font-size:13.5px}.arduino-checks label{display:flex;gap:8px;align-items:flex-start;cursor:pointer}.arduino-checks input{margin-top:3px;flex:none}
+.arduino-lab input:not([type=checkbox]):not([type=radio]),.arduino-lab select,.arduino-lab textarea{max-width:100%}
+@media (max-width:640px){
+  .arduino-sections{gap:6px}.arduino-sections button{flex-direction:column;align-items:flex-start;gap:4px;padding:9px 8px}.arduino-sections button small{display:none}.arduino-sections button b{font-size:13px}
+  .arduino-cards,.arduino-parts,.arduino-tools{grid-template-columns:1fr}
+  .arduino-views button{padding:7px 10px;font-size:12.5px}
+  .arduino-device .row.wrap>*{flex:0 1 auto}
+}
 
 /* Respuestas multimodales e interactivas */
 .md-image{display:block;max-width:min(100%,680px);max-height:520px;object-fit:contain;border-radius:14px;margin:12px 0;border:1px solid var(--line)}

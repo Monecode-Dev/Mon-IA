@@ -56,7 +56,7 @@ function httpError(status: number): ApiError {
 
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
 /** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
-const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research", "browse"]);
+const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research", "browse", "deviceAI"]);
 export async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   const res = await send(`/api/${name}`, { method: "POST", headers: await headers(), body: JSON.stringify({ data }), signal });
@@ -79,6 +79,9 @@ export type MediaKind = "video" | "music";
 export type PubKind = "app" | "video" | "pic" | "music";
 export type SiteTool = "chat" | "code" | "pics";
 export type SiteDisplay = "bubble" | "inline";
+export type DeviceBoard = "esp32" | "esp8266" | "unor4wifi" | "usb";
+export interface DeviceAi { id: string; name: string; board: DeviceBoard; paused: boolean; dailyCap: number; keyEnd: string; createdAtMs: number; lastUsedMs: number; usedToday: number }
+export interface DeviceReply { text: string; actions: { name: string; value: number }[] }
 /** Una página web con Mon IA («IA en tu página web»). La clave solo llega cuando el administrador la aprueba. */
 export interface SiteAi { id: string; domain: string; name: string; tools: SiteTool[]; toolLabels: string[]; status: "pending" | "approved" | "rejected" | "revoked"; paused: boolean; display: SiteDisplay; dailyCap: number; note: string; reviewNote: string; createdAtMs: number; key: string; usedToday: number; owner?: string; ownerName?: string; ownerEmail?: string }
 export type AppCategory = "juego" | "app" | "web";
@@ -164,6 +167,10 @@ export const call = {
   removePublication: (kind: PubKind, id: string) => post<{ ok: true }>("removePublication", { kind, id }),
   adminSetPubHidden: (kind: PubKind, id: string, hidden: boolean) => post<{ ok: true }>("adminSetPubHidden", { kind, id, hidden }),
   mySiteAi: () => post<{ sites: SiteAi[] }>("mySiteAi", {}),
+  deviceAiCreate: (name: string, board: DeviceBoard) => post<{ id: string; key: string }>("deviceAiCreate", { name, board }),
+  myDeviceAi: () => post<{ devices: DeviceAi[] }>("myDeviceAi", {}),
+  deviceAiUpdate: (id: string, action: "pause" | "resume" | "delete" | "rotate" | "forget" | "settings", extra?: { name?: string; dailyCap?: number }) => post<{ ok: true; key?: string }>("deviceAiUpdate", { id, action, ...(extra ?? {}) }),
+  deviceAI: (req: { id: string; text: string; sensors?: string; goal?: string; actions?: string; max?: number; ascii?: boolean }, signal?: AbortSignal) => post<DeviceReply>("deviceAI", req, signal),
   siteAiRequest: (d: { domain: string; name: string; tools: SiteTool[]; display: SiteDisplay; dailyCap: number; note: string }) => post<{ id: string }>("siteAiRequest", d),
   siteAiUpdate: (id: string, action: "pause" | "resume" | "delete" | "rotate" | "settings", extra?: { tools?: SiteTool[]; display?: SiteDisplay; dailyCap?: number }) => post<{ ok: true; key?: string }>("siteAiUpdate", { id, action, ...(extra ?? {}) }),
   adminSiteAi: () => post<{ sites: SiteAi[] }>("adminSiteAi", {}),

@@ -49,6 +49,8 @@ typedef uint8_t byte; typedef bool boolean; typedef uint16_t word;
 #define F(x) (x)
 #define PSTR(x) (x)
 #define PROGMEM
+#define pgm_read_byte(p) (*(const unsigned char*)(p))
+using std::isnan; using std::isinf;
 #define sq(x) ((x)*(x))
 #define bitRead(v, b) (((v) >> (b)) & 0x01)
 #define bitSet(v, b) ((v) |= (1UL << (b)))
@@ -127,6 +129,7 @@ class String {
   void fromF(double v, int d) { char b[64]; std::snprintf(b, sizeof b, "%.*f", d, v); s = b; }
   unsigned length() const { return (unsigned)s.size(); }
   bool isEmpty() const { return s.empty(); }
+  bool reserve(unsigned n) { s.reserve(n); return true; }
   const char* c_str() const { return s.c_str(); }
   char charAt(unsigned i) const { return i < s.size() ? s[i] : 0; }
   char operator[](unsigned i) const { return charAt(i); }

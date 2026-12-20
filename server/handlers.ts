@@ -44,6 +44,7 @@ import { fitForModel, maskArea } from "./imageResize.js";
 import { directionNote, hasOwnStyle, pickLook, rememberLook, videoLength, type VideoLength } from "./videoDirection.js";
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
+import { DEVICE_MAX_GOAL, DEVICE_MAX_SENSORS, DEVICE_MAX_TEXT, MAX_DEVICES_PER_USER, cleanDeviceText, devicePrompt, deviceUserMessage, isDeviceBoard, isDeviceKey, nextDeviceMemory, normalizeDeviceCap, normalizeDeviceName, normalizeReplyLength, parseActionSpec, parseDeviceReply } from "./deviceai.js";
 import { MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { COSTLY, FEATURE_IDS, FEATURE_LABEL, canUse, featureMessage, normalizeFeatures, type FeatureId, type FeaturesConfig } from "./features.js";
 import { MEMORY_MAX_ITEMS, applyMemoryTags, cleanMemText, memoryAllowed, memoryContext, newMemId, normalizeMemory, stripMemoryTags, type MemoryChanges, type MemoryState } from "./memory.js";
@@ -4215,6 +4216,150 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
     await Promise.all([refundUserMessage(owner, nowMs, usageUid), refundSlot()]).catch(() => undefined);
     console.error("siteAI", e instanceof Error ? e.message : e);
     throw new HttpsError("unavailable", "El asistente no pudo responder ahora. Inténtalo de nuevo en un momento.");
+  }
+});
+
+// ───────────────────────── Mon IA en Arduino ─────────────────────────
+// Una placa con WiFi (o un Arduino por USB a través del Puente USB de la página) le pregunta a Mon IA con una clave
+// de dispositivo. Se guarda solo la huella de la clave. Cada respuesta se cobra del plan de quien creó el dispositivo.
+const newDeviceKey = () => `mond_${randomBytes(24).toString("base64url")}`;
+const deviceKeyHash = (key: string) => createHash("sha256").update(`mon-device:${key}`).digest("hex");
+function deviceOut(id: string, d: FirebaseFirestore.DocumentData) {
+  return {
+    id, name: String(d.name ?? ""), board: isDeviceBoard(d.board) ? d.board : "esp32", paused: d.paused === true, dailyCap: Number(d.dailyCap) || 0,
+    keyEnd: String(d.keyEnd ?? ""), createdAtMs: tsMs(d.createdAt) ?? 0, lastUsedMs: tsMs(d.lastUsedAt) ?? 0
+  };
+}
+async function deviceUsageToday(id: string, nowMs: number): Promise<number> {
+  return Number((await db.doc(`deviceAiUsage/${id}_d${dayKey(nowMs)}`).get()).data()?.calls ?? 0);
+}
+
+export const deviceAiCreate = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión con Google para conectar una placa a Mon IA.", { kind: "login_required" });
+  const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const mine = await db.collection("aiDevices").where("owner", "==", uid).limit(20).get();
+  if (mine.size >= MAX_DEVICES_PER_USER) throw new HttpsError("resource-exhausted", `Puedes tener hasta ${MAX_DEVICES_PER_USER} placas conectadas. Borra una que ya no uses.`);
+  const limits = (await loadPlanLimits())[userPlanOf(u, Date.now())];
+  const key = newDeviceKey();
+  const ref = await db.collection("aiDevices").add({
+    owner: uid, name: normalizeDeviceName(request.data?.name), board: isDeviceBoard(request.data?.board) ? request.data.board : "esp32",
+    dailyCap: normalizeDeviceCap(request.data?.dailyCap, limits.messagesPerDay), paused: false,
+    keyHash: deviceKeyHash(key), keyEnd: key.slice(-4), memory: [], createdAt: FieldValue.serverTimestamp()
+  });
+  return { id: ref.id, key };
+});
+
+export const myDeviceAi = onCall(async request => {
+  const uid = requireAuth(request);
+  const snap = await db.collection("aiDevices").where("owner", "==", uid).limit(20).get();
+  const nowMs = Date.now();
+  const devices = await Promise.all(snap.docs.map(async d => ({ ...deviceOut(d.id, d.data()), usedToday: await deviceUsageToday(d.id, nowMs) })));
+  return { devices: devices.sort((a, b) => b.createdAtMs - a.createdAtMs) };
+});
+
+export const deviceAiUpdate = onCall(async request => {
+  const uid = requireAuth(request);
+  const id = str(request.data?.id, 40); const action = request.data?.action;
+  const ref = db.doc(`aiDevices/${id}`); const snap = id ? await ref.get() : null;
+  if (!snap?.exists || snap.get("owner") !== uid) throw new HttpsError("not-found", "No encontramos esa placa.");
+  deviceCache.delete(String(snap.get("keyHash") ?? ""));
+  if (action === "delete") { await ref.delete(); return { ok: true }; }
+  if (action === "pause" || action === "resume") { await ref.update({ paused: action === "pause" }); return { ok: true }; }
+  if (action === "forget") { await ref.update({ memory: [] }); return { ok: true }; }
+  if (action === "rotate") { const key = newDeviceKey(); await ref.update({ keyHash: deviceKeyHash(key), keyEnd: key.slice(-4) }); return { ok: true, key }; }
+  if (action === "settings") {
+    const u = (await db.doc(`users/${uid}`).get()).data() ?? {};
+    const limits = (await loadPlanLimits())[userPlanOf(u, Date.now())];
+    await ref.update({ name: normalizeDeviceName(request.data?.name), dailyCap: normalizeDeviceCap(request.data?.dailyCap, limits.messagesPerDay) });
+    return { ok: true };
+  }
+  throw new HttpsError("invalid-argument", "Acción no válida.");
+});
+
+const deviceCache = new Map<string, { atMs: number; device: { id: string; data: FirebaseFirestore.DocumentData } | null }>();
+async function deviceByKey(key: string) {
+  if (!isDeviceKey(key)) return null;
+  const hash = deviceKeyHash(key);
+  const hit = deviceCache.get(hash);
+  if (hit && Date.now() - hit.atMs < 30_000) return hit.device;
+  const snap = await db.collection("aiDevices").where("keyHash", "==", hash).limit(1).get();
+  const device = snap.empty ? null : { id: snap.docs[0].id, data: snap.docs[0].data() };
+  const nowMs = Date.now();
+  for (const [k, v] of deviceCache) if (nowMs - v.atMs >= 30_000) deviceCache.delete(k);
+  if (!deviceCache.has(hash) && deviceCache.size >= 500) deviceCache.delete(deviceCache.keys().next().value!);
+  deviceCache.set(hash, { atMs: nowMs, device });
+  return device;
+}
+/** La placa llega con su clave; el Puente USB y el botón «Probar» de la página llegan con la sesión del dueño y el id. */
+async function deviceForRequest(request: CallableRequest) {
+  const id = str(request.data?.id, 40);
+  if (id && request.auth) {
+    const snap = await db.doc(`aiDevices/${id}`).get();
+    if (snap.exists && snap.get("owner") === request.auth.uid) return { id: snap.id, data: snap.data() ?? {} };
+    throw new HttpsError("not-found", "No encontramos esa placa.");
+  }
+  const device = await deviceByKey(str(request.data?.key, 80));
+  if (!device) throw new HttpsError("permission-denied", "Clave de placa no válida. Crea una clave nueva en Mon IA, apartado Arduino, Mon IA Agente.", { kind: "device_key" });
+  return device;
+}
+async function reserveDeviceAi(id: string, cap: number, nowMs: number): Promise<boolean> {
+  const ref = db.doc(`deviceAiUsage/${id}_d${dayKey(nowMs)}`);
+  return db.runTransaction(async tx => {
+    const a = await tx.get(ref);
+    if (Number(a.data()?.calls ?? 0) >= cap) return false;
+    tx.set(ref, { deviceId: id, day: dayKey(nowMs), calls: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return true;
+  });
+}
+
+export const deviceAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async request => {
+  const cfg = await appConfig();
+  if (cfg.maintenance.active) throw new HttpsError("unavailable", "Mon IA está en mantenimiento. Vuelve en un rato.", { kind: "maintenance" });
+  const device = await deviceForRequest(request);
+  if (device.data.paused === true) throw new HttpsError("failed-precondition", "Esta placa está en pausa. Reactívala en Mon IA, apartado Arduino.", { kind: "device_paused" });
+  const text = cleanDeviceText(request.data?.text, DEVICE_MAX_TEXT);
+  const sensors = cleanDeviceText(request.data?.sensors, DEVICE_MAX_SENSORS);
+  if (!text && !sensors) throw new HttpsError("invalid-argument", "La placa no mandó texto ni sensores.");
+  const goal = cleanDeviceText(request.data?.goal, DEVICE_MAX_GOAL);
+  const actions = parseActionSpec(request.data?.actions);
+  const maxChars = normalizeReplyLength(request.data?.max);
+  const ascii = request.data?.ascii === true || request.data?.ascii === 1 || request.data?.ascii === "1";
+  const nowMs = Date.now(); const owner = String(device.data.owner);
+  const u = (await db.doc(`users/${owner}`).get()).data() ?? {};
+  if (u.suspended === true) throw new HttpsError("permission-denied", "Esta placa no está activa.", { kind: "device_off" });
+  const plan = userPlanOf(u, nowMs);
+  const usageUid = familyUsageUid(owner, u, nowMs);
+  const access = resolveAccess({ isAdmin: await isAdminUid(owner), unlimitedFlag: u.unlimited === true, plan, planLimits: (await loadPlanLimits())[plan] });
+  if (!(await reserveDeviceAi(device.id, normalizeDeviceCap(device.data.dailyCap, access.limits.messagesPerDay), nowMs)))
+    throw new HttpsError("resource-exhausted", "Esta placa ya usó todas sus respuestas de hoy. Sube el tope en Mon IA o vuelve mañana.", { kind: "device_limit" });
+  const refundSlot = () => db.doc(`deviceAiUsage/${device.id}_d${dayKey(nowMs)}`).set({ calls: FieldValue.increment(-1) }, { merge: true }).catch(() => undefined);
+  const reserved = await reserveUserMessage(owner, access.limits, nowMs, access.unlimited, usageUid);
+  if (!reserved.ok) { await refundSlot(); throw new HttpsError("resource-exhausted", "Tu plan de Mon IA ya usó sus mensajes de hoy.", { kind: "device_owner_limit" }); }
+  const planModels = modelsForPlan(access.plan).filter(m => isAppAiModel(m, modelsForPlan(access.plan)));
+  const model = planModels.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : planModels[0] ?? DEFAULT_MODEL;
+  const userMsg = deviceUserMessage(text, sensors);
+  const memory = nextDeviceMemory(device.data.memory, "", "").filter(m => m.u);
+  try {
+    const r = await runRoutes({
+      model, maxTokens: 500,
+      messages: [
+        { role: "system", content: devicePrompt({ name: String(device.data.name ?? ""), goal, actions, maxChars }) },
+        ...memory.flatMap(m => [{ role: "user" as const, content: m.u }, { role: "assistant" as const, content: m.a }]),
+        { role: "user", content: userMsg }
+      ],
+      fallbackModels: planModels, temperature: CHAT_TEMPERATURE
+    });
+    const reply = parseDeviceReply(stripForeignScript(r.answer), actions, maxChars, ascii);
+    const said = [reply.text, ...reply.actions.map(a => `@${a.name} ${a.value}`)].join("\n");
+    await db.doc(`aiDevices/${device.id}`).update({ memory: nextDeviceMemory(device.data.memory, userMsg, said), lastUsedAt: FieldValue.serverTimestamp() }).catch(() => undefined);
+    deviceCache.delete(String(device.data.keyHash ?? ""));
+    return reply;
+  } catch (e) {
+    await Promise.all([refundUserMessage(owner, nowMs, usageUid), refundSlot()]).catch(() => undefined);
+    console.error("deviceAI", e instanceof Error ? e.message : e);
+    throw new HttpsError("unavailable", "Mon IA no pudo responder ahora. Inténtalo de nuevo en un momento.");
   }
 });
 
