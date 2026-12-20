@@ -1752,7 +1752,7 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
 .vault .row .primary,.vault .row .ghost{display:inline-flex;align-items:center;gap:6px}
 @media (max-width:600px){.modal.vault{max-height:100dvh;height:100dvh;border-radius:0;border:0}.vault .row>button{flex:1;justify-content:center;min-height:44px}}
 /* ===== Barra para escribir: compacta y moderna (16 dic) ===== */
-.composer .composer-bar{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-width:0}
+.composer:not(.pics-composer) .composer-bar{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-width:0}
 .composer .cb-left{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;flex-wrap:wrap}
 .composer .cb-right{display:flex;align-items:center;gap:4px;flex:0 0 auto;margin-left:auto}
 .composer .mobile-only{display:none}
@@ -1765,8 +1765,8 @@ p.bad,span.bad,li.bad,small.bad{color:var(--err)}
   .composer .mobile-only{display:block}
   .composer{padding:4px 6px 6px!important;border-radius:22px!important;gap:0!important}
   .composer textarea{min-height:0!important;padding:10px 10px 4px!important;line-height:1.4!important;max-height:30vh!important}
-  .composer .composer-bar{display:flex!important;flex-wrap:nowrap!important;gap:4px!important;row-gap:0!important}
-  .composer .composer-bar::after{display:none!important;content:none!important}
+  .composer:not(.pics-composer) .composer-bar{display:flex!important;flex-wrap:nowrap!important;gap:4px!important;row-gap:0!important}
+  .composer:not(.pics-composer) .composer-bar::after{display:none!important;content:none!important}
   .composer .cb-left{flex-wrap:nowrap;gap:2px}
   .composer .cb-right{gap:2px}
   .composer .tool{width:34px!important;height:34px!important;border:0!important;background:transparent}
@@ -2119,6 +2119,7 @@ body:has(.voice-mode) .mod-dock,body:has(.voice-mode) .mod-panel{display:none}
 /* Respaldo de estilo para controles que ninguna regla vistió (sin especificidad: cualquier estilo propio manda). */
 :where(select){background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:7px 10px;max-width:100%}
 :where(input:not([type]),input[type=text],input[type=number],input[type=search],input[type=email],input[type=url],input[type=tel],textarea){background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:9px;max-width:100%}
+:where(.panel) textarea{width:100%}
 :where(button:not([class])){background:color-mix(in srgb,var(--text) 6%,transparent);border:1px solid var(--line);border-radius:9px;padding:6px 10px;cursor:pointer}
 /* Mon Pics en el teléfono: «Editar una foto» y «Personaje de referencia» lado a lado en una línea cada uno, y «Crear» abajo a todo el ancho (antes se salía por la derecha). */
 @media(max-width:600px){
@@ -2126,4 +2127,5 @@ body:has(.voice-mode) .mod-dock,body:has(.voice-mode) .mod-panel{display:none}
   .pics-composer .composer-bar>button.ghost{flex:0 0 auto}
   .pics-composer .composer-bar>button.secondary{background:var(--panel);border-color:var(--line2);padding:10px 8px;font-size:12.5px}
   .pics-composer .composer-bar>button.primary{flex:1 1 100%;padding:12px}
+  .pics-composer .composer-bar::after{display:none}
 }
