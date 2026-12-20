@@ -6,8 +6,8 @@
 import { FIRST_TOKEN_TIMEOUT_MS } from "./adapters.js";
 
 /** Espera hasta la primera palabra en un mensaje rápido (el primer modelo y los siguientes). Nunca más que la espera normal. */
-export const QUICK_FIRST_MS = Math.min(8_000, FIRST_TOKEN_TIMEOUT_MS);
-export const QUICK_NEXT_MS = Math.min(6_000, FIRST_TOKEN_TIMEOUT_MS);
+export const QUICK_FIRST_MS = Math.min(5_000, FIRST_TOKEN_TIMEOUT_MS);
+export const QUICK_NEXT_MS = Math.min(5_000, FIRST_TOKEN_TIMEOUT_MS);
 /** Si el modelo está «pensando» ante un saludo, no se le dan 45 s: como mucho esto. */
 export const QUICK_THINKING_MS = Math.min(12_000, FIRST_TOKEN_TIMEOUT_MS * 2);
 /** Marca en la lista de saltados: el modelo no arrancó a tiempo para un saludo (no está saturado). */

@@ -2111,3 +2111,19 @@ body:has(.voice-mode) .mod-dock,body:has(.voice-mode) .mod-panel{display:none}
 @media(max-width:520px){.mirror-fields{grid-template-columns:minmax(0,1fr)}.mirror-clip{width:124px}.mirror-time{min-width:0}.mirror-bar>select{flex:1 1 100%}.mirror-head h1{font-size:22px}.mirror-logo{width:42px;height:42px;border-radius:12px}}
 .mirror-quick{display:flex;flex-wrap:wrap;gap:6px}.mirror-quick .chip{padding:6px 11px;font-size:12px}
 .mirror-steps{margin:2px 0 6px;padding-left:20px;font-size:13px;text-align:left;opacity:.85;display:flex;flex-direction:column;gap:2px}
+
+/* ───── Teléfono y controles: nada con la apariencia de HTML sin estilos ni fuera del borde ───── */
+/* Casillas y opciones: «.panel input» les daba ancho 100 % y relleno, y quedaban en medio con el texto aplastado a la derecha. */
+:where(.panel,.modal,.field) input:is([type=checkbox],[type=radio]){width:auto;min-width:0;padding:0;border:revert;background:revert;flex:none}
+:where(input[type=checkbox],input[type=radio]){accent-color:var(--accent);width:16px;height:16px;flex:none}
+/* Respaldo de estilo para controles que ninguna regla vistió (sin especificidad: cualquier estilo propio manda). */
+:where(select){background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:7px 10px;max-width:100%}
+:where(input:not([type]),input[type=text],input[type=number],input[type=search],input[type=email],input[type=url],input[type=tel],textarea){background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:9px;max-width:100%}
+:where(button:not([class])){background:color-mix(in srgb,var(--text) 6%,transparent);border:1px solid var(--line);border-radius:9px;padding:6px 10px;cursor:pointer}
+/* Mon Pics en el teléfono: «Editar una foto» y «Personaje de referencia» lado a lado en una línea cada uno, y «Crear» abajo a todo el ancho (antes se salía por la derecha). */
+@media(max-width:600px){
+  .pics-composer .composer-bar>button{flex:1 1 40%;min-width:0;line-height:1.2;text-align:center}
+  .pics-composer .composer-bar>button.ghost{flex:0 0 auto}
+  .pics-composer .composer-bar>button.secondary{background:var(--panel);border-color:var(--line2);padding:10px 8px;font-size:12.5px}
+  .pics-composer .composer-bar>button.primary{flex:1 1 100%;padding:12px}
+}
