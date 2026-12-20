@@ -403,7 +403,7 @@ export default function App() {
     <main className={`main on-${tab}`}>
       <header className="topbar">
         <button className="ghost menu-btn" onClick={() => setDrawer(true)} aria-label="Abrir menú"><Menu size={20}/></button>
-        <div className="top-title"><span className={`status-dot${online ? "" : " off"}`}/> <b className="pixel top-brand">Mon IA</b> <span className="muted top-tab"><span className="top-sep">/ </span>{TITLES[tab]}</span></div>
+        <div className="top-title"><span className={`status-dot${online ? "" : " off"}`}/> <b className="pixel top-brand">Mon IA</b> <span className="muted top-tab"><span className="top-sep">/ </span>{tab === "chat" && chatAgent?.id === MON_DUET_ID ? "Mon Duet" : TITLES[tab]}</span></div>
         <div className="top-actions">{!online && <span className="offline"><WifiOff size={14}/> Sin conexión</span>}
           {chats.working.length > 0 && !(tab === "chat" && chats.working.some(c => c.id === chats.activeId)) && <button className="bg-chip" onClick={() => { chats.setActiveId(chats.working[0].id); setTab("chat"); }} title="Mon sigue respondiendo aunque cambies de apartado">
             <span className="spin-dot"/><span className="bg-chip-long">{chats.working.length === 1 ? "1 respuesta en segundo plano" : `${chats.working.length} respuestas en segundo plano`}</span><span className="bg-chip-short" aria-hidden="true">{chats.working.length}</span></button>}

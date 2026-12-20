@@ -268,13 +268,13 @@ export default function MonBoard({ uid, onLogin, onPlans }: { uid: string | null
         <button className="ghost small" onClick={removeSel} aria-label="Borrar la flecha"><Trash2 size={16}/></button>
         <button className="ghost small" onClick={() => setSel(null)} aria-label="Listo"><X size={16}/></button>
       </> : <>
+        <button className="ghost small" onClick={undo} disabled={!past.current.length} aria-label="Deshacer" title="Deshacer (Ctrl+Z)"><Undo2 size={16}/></button>
+        <button className="ghost small" onClick={redo} disabled={!future.current.length} aria-label="Rehacer" title="Rehacer (Ctrl+Y)"><Redo2 size={16}/></button>
+        <span className="tool-sep"/>
         {tools.map(([t, icon, label]) => <button key={t} className={`ghost small tool-btn${tool === t ? " on" : ""}`} onClick={() => { setTool(t); setLinkFrom(null); }} aria-label={label} title={label} aria-pressed={tool === t}>{icon}</button>)}
         <span className="tool-sep"/>
         {tool === "pen" ? INK.map(c => <button key={c} className={`swatch ink${ink === c ? " on" : ""}`} style={{ background: c }} onClick={() => setInk(c)} aria-label="Color del lápiz"/>)
           : COLORS.slice(0, 6).map(c => <button key={c} className={`swatch c-${c}${color === c ? " on" : ""}`} onClick={() => setColor(c)} aria-label={`Color ${COLOR_NAMES[c]} para lo nuevo`} title={COLOR_NAMES[c]}/>)}
-        <span className="tool-sep"/>
-        <button className="ghost small" onClick={undo} disabled={!past.current.length} aria-label="Deshacer" title="Deshacer (Ctrl+Z)"><Undo2 size={16}/></button>
-        <button className="ghost small" onClick={redo} disabled={!future.current.length} aria-label="Rehacer" title="Rehacer (Ctrl+Y)"><Redo2 size={16}/></button>
       </>}
     </div>
     {saveFail && <p className="board-warn tiny">No hay espacio para guardar más en este dispositivo. Borra pizarras viejas o descárgalas como imagen.</p>}
