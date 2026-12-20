@@ -57,7 +57,7 @@ import { parseGameMove } from "./monGames.js";
 import { browseContext, browseLimitFor, checkUrl } from "./browserCore.js";
 import { bestDriver, runBrowser } from "./browserAgent.js";
 import { SECRET_MAX_ITEMS, SecretError, normalizeSecret, parseNewSecret, summarize, tryUnlock } from "./secrets.js";
-import { QUICK_FIRST_MS, QUICK_NEXT_MS, QUICK_SLOW, QUICK_THINKING_MS, isSmallTalk } from "./quick.js";
+import { QUICK_FIRST_MS, QUICK_NEXT_MS, QUICK_SLOW, QUICK_SLOW_MS, QUICK_THINKING_MS, isSmallTalk } from "./quick.js";
 import { normalizeWorkMode, workModeInstruction, cleanProjectMemoryText, projectMemoryTextAllowed, normalizeProjectMemory, PROJECT_MEMORY_MAX_ITEMS, type ProjectMemoryItem, type WorkMode } from "./workMode.js";
 import { SPACES_PER_USER, SPACE_MAX_MEMBERS, SPACE_MSG_MAX, callsMon, fillTemplate, inviteCode, normalizeExtensions, spaceSystem, validCode, type Extension, type SpaceMember } from "./ecosystem.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
@@ -250,11 +250,14 @@ const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${k
 
 /** Pausas de modelos que recuerda este servidor (ver routeMemory.ts). */
 const localPauses = new LocalPauses();
+/** Modelos que hace poco no arrancaron a tiempo ante un saludo: los próximos saludos los saltan (las preguntas normales sí los usan). */
+const quickSlow = new LocalPauses();
 /** Datos del proveedor con caché de 5 s: con mucha gente a la vez, cada mensaje ya no lee el mismo documento varias veces. */
 const PROVIDER_CACHE_MS = Number(process.env.MON_PROVIDER_CACHE_MS ?? 5_000);
 /** Para pruebas: olvida pausas locales y datos de proveedores guardados en memoria. */
 export function resetRouteMemory(): void {
   localPauses.clearAll();
+  quickSlow.clearAll();
   for (const k of [...configCache.keys()]) if (k.startsWith("provider:")) configCache.delete(k);
 }
 async function providerData(id: string): Promise<FirebaseFirestore.DocumentData | null> {
@@ -489,6 +492,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
       if (local.busy) { busy++; retryAtMs = retryAtMs === null ? local.untilMs : Math.min(retryAtMs, local.untilMs); } else broken++;
       continue;
     }
+    if (opts.quick && !lastResort && quickSlow.get(rKey, Date.now())) { skipped.push(`${tag}: ${QUICK_SLOW}`); busy++; paused++; continue; }
     const pData = await providerData(route.providerId);
     if (!pData) { skipped.push(`${tag}: no existe`); broken++; continue; }
     let cfg = toProviderConfig(route.providerId, pData);
@@ -523,6 +527,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
       const status = e instanceof ProviderError ? e.status : 0;
       // Un modelo que no arrancó en los pocos segundos de un saludo no está saturado: solo es lento para eso. No se pausa ni se anota.
       const quickTimeout = !!opts.quick && !started && status === 408;
+      if (quickTimeout) quickSlow.pause(rKey, Date.now() + QUICK_SLOW_MS, true);
       // Todo lo que se anota del fallo va en UNA sola escritura (antes eran hasta tres por modelo fallido).
       const update: Record<string, unknown> = { lastError: { status, modelId: route.modelId, atMs: Date.now(), message: (e instanceof Error ? e.message : "error").slice(0, 200) } };
       if (e instanceof ProviderError && e.cls === "billing") {

@@ -12,6 +12,8 @@ export const QUICK_NEXT_MS = Math.min(6_000, FIRST_TOKEN_TIMEOUT_MS);
 export const QUICK_THINKING_MS = Math.min(12_000, FIRST_TOKEN_TIMEOUT_MS * 2);
 /** Marca en la lista de saltados: el modelo no arrancó a tiempo para un saludo (no está saturado). */
 export const QUICK_SLOW = "lento para un mensaje rápido";
+/** Durante este tiempo, los siguientes saludos en el mismo servidor saltan ese modelo lento. */
+export const QUICK_SLOW_MS = 10 * 60_000;
 
 const PART = new RegExp("^(?:" + [
   "hola+", "holi+s?", "ola+", "holaa+", "buen[oa]s+", "buen[oa]s (?:d[ií]as|tardes|noches)", "buen d[ií]a", "hey+", "hi", "hello", "saludos",

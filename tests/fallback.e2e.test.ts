@@ -168,6 +168,10 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     expect(hits).toEqual([MAIN, BACKUP]);
     const g = (await db.doc("aiProviders/gemini").get()).data()!;
     expect(g.modelCooldowns?.["gemini-3_5-flash-lite"] ?? 0).toBeLessThan(Date.now());
+    // El siguiente saludo ya no espera al lento: va directo al respaldo.
+    const hitsQ = gem(() => new Promise<Response>(() => undefined));
+    expect((await send("gem6t")).model).toBe(BACKUP);
+    expect(hitsQ).toEqual([BACKUP]);
     // Una pregunta normal vuelve a probar primero al principal.
     const hits2 = gem(() => sse("Respuesta del principal"));
     const r2 = await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la fotosíntesis", model: "Mon-6.3-smart" }, "gem6r"), sink) as { model: string };
