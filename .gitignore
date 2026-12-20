@@ -18,3 +18,4 @@ functions/.env.*
 
 # Se genera en cada build (scripts/pack-monchrome.mjs)
 public/downloads/mon-chrome.zip
+tests/.carga-*.json

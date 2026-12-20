@@ -73,6 +73,38 @@ export function busyWaitMs(retryAtMs: number | null | undefined, nowMs: number):
   return Math.max(500, wait + 250);
 }
 
+/**
+ * Fila amable: si todos los modelos están llenos solo por este minuto (mucha gente a la vez), la persona espera
+ * en la fila hasta ~45 s en vez de ver «están al límite». Se suma un poco de azar para que no vuelvan todos juntos.
+ * waitedMs = lo que ya esperó este mensaje; en total nunca más de QUEUE_TOTAL_MS.
+ */
+export const QUEUE_MAX_MS = 45_000;
+export const QUEUE_TOTAL_MS = 75_000;
+export function queueWaitMs(retryAtMs: number | null | undefined, nowMs: number, waitedMs = 0, jitter = Math.random()): number | null {
+  if (typeof retryAtMs !== "number" || !Number.isFinite(retryAtMs)) return null;
+  const wait = Math.max(500, retryAtMs - nowMs + 250) + Math.round(Math.max(0, Math.min(1, jitter)) * 2000);
+  if (retryAtMs - nowMs > QUEUE_MAX_MS || waitedMs + wait > QUEUE_TOTAL_MS) return null;
+  return wait;
+}
+
+/**
+ * Modelos que en una ruta de chat gratis casi siempre fallan: «pro», «preview», «exp», «ultra», «customtools»
+ * (sin cupo gratis o inestables). No se quitan del panel: se dejan al FINAL, para que nadie espere por ellos primero.
+ */
+export const LIKELY_PAID_OR_UNSTABLE = /(^|[\/-])(pro|preview|exp|experimental|ultra)([\/.-]|$)|-customtools/i;
+/** Ordena el plan: primero las rutas normales en el orden del panel; las que casi siempre fallan, al final. */
+export function demoteUnreliable<T extends { route: Route }>(plan: T[]): T[] {
+  const good = plan.filter(p => !LIKELY_PAID_OR_UNSTABLE.test(p.route.modelId));
+  return good.length ? [...good, ...plan.filter(p => LIKELY_PAID_OR_UNSTABLE.test(p.route.modelId))] : plan;
+}
+
+/**
+ * Carrera de respaldo: si el modelo elegido no escribió nada en estos segundos, se le pregunta en paralelo al
+ * siguiente y se queda la respuesta que empiece primero (el otro se cancela). Antes se esperaban hasta 20 s
+ * antes de probar el siguiente. Solo para preguntas normales (los saludos ya cambian rápido).
+ */
+export const HEDGE_MS = Number(process.env.MON_HEDGE_MS) > 0 ? Number(process.env.MON_HEDGE_MS) : 6_000;
+
 /** Clave segura para guardar la pausa de un modelo dentro del documento del proveedor. */
 export function cooldownKey(modelId: string): string {
   return modelId.replace(/[^a-zA-Z0-9-]/g, "_").slice(0, 120);

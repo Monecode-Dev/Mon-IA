@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  busyWaitMs, classifyHttpError, escalatedCooldownMs, currentStreak, STREAK_WINDOW_MS, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
+  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, classifyHttpError, escalatedCooldownMs, currentStreak, STREAK_WINDOW_MS, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
   type ProviderConfig, type Usage
 } from "./router.js";
 import { effectivePlan, hasMonCode, modelsForPlan } from "./plans.js";
@@ -165,5 +165,25 @@ describe("pausa que crece con los fallos seguidos", () => {
     expect(currentStreak({ n: 3, atMs: 1000 }, 1000 + STREAK_WINDOW_MS - 1)).toBe(3);
     expect(currentStreak({ n: 3, atMs: 1000 }, 1000 + STREAK_WINDOW_MS + 1)).toBe(0);
     expect(currentStreak(undefined, 0)).toBe(0); expect(currentStreak({ n: "x" }, 0)).toBe(0);
+  });
+});
+
+describe("fila amable y orden de rutas", () => {
+  const NOW = 1_800_000_000_000;
+  it("espera en la fila si el cupo vuelve pronto (con un poco de azar)", () => {
+    expect(queueWaitMs(NOW + 20_000, NOW, 0, 0)).toBe(20_250);
+    expect(queueWaitMs(NOW + 20_000, NOW, 0, 1)).toBe(22_250);
+  });
+  it("no espera si falta más de 45 s, si ya esperó mucho o si no se sabe cuándo", () => {
+    expect(queueWaitMs(NOW + 50_000, NOW)).toBeNull();
+    expect(queueWaitMs(NOW + 30_000, NOW, 60_000, 0)).toBeNull();
+    expect(queueWaitMs(null, NOW)).toBeNull();
+  });
+  it("las rutas «pro», «preview» o «customtools» quedan al final sin cambiar el orden de las demás", () => {
+    const r = (modelId: string) => ({ route: { providerId: "x", modelId } });
+    const out = demoteUnreliable([r("gemini-3-pro-preview-customtools"), r("gemini-3.5-flash-lite"), r("antigravity-preview"), r("gpt-oss-120b")]).map(p => p.route.modelId);
+    expect(out).toEqual(["gemini-3.5-flash-lite", "gpt-oss-120b", "gemini-3-pro-preview-customtools", "antigravity-preview"]);
+    expect(demoteUnreliable([r("solo-preview")]).length).toBe(1);
+    expect(LIKELY_PAID_OR_UNSTABLE.test("gemini-3.8-flash")).toBe(false);
   });
 });

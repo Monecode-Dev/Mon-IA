@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LocalPauses, routeKey, isTooLarge } from "./routeMemory.js";
+import { LocalCounter, LocalPauses, routeKey, isTooLarge } from "./routeMemory.js";
 
 describe("LocalPauses", () => {
   it("salta una ruta pausada y la libera al vencer", () => {
@@ -27,4 +27,16 @@ describe("LocalPauses", () => {
     expect(p.get("r9", Date.now())).not.toBeNull();
   });
   it("413 es pedido muy largo", () => { expect(isTooLarge(413)).toBe(true); expect(isTooLarge(400)).toBe(false); });
+});
+
+describe("contador local de reservas", () => {
+  it("suma lo que este servidor reservó en el minuto y el día, y empieza de cero al cambiar", () => {
+    const c = new LocalCounter();
+    c.add("g", "m1", "d1"); c.add("g", "m1", "d1");
+    expect(c.get("g", "m1", "d1")).toEqual({ minute: 2, day: 2 });
+    c.add("g", "m2", "d1");
+    expect(c.get("g", "m2", "d1")).toEqual({ minute: 1, day: 3 });
+    expect(c.get("g", "m3", "d2")).toEqual({ minute: 0, day: 0 });
+    expect(c.get("otro", "m2", "d1")).toEqual({ minute: 0, day: 0 });
+  });
 });

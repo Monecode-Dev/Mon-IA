@@ -8,11 +8,11 @@ import {
   allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  busyWaitMs, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  busyWaitMs, queueWaitMs, demoteUnreliable, HEDGE_MS, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
   type ProviderConfig, type QuotaLimits, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
-import { LocalPauses, isTooLarge, routeKey } from "./routeMemory.js";
+import { LocalCounter, LocalPauses, isTooLarge, routeKey } from "./routeMemory.js";
 import { allowedEndpoint, newVapidKeys, sendEmptyPush, validVapid, type VapidKeys } from "./push.js";
 import { CHAT_TEMPERATURE, CODE_TEMPERATURE, hasForeignScript, stripForeignScript, userUsesForeignScript } from "./language.js";
 import { ALL_SECRETS, PROVIDER_DEFS, defaultProviderDoc, getApiKey, secretNameFor } from "./providers.js";
@@ -237,8 +237,13 @@ async function reserveProvider(p: ProviderConfig, route: Route, nowMs: number): 
     const [d, m, mo] = await db.getAll(...[dRef, mRef, ...(moRef ? [moRef] : [])]);
     usage = { requests: Number(d.data()?.requests ?? 0), tokens: Number(d.data()?.tokens ?? 0), minuteRequests: Number(m.data()?.requests ?? 0), monthRequests: Number(mo?.data()?.requests ?? 0) };
   } catch (e) { console.warn("Conteo de uso no disponible", route.providerId, (e as Error).message); }
+  // Lo que este servidor ya reservó cuenta aunque Firestore aún no lo muestre (25 personas a la vez leían «0»).
+  // Se lee y se suma sin esperas de por medio, así dos mensajes del mismo servidor nunca toman el mismo lugar.
+  const mine = localCounts.get(key, minute, day);
+  usage = { ...usage, minuteRequests: Math.max(usage.minuteRequests, mine.minute), requests: Math.max(usage.requests, mine.day) };
   const decision = evaluateRoute(p, route, usage, nowMs);
   if (!decision.ok) return { ok: false, reason: decision.reason, retryAtMs: decision.retryAtMs };
+  localCounts.add(key, minute, day);
   const batch = db.batch();
   batch.set(dRef, { providerId: route.providerId, modelId: route.modelId, day, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   batch.set(mRef, { providerId: route.providerId, modelId: route.modelId, minute, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
@@ -251,6 +256,8 @@ const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${k
 
 /** Pausas de modelos que recuerda este servidor (ver routeMemory.ts). */
 const localPauses = new LocalPauses();
+/** Pedidos que este servidor ya reservó en el minuto y el día (ver LocalCounter). */
+const localCounts = new LocalCounter();
 /** Modelos que hace poco no arrancaron a tiempo ante un saludo: los próximos saludos los saltan (las preguntas normales sí los usan). */
 const quickSlow = new LocalPauses();
 /** El último modelo que respondió bien en este servidor: los saludos van primero a él (responde ya y la calidad de un saludo es la misma). */
@@ -260,6 +267,7 @@ const PROVIDER_CACHE_MS = Number(process.env.MON_PROVIDER_CACHE_MS ?? 5_000);
 /** Para pruebas: olvida pausas locales y datos de proveedores guardados en memoria. */
 export function resetRouteMemory(): void {
   localPauses.clearAll();
+  localCounts.clearAll();
   quickSlow.clearAll();
   lastGood = null;
   for (const k of [...configCache.keys()]) if (k.startsWith("provider:")) configCache.delete(k);
@@ -433,23 +441,35 @@ class PartialAnswer extends Error { constructor(public answer: string, public pr
  * Recorre SOLO proveedores gratuitos confirmados para un modelo Mon y transmite la respuesta.
  * Si un proveedor falla antes de escribir, prueba el siguiente; si falla a la mitad, lanza PartialAnswer.
  */
-type RunOpts = { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number; /** Saludo o mensaje corto: se cambia antes de modelo si uno no arranca (ver quick.ts). */ quick?: boolean };
+type RunOpts = { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number; /** Saludo o mensaje corto: se cambia antes de modelo si uno no arranca (ver quick.ts). */ quick?: boolean;
+  /** Avisos para la persona mientras espera (p. ej. «estás en la fila»). */ onStatus?: (status: string) => unknown;
+  /** Uso interno de la carrera de respaldo: cancelar, rutas ya probadas y no volver a lanzar otra carrera. */ signal?: AbortSignal; exclude?: Set<string>; noHedge?: boolean };
 type RunResult = { answer: string; provider: string; modelId: string; monModel: string };
-/** Si todos los modelos están ocupados por un momento (p. ej. el límite por minuto), espera unos segundos y reintenta una vez. */
+/**
+ * Si todos los modelos están llenos solo por este minuto (mucha gente a la vez), la persona espera en una fila amable
+ * (hasta ~45 s, avisándole) y se vuelve a intentar, en vez de ver «los modelos están al límite».
+ */
 async function runRoutes(opts: RunOpts): Promise<RunResult> {
-  try { return await runRoutesOnce(opts); }
-  catch (e) {
-    const d = e instanceof HttpsError ? e.details as { kind?: string; retryAtMs?: number | null; skipped?: string[] } | undefined : undefined;
-    // Mensaje rápido: si algún modelo solo tardó en arrancar, se repite con los tiempos normales (ir rápido nunca deja sin respuesta).
-    if (opts.quick && e instanceof HttpsError && e.code === "resource-exhausted" && d?.skipped?.some(x => x.includes(QUICK_SLOW))) {
-      console.warn("Mensaje rápido sin respuesta a tiempo: se prueba con los tiempos normales", opts.model);
-      return runRoutes({ ...opts, quick: false });
+  let waited = 0;
+  for (let round = 0; ; round++) {
+    try { return await runRoutesOnce(round ? { ...opts, quick: false } : opts); }
+    catch (e) {
+      const d = e instanceof HttpsError ? e.details as { kind?: string; retryAtMs?: number | null; skipped?: string[] } | undefined : undefined;
+      // Mensaje rápido: si algún modelo solo tardó en arrancar, se repite con los tiempos normales (ir rápido nunca deja sin respuesta).
+      if (round === 0 && opts.quick && e instanceof HttpsError && e.code === "resource-exhausted" && d?.skipped?.some(x => x.includes(QUICK_SLOW))) {
+        console.warn("Mensaje rápido sin respuesta a tiempo: se prueba con los tiempos normales", opts.model);
+        continue;
+      }
+      // Con aviso a la persona (el chat) se espera en la fila hasta ~45 s; sin aviso (ayudantes internos) solo si se libera en ≤ 10 s.
+      const full = round < 3 && e instanceof HttpsError && e.code === "resource-exhausted" && d?.kind === "providers";
+      const wait = !full ? null : opts.onStatus ? queueWaitMs(d!.retryAtMs, Date.now(), waited) : round === 0 ? busyWaitMs(d!.retryAtMs, Date.now()) : null;
+      if (wait === null) throw e;
+      console.warn("Todos ocupados: fila de", wait, "ms y se reintenta", opts.model);
+      if (opts.onStatus) await opts.onStatus(`Hay mucha gente usando Mon IA ahora. Tu mensaje está en la fila (unos ${Math.max(1, Math.round(wait / 1000))} s)`);
+      await new Promise(r => setTimeout(r, wait));
+      waited += wait;
+      if (opts.onStatus) await opts.onStatus("Escribiendo respuesta");
     }
-    const wait = e instanceof HttpsError && e.code === "resource-exhausted" && d?.kind === "providers" ? busyWaitMs(d.retryAtMs, Date.now()) : null;
-    if (wait === null) throw e;
-    console.warn("Todos ocupados: se espera", wait, "ms y se reintenta", opts.model);
-    await new Promise(r => setTimeout(r, wait));
-    return runRoutesOnce({ ...opts, quick: false });
   }
 }
 async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { mon: string; route: Route }[]): Promise<RunResult> {
@@ -466,6 +486,10 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
       seen.add(key); plan.push({ mon, route });
     }
   }
+  // Los «pro», «preview», «customtools»… casi nunca tienen cupo gratis: se prueban al final, no primero.
+  const ordered = demoteUnreliable(plan);
+  plan.splice(0, plan.length, ...(opts.exclude ? ordered.filter(p => !opts.exclude!.has(routeKey(p.route.providerId, p.route.modelId))) : ordered));
+  if (!plan.length && opts.exclude) throw new HttpsError("resource-exhausted", "No quedan más modelos para la carrera.", { kind: "providers", retryAtMs: null, skipped: [] });
   if (!plan.length) throw new HttpsError("failed-precondition", `El modelo ${opts.model} no está disponible en este momento. Prueba con otro modelo.`, { kind: "model_unconfigured", model: opts.model });
   const requiresVision = opts.messages.some(m => Array.isArray(m.content) && m.content.some(part => part.type === "image_url"));
   // textOnlyMessages: la imagen era opcional (p. ej. la de una ficha de la enciclopedia); los modelos sin visión responden sin ella.
@@ -485,7 +509,10 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     const i = plan.findIndex(p => routeKey(p.route.providerId, p.route.modelId) === lastGood!.key);
     if (i > 0) plan.unshift(...plan.splice(i, 1));
   }
-  for (const { mon, route } of lastResort ? (resortPlan ?? plan).slice(0, 3) : plan) {
+  const run = lastResort ? (resortPlan ?? plan).slice(0, 3) : plan;
+  for (let pi = 0; pi < run.length; pi++) {
+    const { mon, route } = run[pi];
+    if (opts.signal?.aborted) throw new HttpsError("unavailable", "Se canceló (otra respuesta empezó primero).", { kind: "hedge_cancelled" });
     const tag = `${route.providerId}${mon !== opts.model ? ` (${mon})` : ""}`;
     const canSee = routeSupportsVision(route, requiresVision);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
@@ -526,13 +553,64 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     }
     attempts++;
     let answer = ""; let usage: { input: number; output: number } | undefined; let started = false;
+    // Carrera de respaldo (ver HEDGE_MS): si este modelo no escribe nada pronto, el siguiente empieza en paralelo
+    // y se queda la respuesta que empiece primero; la otra se cancela sin pausar a nadie.
+    const ac = new AbortController();
+    if (opts.signal) { if (opts.signal.aborted) ac.abort(); else opts.signal.addEventListener("abort", () => ac.abort(), { once: true }); }
+    const race = { winner: null as null | "a" | "b" };
+    let hedge: { promise: Promise<RunResult>; ac: AbortController; won: Promise<void> } | null = null;
+    const canHedge = !opts.quick && !opts.noHedge && !lastResort && pi < run.length - 1 && !!opts.onDelta;
+    const startHedge = () => {
+      const hac = new AbortController();
+      if (opts.signal) opts.signal.addEventListener("abort", () => hac.abort(), { once: true });
+      let markWon!: () => void; const won = new Promise<void>(r => { markWon = r; });
+      const exclude = new Set([...(opts.exclude ?? []), ...run.slice(0, pi + 1).map(p => routeKey(p.route.providerId, p.route.modelId))]);
+      const promise = runRoutesOnce({ ...opts, noHedge: true, exclude, signal: hac.signal, onDelta: async (dl: string) => {
+        if (race.winner === null) { race.winner = "b"; markWon(); ac.abort(); }
+        if (race.winner !== "b") throw new Error("La otra respuesta empezó primero.");
+        return opts.onDelta?.(dl);
+      } });
+      promise.catch(() => undefined);
+      hedge = { promise, ac: hac, won };
+      console.warn("Carrera de respaldo:", `${route.providerId}/${route.modelId}`, `no escribió en ${HEDGE_MS} ms; se pregunta en paralelo al siguiente`);
+    };
+    let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: opts.quick ? (skipped.length ? QUICK_NEXT_MS : QUICK_FIRST_MS) : skipped.length ? 12_000 : undefined, thinkingGraceMs: opts.quick ? QUICK_THINKING_MS : undefined })) {
+      const it = streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, signal: ac.signal, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: opts.quick ? (skipped.length ? QUICK_NEXT_MS : QUICK_FIRST_MS) : skipped.length ? 12_000 : undefined, thinkingGraceMs: opts.quick ? QUICK_THINKING_MS : undefined })[Symbol.asyncIterator]();
+      const hedgeFire = canHedge ? new Promise<"hedge">(r => { hedgeTimer = setTimeout(() => r("hedge"), HEDGE_MS); }) : null;
+      let pending = it.next();
+      for (;;) {
+        type Step = { k: "a"; v: IteratorResult<Awaited<ReturnType<typeof it.next>>["value"]> } | { k: "err"; err: unknown } | { k: "hedge" } | { k: "won" };
+        const contenders: Promise<Step>[] = [pending.then(v => ({ k: "a" as const, v }), err => ({ k: "err" as const, err }))];
+        if (hedgeFire && !hedge && !started) contenders.push(hedgeFire.then(() => ({ k: "hedge" as const })));
+        if (hedge && race.winner !== "a") contenders.push((hedge as { won: Promise<void> }).won.then(() => ({ k: "won" as const })));
+        const step = await Promise.race(contenders);
+        if (step.k === "hedge") { startHedge(); continue; }
+        if (step.k === "won") break;
+        if (step.k === "err") throw step.err;
+        if (step.v.done) break;
+        const ev = step.v.value;
         if (ev.usage) usage = ev.usage;
-        if (ev.delta) { started = true; answer += ev.delta; await opts.onDelta?.(ev.delta); }
+        if (ev.delta) {
+          if (race.winner === "b") break;
+          if (race.winner === null) { race.winner = "a"; (hedge as { ac: AbortController } | null)?.ac.abort(); }
+          started = true; answer += ev.delta; await opts.onDelta?.(ev.delta);
+        }
+        pending = it.next();
+      }
+      clearTimeout(hedgeTimer);
+      if (race.winner === "b" && hedge) {
+        void it.return?.(undefined);
+        // No escribió nada a tiempo y otro le ganó: en este servidor se salta 2 minutos (como un 408), sin anotarlo en el panel.
+        if (!started) localPauses.pause(rKey, Date.now() + 120_000, true);
+        return await (hedge as { promise: Promise<RunResult> }).promise;
       }
       if (!answer) throw new ProviderError(502, "retryable", "Respuesta vacía.");
     } catch (e) {
+      clearTimeout(hedgeTimer);
+      // Cancelado por nosotros (la otra respuesta de la carrera empezó primero): no es un fallo del modelo, no se anota ni se pausa.
+      if (race.winner === "b" && hedge) { if (!started) localPauses.pause(rKey, Date.now() + 120_000, true); return await (hedge as { promise: Promise<RunResult> }).promise; }
+      if (opts.signal?.aborted && !started) throw new HttpsError("unavailable", "Se canceló (otra respuesta empezó primero).", { kind: "hedge_cancelled" });
       const status = e instanceof ProviderError ? e.status : 0;
       // Un modelo que no arrancó en los pocos segundos de un saludo no está saturado: solo es lento para eso. No se pausa ni se anota.
       const quickTimeout = !!opts.quick && !started && status === 408;
@@ -572,6 +650,18 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
       // 413 = el pedido era muy largo para ese modelo: no es mala configuración.
       if (e instanceof ProviderError && (e.cls === "fatal" || e.cls === "billing") && status !== 408 && !isTooLarge(status)) broken++; else busy++;
       skipped.push(`${tag}: ${quickTimeout ? QUICK_SLOW : e instanceof ProviderError ? `HTTP ${status}` : "error de red"}`);
+      // Si la carrera ya estaba preguntando a los siguientes modelos, su resultado es el de este mensaje.
+      if (hedge) {
+        try { return await (hedge as { promise: Promise<RunResult> }).promise; }
+        catch (eb) {
+          if (eb instanceof PartialAnswer) throw eb;
+          const d = eb instanceof HttpsError ? eb.details as { kind?: string; retryAtMs?: number | null; skipped?: string[] } | undefined : undefined;
+          skipped.push(...(d?.skipped ?? []));
+          if (d?.kind === "providers_unconfigured") broken++; else busy++;
+          if (typeof d?.retryAtMs === "number") retryAtMs = retryAtMs === null ? d.retryAtMs : Math.min(retryAtMs, d.retryAtMs);
+          break;
+        }
+      }
       continue;
     }
     const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
@@ -736,7 +826,7 @@ async function generateReply(opts: {
   }), modelInstruction(model), customNote, opts.learns?.context ?? "", opts.learns?.coop && !quick ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? "", opts.extraContext ?? "", diveNote].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
-    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels, quick,
+    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels, quick, onStatus: opts.onStatus,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
     let ppFields: Record<string, unknown> = {};
     if (opts.postProcess) { const pp = await opts.postProcess(r.answer).catch(e => { console.error("Marcas no aplicadas", e); return { answer: stripMinimonTags(stripMemoryTags(stripRoutineTags(r.answer))), fields: {} }; }); r.answer = pp.answer; ppFields = pp.fields ?? {}; }
