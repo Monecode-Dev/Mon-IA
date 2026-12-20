@@ -35,6 +35,8 @@ export async function* streamChat(opts: {
   temperature?: number;
   /** Milisegundos de espera hasta la primera palabra (por defecto FIRST_TOKEN_TIMEOUT_MS). */
   firstTokenMs?: number;
+  /** Margen extra si el modelo ya empezó a pensar (por defecto THINKING_GRACE_MS). */
+  thinkingGraceMs?: number;
 }): AsyncGenerator<StreamEvent> {
   assertHttps(opts.baseUrl);
   const ctrl = new AbortController();
@@ -84,7 +86,7 @@ export async function* streamChat(opts: {
       else if (ev.alive && timer && !thinking) {
         // Está pensando: no es saturación. Se le da un margen fijo (una sola vez) para empezar a escribir.
         thinking = true; clearTimeout(timer);
-        timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, THINKING_GRACE_MS);
+        timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, opts.thinkingGraceMs ?? THINKING_GRACE_MS);
       }
       return ev;
     };

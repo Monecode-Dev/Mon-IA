@@ -162,6 +162,23 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     expect(hits).toEqual([MAIN, BACKUP]);
     expect(Date.now() - t).toBeLessThan(5000);
   });
+  it("un saludo con el principal lento: responde el respaldo y el principal NO queda en pausa (solo era lento para un saludo)", async () => {
+    const hits = gem(() => new Promise<Response>(() => undefined)); // nunca contesta
+    expect((await send("gem6q")).model).toBe(BACKUP);
+    expect(hits).toEqual([MAIN, BACKUP]);
+    const g = (await db.doc("aiProviders/gemini").get()).data()!;
+    expect(g.modelCooldowns?.["gemini-3_5-flash-lite"] ?? 0).toBeLessThan(Date.now());
+    // Una pregunta normal vuelve a probar primero al principal.
+    const hits2 = gem(() => sse("Respuesta del principal"));
+    const r2 = await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la fotosíntesis", model: "Mon-6.3-smart" }, "gem6r"), sink) as { model: string };
+    expect(hits2).toEqual([MAIN]); expect(r2.model).toBe(MAIN);
+  });
+  it("una pregunta normal con el principal lento sí lo pausa", async () => {
+    const hits = gem(() => new Promise<Response>(() => undefined));
+    const r = await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame los volcanes", model: "Mon-6.3-smart" }, "gem6s"), sink) as { model: string };
+    expect(r.model).toBe(BACKUP); expect(hits).toEqual([MAIN, BACKUP]);
+    expect((await db.doc("aiProviders/gemini").get()).data()!.modelCooldowns["gemini-3_5-flash-lite"]).toBeGreaterThan(Date.now());
+  });
   it("una clave mala (401) no se toma como saturación ni pausa el modelo", async () => {
     gem(() => new Response("bad key", { status: 401 }));
     expect((await send("gem7")).model).toBe(BACKUP);

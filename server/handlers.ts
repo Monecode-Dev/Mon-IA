@@ -57,6 +57,7 @@ import { parseGameMove } from "./monGames.js";
 import { browseContext, browseLimitFor, checkUrl } from "./browserCore.js";
 import { bestDriver, runBrowser } from "./browserAgent.js";
 import { SECRET_MAX_ITEMS, SecretError, normalizeSecret, parseNewSecret, summarize, tryUnlock } from "./secrets.js";
+import { QUICK_FIRST_MS, QUICK_NEXT_MS, QUICK_SLOW, QUICK_THINKING_MS, isSmallTalk } from "./quick.js";
 import { normalizeWorkMode, workModeInstruction, cleanProjectMemoryText, projectMemoryTextAllowed, normalizeProjectMemory, PROJECT_MEMORY_MAX_ITEMS, type ProjectMemoryItem, type WorkMode } from "./workMode.js";
 import { SPACES_PER_USER, SPACE_MAX_MEMBERS, SPACE_MSG_MAX, callsMon, fillTemplate, inviteCode, normalizeExtensions, spaceSystem, validCode, type Extension, type SpaceMember } from "./ecosystem.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
@@ -425,18 +426,23 @@ class PartialAnswer extends Error { constructor(public answer: string, public pr
  * Recorre SOLO proveedores gratuitos confirmados para un modelo Mon y transmite la respuesta.
  * Si un proveedor falla antes de escribir, prueba el siguiente; si falla a la mitad, lanza PartialAnswer.
  */
-type RunOpts = { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number };
+type RunOpts = { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number; /** Saludo o mensaje corto: se cambia antes de modelo si uno no arranca (ver quick.ts). */ quick?: boolean };
 type RunResult = { answer: string; provider: string; modelId: string; monModel: string };
 /** Si todos los modelos están ocupados por un momento (p. ej. el límite por minuto), espera unos segundos y reintenta una vez. */
 async function runRoutes(opts: RunOpts): Promise<RunResult> {
   try { return await runRoutesOnce(opts); }
   catch (e) {
-    const d = e instanceof HttpsError ? e.details as { kind?: string; retryAtMs?: number | null } | undefined : undefined;
+    const d = e instanceof HttpsError ? e.details as { kind?: string; retryAtMs?: number | null; skipped?: string[] } | undefined : undefined;
+    // Mensaje rápido: si algún modelo solo tardó en arrancar, se repite con los tiempos normales (ir rápido nunca deja sin respuesta).
+    if (opts.quick && e instanceof HttpsError && e.code === "resource-exhausted" && d?.skipped?.some(x => x.includes(QUICK_SLOW))) {
+      console.warn("Mensaje rápido sin respuesta a tiempo: se prueba con los tiempos normales", opts.model);
+      return runRoutes({ ...opts, quick: false });
+    }
     const wait = e instanceof HttpsError && e.code === "resource-exhausted" && d?.kind === "providers" ? busyWaitMs(d.retryAtMs, Date.now()) : null;
     if (wait === null) throw e;
     console.warn("Todos ocupados: se espera", wait, "ms y se reintenta", opts.model);
     await new Promise(r => setTimeout(r, wait));
-    return runRoutesOnce(opts);
+    return runRoutesOnce({ ...opts, quick: false });
   }
 }
 async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResult> {
@@ -508,13 +514,15 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
     attempts++;
     let answer = ""; let usage: { input: number; output: number } | undefined; let started = false;
     try {
-      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: skipped.length ? 12_000 : undefined })) {
+      for await (const ev of streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: opts.quick ? (skipped.length ? QUICK_NEXT_MS : QUICK_FIRST_MS) : skipped.length ? 12_000 : undefined, thinkingGraceMs: opts.quick ? QUICK_THINKING_MS : undefined })) {
         if (ev.usage) usage = ev.usage;
         if (ev.delta) { started = true; answer += ev.delta; await opts.onDelta?.(ev.delta); }
       }
       if (!answer) throw new ProviderError(502, "retryable", "Respuesta vacía.");
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 0;
+      // Un modelo que no arrancó en los pocos segundos de un saludo no está saturado: solo es lento para eso. No se pausa ni se anota.
+      const quickTimeout = !!opts.quick && !started && status === 408;
       // Todo lo que se anota del fallo va en UNA sola escritura (antes eran hasta tres por modelo fallido).
       const update: Record<string, unknown> = { lastError: { status, modelId: route.modelId, atMs: Date.now(), message: (e instanceof Error ? e.message : "error").slice(0, 200) } };
       if (e instanceof ProviderError && e.cls === "billing") {
@@ -524,7 +532,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
       }
       // Saturado (429, 503, sin respuesta a tiempo…): se pausa SOLO este modelo, no todo el proveedor,
       // para que su respaldo (aunque sea del mismo proveedor, p. ej. otro Gemini) responda de inmediato.
-      if (!started) {
+      if (!started && !quickTimeout) {
         const cls = e instanceof ProviderError ? e.cls : "retryable";
         const basePause = e instanceof ProviderError ? cooldownMsFor(e.cls, e.status, e.retryAfterSec) : cooldownMsFor("retryable", 0);
         // Si el mismo modelo sigue fallando sin ninguna respuesta buena, la pausa crece (ver escalatedCooldownMs).
@@ -542,12 +550,14 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false): Promise<RunResu
       }
       console.error("Fallo de proveedor", route.providerId, route.modelId, status || "red");
       // Se guarda el último error para verlo en el panel (Proveedores IA).
-      await db.doc(`aiProviders/${route.providerId}`).set(update, { merge: true }).catch(() => undefined);
-      forgetProvider(route.providerId);
+      if (!quickTimeout) {
+        await db.doc(`aiProviders/${route.providerId}`).set(update, { merge: true }).catch(() => undefined);
+        forgetProvider(route.providerId);
+      }
       if (started) throw new PartialAnswer(answer, route.providerId, route.modelId); // no se puede cambiar de proveedor sin duplicar
       // 413 = el pedido era muy largo para ese modelo: no es mala configuración.
       if (e instanceof ProviderError && (e.cls === "fatal" || e.cls === "billing") && status !== 408 && !isTooLarge(status)) broken++; else busy++;
-      skipped.push(`${tag}: ${e instanceof ProviderError ? `HTTP ${status}` : "error de red"}`);
+      skipped.push(`${tag}: ${quickTimeout ? QUICK_SLOW : e instanceof ProviderError ? `HTTP ${status}` : "error de red"}`);
       continue;
     }
     const tokens = usage ? usage.input + usage.output : estimateTokens(JSON.stringify(routeMessages).replace(/data:image\/[^"]+/g, "")) + (routeMessages.some(m => Array.isArray(m.content)) ? 1000 : 0) + estimateTokens(answer);
@@ -658,12 +668,22 @@ async function generateReply(opts: {
   const history = await buildHistory(chatRef);
   if (opts.continuePartial) history.push({ role: "user", content: "(Nota automática de Mon IA: tu respuesta anterior se cortó a la mitad por la conexión. Continúa exactamente desde la última palabra que escribiste, sin repetir nada, sin saludar y sin mencionar el corte.)" });
   if (!history.length || history[history.length - 1].role !== "user") throw new HttpsError("failed-precondition", "La conversación no termina con un mensaje del usuario.");
-  // Enciclopedia: se buscan solo los fragmentos relevantes a los últimos mensajes del usuario.
-  await opts.onStatus?.("Consultando enciclopedia");
   const textOf = (m: ChatMsg) => (typeof m.content === "string" ? m.content : m.content.map(p => (p.type === "text" ? p.text : "")).join(" "));
   const recent = history.filter(m => m.role === "user").slice(-2).map(textOf).join("\n");
   const latestUser = history.filter(m => m.role === "user").slice(-1).map(textOf).join("\n");
-  const know = await retrieveKnowledge(recent, latestUser).catch(e => { console.error("Enciclopedia no disponible", e); return { context: "", hits: [] } as Retrieved; });
+  // Saludo, gracias, «ok»…: no hace falta la enciclopedia ni el catálogo, y no se espera 20 s a un modelo que no arranca.
+  const lastMsg = history[history.length - 1];
+  const quick = !opts.continuePartial && typeof lastMsg.content === "string" && isSmallTalk(latestUser);
+  // Enciclopedia: se buscan solo los fragmentos relevantes a los últimos mensajes del usuario.
+  if (!quick) await opts.onStatus?.("Consultando enciclopedia");
+  // Lo que no depende de lo demás se lee a la vez (antes, una cosa tras otra sumaba segundos con el servidor recién encendido).
+  const [know, cfg, gamesContext, canonIndex] = await Promise.all([
+    quick ? Promise.resolve({ context: "", hits: [] } as Retrieved) : retrieveKnowledge(recent, latestUser).catch(e => { console.error("Enciclopedia no disponible", e); return { context: "", hits: [] } as Retrieved; }),
+    appConfig(),
+    quick ? Promise.resolve("") : loadGamesContext(nowMs),
+    quick ? Promise.resolve("") : loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
+  ]);
+  const customNote = await customModelNote(model).catch(() => ""); // después de appConfig: usa los modelos Mon del panel
   // Imagen de la ficha, solo si preguntan por el aspecto. Es opcional: los modelos sin visión responden sin ella
   // (antes, con un alias sin rutas de visión, la respuesta fallaba entera).
   let textOnlyHistory: ChatMsg[] | undefined;
@@ -676,7 +696,6 @@ async function generateReply(opts: {
       history[history.length - 1] = { ...last, content: [...parts, { type: "image_url", image_url: { url: know.image } }] };
     }
   }
-  const cfg = await appConfig();
   // Solo las imágenes de la biblioteca pertinentes para esta pregunta (máx. 8), con quién/qué aparece en cada una.
   const clean = (v: unknown, n: number) => String(v ?? "").replace(/[\r\n<>\[\]]/g, " ").trim().slice(0, n);
   const imageLibraryContext = pickLibraryImages(latestUser, cfg.imageLibrary, know.namedNames ?? []).map(img =>
@@ -695,12 +714,12 @@ async function generateReply(opts: {
           : "";
   const systemPrompt = [buildSystemPrompt({
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
-    firstName: safeFirstName(opts.displayName), gamesContext: await loadGamesContext(nowMs), knowledgeContext: know.context, imageLibraryContext, kbImageContext,
-    canonIndex: await loadKnowledgeIndex().catch(e => { console.error("Índice de la enciclopedia no disponible", e); return ""; })
-  }), modelInstruction(model), await customModelNote(model).catch(() => ""), opts.learns?.context ?? "", opts.learns?.coop ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? "", opts.extraContext ?? "", diveNote].filter(Boolean).join("\n\n");
+    firstName: safeFirstName(opts.displayName), gamesContext, knowledgeContext: know.context, imageLibraryContext: quick ? "" : imageLibraryContext, kbImageContext,
+    canonIndex
+  }), modelInstruction(model), customNote, opts.learns?.context ?? "", opts.learns?.coop && !quick ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? "", opts.extraContext ?? "", diveNote].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   try {
-    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels,
+    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels, quick,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) });
     let ppFields: Record<string, unknown> = {};
     if (opts.postProcess) { const pp = await opts.postProcess(r.answer).catch(e => { console.error("Marcas no aplicadas", e); return { answer: stripMinimonTags(stripMemoryTags(stripRoutineTags(r.answer))), fields: {} }; }); r.answer = pp.answer; ppFields = pp.fields ?? {}; }
@@ -993,7 +1012,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       if (picked.length) { extra.push(graphContext(picked)); step(`Consultó tu mapa de conocimiento (${picked.length} notas)`); void bump("graph"); }
     }
     let found: SearchResult | null = null;
-    if (data.sources === true && text && (action === "send" || action === "edit")) {
+    if (data.sources === true && text && !isSmallTalk(text) && (action === "send" || action === "edit")) { // a un «hola» no se le busca en la web
       response?.sendChunk({ status: "Buscando en la web" }); step("Buscó en la web");
       found = await webSearch(text, "sources", feats).catch(e => { console.error("Mon Sources", e instanceof Error ? e.message : e); return null; });
       if (found?.text) { extra.push(sourcesContext(found)); step(`Encontró ${found.sources.length} fuentes`); void bump("sources"); }
