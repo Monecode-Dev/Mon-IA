@@ -5,6 +5,7 @@ import { call, explainError, type AutoZone } from "../../lib/api";
 const TEXT: Record<AutoZone, { what: string; wait: string }> = {
   providers: { what: "Pone los límites reales (o seguros) de cada proveedor gratis, verifica las claves que ya tienes y activa solo lo que es 100 % gratis. Lo que ya no tiene nivel gratis queda apagado para que nunca cobre.", wait: "Revisando proveedores y claves…" },
   models: { what: "Prueba de verdad los modelos gratis que tienes y asigna a cada modelo Mon el mejor, con respaldos de otros proveedores para repartir la carga. La visión solo se marca si el modelo vio una imagen de prueba.", wait: "Probando modelos (tarda unos segundos)…" },
+  monlocal: { what: "Asigna a cada modelo Mon un modelo gratis y real de Ollama (comprobado en ollama.com), con la RAM y el disco que necesita, y habilita MonLocal. También revisa que las descargas de Local Teléfono funcionen. No instala nada en ninguna compu.", wait: "Comprobando los modelos en ollama.com…" },
   platform: { what: "Enciende las funciones gratis. Mon Sources y Mon Pulse se encienden solo si hay búsqueda gratis (Tavily o Exa). Lo que cobra se queda apagado.", wait: "Configurando funciones…" }
 };
 

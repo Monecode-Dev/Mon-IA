@@ -34,3 +34,10 @@ describe("fitHistory", () => {
     expect(PHONE_MODELS.every(m => m.license === "Apache-2.0" && m.url.startsWith("https://huggingface.co/"))).toBe(true);
   });
 });
+
+import { PHONE_FILES } from "../server/monLocalCatalog";
+describe("Configurar todo (panel MonLocal)", () => {
+  it("revisa las mismas descargas que usa Local Teléfono", () => {
+    expect(PHONE_FILES.map(f => f.url)).toEqual(PHONE_MODELS.map(m => m.url));
+  });
+});

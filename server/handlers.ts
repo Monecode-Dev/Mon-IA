@@ -32,6 +32,7 @@ import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgen
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, projectMapText, readCodeLang, readCodeTask } from "./codeAgent.js";
 import { RunBusy, canRun, runAllowed, runProject } from "./codeRun.js";
+import { MONLOCAL_CHECKED, MONLOCAL_PRESETS, PHONE_FILES, buildMonLocal, publicCatalog, tagListed, type AliasConfig } from "./monLocalCatalog.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, parseGeminiModels, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
@@ -6005,6 +6006,44 @@ async function autoPlatform(uid: string) {
   return lines;
 }
 
+/** MonLocal: llena los alias con modelos reales de Ollama (comprobados en ollama.com) y revisa que los de Local Teléfono se puedan descargar. */
+async function autoMonLocal(uid: string) {
+  const families = [...new Set(MONLOCAL_PRESETS.map(p => p.family))];
+  const check: Record<string, string[] | null> = {};
+  await Promise.all(families.map(async fam => {
+    try {
+      const r = await fetch(`https://ollama.com/library/${fam}/tags`, { signal: AbortSignal.timeout(12_000), headers: { "User-Agent": "MonIA-autoconfig" } });
+      if (!r.ok) { check[fam] = null; return; }
+      const html = await r.text();
+      check[fam] = MONLOCAL_PRESETS.filter(p => p.family === fam && tagListed(html, fam, p.tag)).map(p => p.tag);
+    } catch { check[fam] = null; }
+  }));
+  const ref = db.doc("config/monLocal");
+  const prevDoc = (await ref.get()).data() ?? null;
+  const prevModels = (prevDoc?.models && typeof prevDoc.models === "object" ? prevDoc.models : {}) as Record<string, Partial<AliasConfig>>;
+  const { models, lines, ok } = buildMonLocal(prevModels, check);
+  const offline = families.filter(f => check[f] === null);
+  if (offline.length) lines.unshift(`No pude abrir ollama.com para ${offline.join(", ")}; usé la lista revisada el ${MONLOCAL_CHECKED}.`);
+  else lines.unshift("Cada modelo se comprobó ahora en su ficha oficial de ollama.com.");
+  const enabled = ok > 0; const lightMode = prevDoc ? prevDoc.lightMode !== false : true;
+  const catalogPrev = (await db.doc("config/monLocalCatalog").get()).data() ?? null;
+  await db.doc("config/monLocalBackup").set({ monLocal: prevDoc, catalog: catalogPrev, savedAtMs: Date.now() });
+  const batch = db.batch();
+  batch.set(ref, { enabled, lightMode, engine: "ollama", models, updatedAt: FieldValue.serverTimestamp(), autoConfiguredAt: FieldValue.serverTimestamp() });
+  batch.set(db.doc("config/monLocalCatalog"), { enabled, lightMode, models: publicCatalog(models), updatedAt: FieldValue.serverTimestamp() });
+  await batch.commit();
+  lines.push(enabled ? `MonLocal habilitado con ${ok} modelos. En cada compu, «Configurar todo» de Local Computadora elige el que le cabe.` : "No quedó ningún modelo listo; MonLocal sigue apagado.");
+  // Local Teléfono no se configura en el panel: cada teléfono elige y descarga solo. Aquí solo se revisa que las descargas funcionen.
+  const phone = await Promise.all(PHONE_FILES.map(async f => {
+    try { const r = await fetch(f.url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(12_000) }); return r.ok ? null : `${f.name} (${r.status})`; }
+    catch { return `${f.name} (sin respuesta)`; }
+  }));
+  const bad = phone.filter(Boolean);
+  lines.push(bad.length ? `Local Teléfono: no se pudo comprobar la descarga de ${bad.join(", ")}. Puede ser algo pasajero de Hugging Face.` : `Local Teléfono: los ${PHONE_FILES.length} modelos se pueden descargar. Cada teléfono los configura solo con su botón «Configurar todo».`);
+  await audit("auto_config", uid, { zone: "monlocal", count: ok });
+  return lines;
+}
+
 export const adminAutoConfig = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
   const uid = requireAdminClaim(request);
   const zone = str(request.data?.zone, 20);
@@ -6019,11 +6058,19 @@ export const adminAutoConfig = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 12
       await db.doc("config/public").set({ features: b.data()?.features ?? FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() }, { merge: true }); configCache.delete("appConfig"); configCache.delete("features");
       return { lines: ["Se volvió a los ajustes anteriores de Plataforma."] };
     }
+    if (zone === "monlocal") {
+      const b = await db.doc("config/monLocalBackup").get(); if (!b.exists) throw new HttpsError("not-found", "No hay una configuración anterior de MonLocal guardada.");
+      const d = b.data() ?? {};
+      await (d.monLocal ? db.doc("config/monLocal").set(d.monLocal) : db.doc("config/monLocal").delete());
+      await (d.catalog ? db.doc("config/monLocalCatalog").set(d.catalog) : db.doc("config/monLocalCatalog").delete());
+      return { lines: ["Se volvió a la configuración anterior de MonLocal."] };
+    }
     throw new HttpsError("invalid-argument", "Esta zona no se puede deshacer.");
   }
   if (zone === "providers") return { lines: await autoProviders(uid), checked: CATALOG_CHECKED };
   if (zone === "models") return { lines: await autoModels(uid) };
   if (zone === "platform") return { lines: await autoPlatform(uid) };
+  if (zone === "monlocal") return { lines: await autoMonLocal(uid) };
   throw new HttpsError("invalid-argument", "Zona desconocida.");
 });
 

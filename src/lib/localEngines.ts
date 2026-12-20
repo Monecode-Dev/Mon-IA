@@ -3,6 +3,7 @@
 // Teléfono: modelo dentro del navegador con cargas cada vez más ligeras.
 // La nube solo se usa si la persona activó «Respaldo en la nube» (viene apagado): nunca se cambia sola.
 import { MON_LOCAL_URL, checkMonLocal, readLocalModel, readLocalModelConfig } from "./monLocal";
+import { thinkFilter } from "./thinkFilter";
 
 export type EngineId = "monlocal" | "ollama" | "lmstudio" | "browser";
 export type EnginePref = "auto" | EngineId;
@@ -66,6 +67,13 @@ async function readNdjson(res: Response, pick: (o: Record<string, unknown>) => s
   for (;;) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i: number; while ((i = buf.indexOf("\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 1); } }
   handle(buf); return out;
 }
+/** Igual que readNdjson, pero sin el borrador <think>…</think> de los modelos que piensan. */
+async function readVisible(res: Response, pick: (o: Record<string, unknown>) => string | undefined, onDelta: (d: string) => void): Promise<string> {
+  const f = thinkFilter(); let out = "";
+  const emit = (v: string) => { if (v) { out += v; onDelta(v); } };
+  await readNdjson(res, pick, d => emit(f.push(d)));
+  emit(f.end()); return out;
+}
 
 async function viaMonLocal(messages: Msg[], onDelta: (d: string) => void, signal?: AbortSignal): Promise<{ answer: string; model: string }> {
   const model = readLocalModel(); if (!model) throw new EngineDown("monlocal", "No hay modelo elegido en MonLocal.");
@@ -73,7 +81,7 @@ async function viaMonLocal(messages: Msg[], onDelta: (d: string) => void, signal
   try { res = await fetch(`${MON_LOCAL_URL}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, ...readLocalModelConfig() }), signal, cache: "no-store" }); }
   catch (e) { if ((e as Error).name === "AbortError") throw e; throw new EngineDown("monlocal", "MonLocal no está abierto."); }
   if (!res.ok || !res.body) { const d = await res.json().catch(() => null) as { error?: string } | null; throw new EngineDown("monlocal", d?.error || `MonLocal respondió ${res.status}.`); }
-  return { answer: await readNdjson(res, o => (o.message as { content?: string } | undefined)?.content, onDelta), model };
+  return { answer: await readVisible(res, o => (o.message as { content?: string } | undefined)?.content, onDelta), model };
 }
 async function viaOllama(messages: Msg[], onDelta: (d: string) => void, signal?: AbortSignal): Promise<{ answer: string; model: string }> {
   const tags = await timed(`${OLLAMA_URL}/api/tags`, 2000);
@@ -85,7 +93,7 @@ async function viaOllama(messages: Msg[], onDelta: (d: string) => void, signal?:
   try { res = await fetch(`${OLLAMA_URL}/api/chat`, { method: "POST", body: JSON.stringify({ model, messages, stream: true, options: { num_ctx: cfg.context, temperature: cfg.temperature, top_p: cfg.topP, num_predict: cfg.maxOutputTokens } }), signal }); }
   catch (e) { if ((e as Error).name === "AbortError") throw e; throw new EngineDown("ollama", "Ollama dejó de responder."); }
   if (!res.ok || !res.body) throw new EngineDown("ollama", `Ollama respondió ${res.status}.`);
-  return { answer: await readNdjson(res, o => (o.message as { content?: string } | undefined)?.content, onDelta), model };
+  return { answer: await readVisible(res, o => (o.message as { content?: string } | undefined)?.content, onDelta), model };
 }
 async function viaLmStudio(messages: Msg[], onDelta: (d: string) => void, signal?: AbortSignal): Promise<{ answer: string; model: string }> {
   const list = await timed(`${LMSTUDIO_URL}/v1/models`, 2000);
@@ -96,7 +104,7 @@ async function viaLmStudio(messages: Msg[], onDelta: (d: string) => void, signal
   try { res = await fetch(`${LMSTUDIO_URL}/v1/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: ids[0], messages, stream: true, temperature: cfg.temperature, top_p: cfg.topP, max_tokens: cfg.maxOutputTokens }), signal }); }
   catch (e) { if ((e as Error).name === "AbortError") throw e; throw new EngineDown("lmstudio", "LM Studio dejó de responder."); }
   if (!res.ok || !res.body) throw new EngineDown("lmstudio", `LM Studio respondió ${res.status}.`);
-  return { answer: await readNdjson(res, o => ((o.choices as { delta?: { content?: string } }[] | undefined)?.[0]?.delta?.content), onDelta), model: ids[0] };
+  return { answer: await readVisible(res, o => ((o.choices as { delta?: { content?: string } }[] | undefined)?.[0]?.delta?.content), onDelta), model: ids[0] };
 }
 async function viaBrowser(messages: Msg[], onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<{ answer: string; model: string }> {
   const m = await import("./phoneLocal");

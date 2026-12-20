@@ -68,7 +68,7 @@ export async function post<O>(name: string, data: unknown, signal?: AbortSignal)
   return body.result as O;
 }
 /** Compatibilidad con el código anterior: fn(name)(data) devuelve { data }. */
-export type AutoZone = "providers" | "models" | "platform";
+export type AutoZone = "providers" | "models" | "platform" | "monlocal";
 function fn<I, O>(name: string) {
   return async (data: I) => ({ data: await post<O>(name, data) });
 }

@@ -17,6 +17,15 @@ async function local<T>(path: string, init?: RequestInit): Promise<T> {
   return d;
 }
 
+/** El alias Mon del catálogo del administrador que usa este modelo de Ollama (para que el panel lo muestre elegido). */
+function aliasFor(tag: string): string {
+  try {
+    const c = JSON.parse(localStorage.getItem("mon-ai-local-catalog-v1") || "{}") as { enabled?: boolean; models?: Record<string, { enabled?: boolean; availabilityVerified?: boolean; ollamaModel?: string }> };
+    if (c.enabled !== true || !c.models) return "";
+    return Object.entries(c.models).find(([, a]) => a.enabled && a.availabilityVerified === true && a.ollamaModel === tag)?.[0] ?? "";
+  } catch { return ""; }
+}
+
 function Steps({ steps }: { steps: SetupStep[] }) {
   return <ul className="tiny" style={{ listStyle: "none", padding: 0, margin: "8px 0" }}>
     {steps.map(s => <li key={s.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "3px 0" }}>
@@ -76,8 +85,9 @@ export default function AutoSetup({ mode, onDone }: { mode: "computer" | "phone"
     }
     // 5) Dejarlo listo
     upd("listo", { state: "run" });
-    saveLocalModel(pick.tag, { context: 4096, temperature: 0.7, topP: 0.9, maxOutputTokens: 1024 }, "");
-    upd("listo", { state: "ok", note: "modelo elegido y guardado" });
+    const alias = aliasFor(pick.tag);
+    saveLocalModel(pick.tag, { context: 4096, temperature: 0.7, topP: 0.9, maxOutputTokens: 1024 }, alias); saveEnginePref("auto");
+    upd("listo", { state: "ok", note: alias ? `elegido como ${alias}` : "modelo elegido y guardado" });
     setDone("Listo. Ahora, arriba en «Modos de IA», deja elegido «Local Computadora» y abre un chat.");
   }
 
@@ -90,7 +100,7 @@ export default function AutoSetup({ mode, onDone }: { mode: "computer" | "phone"
     const ol = eng.find(e => e.id === "ollama"); const lm = eng.find(e => e.id === "lmstudio");
     const olModel = ol?.ok ? pickOllamaModel(ol.models, "") : null;
     if (olModel) {
-      saveLocalModel(olModel, { context: 4096, temperature: 0.7, topP: 0.9, maxOutputTokens: 1024 }, ""); saveEnginePref("auto");
+      saveLocalModel(olModel, { context: 4096, temperature: 0.7, topP: 0.9, maxOutputTokens: 1024 }, aliasFor(olModel)); saveEnginePref("auto");
       upd("otros", { state: "ok", note: `Ollama con ${olModel}` }); upd("navegador", { state: "skip", note: "no hace falta" }); upd("prueba", { state: "skip" });
       setDone("Listo: Mon IA usará Ollama de esta computadora. Elige «Local Computadora» y abre un chat."); return;
     }
