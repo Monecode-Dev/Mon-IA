@@ -49,6 +49,7 @@ describe("tabla", () => {
     const d = autoDash(table());
     expect(d.tiles.length).toBeGreaterThan(1);
     expect(d.charts.some(c => c.x === "Fecha")).toBe(true);
+    expect(d.tiles[1].col).toBe("Ventas");
     const spec = JSON.parse(chartJson(table(), d.charts[0]));
     expect(spec.labels.length).toBe(spec.series[0].data.length);
   });

@@ -108,7 +108,9 @@ export function chartJson(t: Table, c: ChartDef): string {
 
 /** Panel automático, sin IA: lo más útil según los tipos de columna. */
 export function autoDash(t: Table, title = "Mi panel"): Dash {
-  const nums = t.cols.filter(c => c.type === "number"), dates = t.cols.filter(c => c.type === "date");
+  // Primero las columnas de dinero o totales (Ventas, Monto, Total…), que suelen ser lo que se quiere ver.
+  const money = (n: string) => /venta|total|monto|importe|ingreso|precio|costo|gasto|pago|sales|revenue|amount|price|cost/i.test(n) ? 0 : /^(id|no\.?|n[uú]mero|#|c[oó]digo|a[nñ]o|year)$/i.test(n.trim()) ? 2 : 1;
+  const nums = t.cols.filter(c => c.type === "number").sort((a, b) => money(a.name) - money(b.name)), dates = t.cols.filter(c => c.type === "date");
   const cats = t.cols.filter(c => c.type === "text" && c.distinct >= 2 && c.distinct <= Math.max(25, t.rows.length * 0.5));
   const tiles: Tile[] = [{ id: id(), label: "Filas", col: "", agg: "count" }];
   nums.slice(0, 2).forEach(c => tiles.push({ id: id(), label: `Total de ${c.name}`, col: c.name, agg: "sum" }));

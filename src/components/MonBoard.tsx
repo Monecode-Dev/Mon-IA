@@ -83,7 +83,9 @@ export default function MonBoard({ uid, onLogin, onPlans }: { uid: string | null
 
   function addNode(shape: Shape, x: number, y: number, text = "") {
     const s = sizeFor(shape, text); const n: BNode = { id: newId(), x: Math.round(x - s.w / 2), y: Math.round(y - s.h / 2), ...s, text, shape, color: shape === "text" ? "gray" : color };
-    commit(b => ({ ...b, nodes: [...b.nodes, n] })); setSel({ kind: "node", id: n.id }); setEditing(n.id); setTool("select");
+    commit(b => ({ ...b, nodes: [...b.nodes, n] })); setSel({ kind: "node", id: n.id }); setTool("select");
+    // Se abre para escribir cuando termina el toque (si no, el navegador le quita el foco al soltar).
+    setTimeout(() => setEditing(n.id), 120);
   }
   function removeSel() {
     if (!sel) return;
@@ -118,7 +120,7 @@ export default function MonBoard({ uid, onLogin, onPlans }: { uid: string | null
     if (tool === "pen") { Object.assign(g, { mode: "pen" }); setDraft([w.x, w.y]); return; }
     if (tool === "erase") { if (nodeId) { setSel({ kind: "node", id: nodeId }); commit(b => ({ ...b, nodes: b.nodes.filter(n => n.id !== nodeId), edges: b.edges.filter(x => x.from !== nodeId && x.to !== nodeId) })); } else if (edgeId) commit(b => ({ ...b, edges: b.edges.filter(x => x.id !== edgeId) })); else eraseAt(w.x, w.y); return; }
     if (tool === "arrow") { if (nodeId) { if (linkFrom) { link(linkFrom, nodeId); setLinkFrom(null); } else setLinkFrom(nodeId); } else setLinkFrom(null); return; }
-    if (tool === "note" || tool === "box" || tool === "circle" || tool === "diamond" || tool === "text") { addNode(tool, w.x, w.y); return; }
+    if (tool === "note" || tool === "box" || tool === "circle" || tool === "diamond" || tool === "text") { e.preventDefault(); addNode(tool, w.x, w.y); return; }
     if (tool === "select" && nodeId) {
       const n = board.nodes.find(x => x.id === nodeId)!;
       if (editing === nodeId) return;
@@ -156,7 +158,7 @@ export default function MonBoard({ uid, onLogin, onPlans }: { uid: string | null
     if (g.mode === "pen") setDraft(null);
     if (g.mode === "drag") {
       if (g.moved && dragBase.current) { past.current.push(dragBase.current); future.current = []; dragBase.current = null; }
-      else if ((g as { wasSel?: boolean }).wasSel && g.node) setEditing(g.node); // tocar de nuevo una nota seleccionada = escribir
+      else if ((g as { wasSel?: boolean }).wasSel && g.node) { const id = g.node; setTimeout(() => setEditing(id), 60); } // tocar de nuevo una nota seleccionada = escribir
     }
     g.mode = null;
   }
@@ -214,7 +216,7 @@ export default function MonBoard({ uid, onLogin, onPlans }: { uid: string | null
       <button className="ghost small" onClick={() => { const b = newBoard(); setBoards(l => [b, ...l]); setCurId(b.id); }} title="Pizarra nueva" aria-label="Pizarra nueva"><Plus size={16}/></button>
       <button className="ghost small" onClick={exportPng} disabled={!board.nodes.length && !board.strokes.length} title="Descargar como imagen" aria-label="Descargar como imagen"><Download size={16}/></button>
       <button className="ghost small" onClick={() => { if (!confirm(`¿Borrar la pizarra «${board.title}»? No se puede deshacer.`)) return; const rest = boards.filter(b => b.id !== board.id); const list = rest.length ? rest : [newBoard()]; setBoards(list); setCurId(list[0].id); }} title="Borrar pizarra" aria-label="Borrar pizarra"><Trash2 size={16}/></button>
-      <button className="primary small" onClick={() => setAiOpen(true)}><Sparkles size={15}/> <span>Mon arma</span></button>
+      <button className="primary small" onClick={() => setAiOpen(true)} aria-label="Mon arma la pizarra" title="Mon arma la pizarra"><Sparkles size={15}/> <span>Mon arma</span></button>
     </div>
     <div ref={stage} className={`board-stage tool-${tool}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
       onDoubleClick={e => { if (tool !== "select") return; const id = (e.target as HTMLElement).closest<HTMLElement>("[data-node]")?.dataset.node; if (id) setEditing(id); else { const w = toWorld(e.clientX, e.clientY); addNode("note", w.x, w.y); } }}>
