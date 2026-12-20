@@ -20,6 +20,12 @@ import { askMirror, useMirrorModel } from "./mirrorAi";
 export interface MirrorProject { id: string; name: string; files: Record<string, string>; updatedAt: number }
 type Pane = "files" | "editor" | "sections" | "ai" | "search";
 const LAST_KEY = "mirror-code-last";
+const QUICK = [
+  { label: "Arregla los errores", text: "Busca y arregla los errores de esta parte del código sin cambiar lo que ya funciona." },
+  { label: "Explica esta parte", text: "Explícame en palabras sencillas qué hace esta parte del código. No cambies nada." },
+  { label: "Hazlo más rápido", text: "Haz que esta parte sea más rápida y ligera, sin cambiar cómo se comporta." },
+  { label: "Comentarios en español", text: "Agrega comentarios cortos en español que expliquen las partes importantes." }
+];
 const MAX_TEXT = 20_000_000; const MAX_BIN = 25 * 1024 * 1024; const MAX_FILES = 5000;
 
 export default function MirrorCode({ uid, plan, dark, onPlans, onPack, onOpenTab }: { uid: string; plan: string; dark: boolean; onPlans: () => void; onPack: (p: MirrorProject) => void; onOpenTab: (t: string) => void }) {
@@ -235,6 +241,7 @@ export default function MirrorCode({ uid, plan, dark, onPlans, onPack, onOpenTab
         <h3><Sparkles size={15}/> IA para archivos largos</h3>
         <p className="tiny muted">Mon lee el mapa de <b>{active || "tu archivo"}</b> y solo las partes que tienen que ver con tu pedido, y cambia únicamente esas líneas. Gasta 1 mensaje por vuelta (máximo 3 si pide ver más).</p>
         {forced != null && secs[forced] && <p className="tiny">Sección elegida: <b>{secs[forced].name}</b> <button className="ghost small" onClick={() => setForced(null)} aria-label="Quitar sección elegida"><X size={12}/></button></p>}
+        <div className="mirror-quick">{QUICK.map(x => <button key={x.label} className="chip" onClick={() => setAsk(x.text)}>{x.label}</button>)}</div>
         <textarea rows={4} maxLength={2000} value={ask} onChange={e => setAsk(e.target.value)} placeholder="Ej.: cuando el jugador pierda, guarda la puntuación más alta y muéstrala en el menú" onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void runAi(); }}/>
         <div className="row between wrap">
           {models.length > 1 && <select value={model} onChange={e => setModel(e.target.value)} aria-label="Modelo">{models.map(m => <option key={m}>{m}</option>)}</select>}

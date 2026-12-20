@@ -17,6 +17,13 @@ interface StoredMedia { meta: MirrorMedia; blob: Blob }
 type Sel = { kind: "clip" | "text" | "music"; id: string } | null;
 const LAST_KEY = "mirror-video-last";
 const MAX_SUB_CHUNKS = 60;
+/** Pedidos listos de un toque: nadie tiene que saber escribir instrucciones para la IA. */
+const QUICK = [
+  { label: "Tráiler emocionante", text: "Ordénalos como un tráiler emocionante: lo más llamativo primero, cortes rápidos, fundidos entre escenas, un título grande al inicio y una frase final." },
+  { label: "Short para redes", text: "Déjalo listo para un Short: escenas cortas de 2 a 4 segundos, lo mejor al principio y un texto que invite a seguir el canal al final." },
+  { label: "Resumen tranquilo", text: "Haz un resumen tranquilo en orden, con fundidos suaves, un título al inicio y «Gracias por ver» al final." },
+  { label: "Cumpleaños o recuerdo", text: "Arma un video de recuerdos: fotos y videos con fundidos, un título cariñoso al inicio y un mensaje bonito al final." }
+];
 
 export default function MirrorVideo({ plan, onPlans }: { plan: string; onPlans: () => void }) {
   const [projects, setProjects] = useState<VideoProject[]>([]);
@@ -259,7 +266,8 @@ export default function MirrorVideo({ plan, onPlans }: { plan: string; onPlans: 
         <div className="mirror-screen" style={{ aspectRatio: ratio }}>
           <canvas ref={canvas} onClick={togglePlay} aria-label="Vista previa del video"/>
           {!project.clips.length && !project.texts.length && <div className="mirror-empty">
-            <Film size={34}/><b>Tu video aparecerá aquí</b><span>Agrega videos, fotos y música. No hay límite de duración.</span>
+            <Film size={34}/><b>Tu video aparecerá aquí</b>
+            <ol className="mirror-steps"><li>Agrega videos, fotos y música.</li><li>Toca un clip para recortarlo o cambiarle la transición.</li><li>Pide a Mon el montaje con un toque y exporta.</li></ol>
             <button className="primary" onClick={() => fileIn.current?.click()}><Upload size={15}/> Agregar archivos</button></div>}
         </div>
         <div className="mirror-transport">
@@ -303,6 +311,7 @@ export default function MirrorVideo({ plan, onPlans }: { plan: string; onPlans: 
 
         <div className="panel mirror-card">
           <h3><Wand2 size={15}/> Mon te ayuda a editar</h3>
+          <div className="mirror-quick">{QUICK.map(q => <button key={q.label} className="chip" onClick={() => setAiText(q.text)}>{q.label}</button>)}</div>
           <textarea rows={3} maxLength={600} value={aiText} onChange={e => setAiText(e.target.value)} placeholder="Ej.: ordénalos para un tráiler, pon un título al inicio, fundidos entre escenas y un «Suscríbete» al final"/>
           <div className="row between wrap">
             {models.length > 1 && <select value={model} onChange={e => setModel(e.target.value)} aria-label="Modelo">{models.map(m => <option key={m}>{m}</option>)}</select>}

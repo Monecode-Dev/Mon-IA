@@ -9,6 +9,13 @@ import { askMirror, useMirrorModel, type AiMsg } from "./mirrorAi";
 interface Preset { name: string; system: string; json: boolean; schema: string }
 interface Turn { user: string; replies: { model: string; text: string; done: boolean; error?: string }[] }
 const PRESETS_KEY = "mirror-studio-presets";
+/** Ejemplos de un toque para empezar sin saber escribir prompts. */
+const STARTERS: Preset[] = [
+  { name: "Personaje de juego", system: "Eres Zorry, un zorro bromista que acompaña al jugador en un juego de aventuras. Respondes en 1 o 2 frases, con humor, sin revelar el final del juego.", json: false, schema: "" },
+  { name: "Tutor paciente", system: "Eres un tutor paciente para estudiantes. Explicas paso a paso con ejemplos sencillos y al final haces una pregunta corta para comprobar que se entendió.", json: false, schema: "" },
+  { name: "Generador de niveles", system: "Creas niveles para un juego de plataformas según lo que pida la persona.", json: true, schema: '{"nombre": "texto", "dificultad": 1, "enemigos": ["texto"], "plataformas": [{"x": 0, "y": 0, "ancho": 0}]}' },
+  { name: "Ideas para videos", system: "Propones ideas de videos cortos para YouTube con título llamativo, gancho de los primeros 3 segundos y guion en 5 pasos.", json: false, schema: "" }
+];
 const loadPresets = (): Preset[] => { try { return JSON.parse(localStorage.getItem(PRESETS_KEY) || "[]"); } catch { return []; } };
 
 export function jsonCheck(text: string): { ok: boolean; pretty: string } {
@@ -72,6 +79,7 @@ export default function MirrorStudio({ plan, onPlans }: { plan: string; onPlans:
       <aside className="mirror-side mirror-studio-side">
         <div className="panel mirror-card">
           <h3>Instrucciones del sistema</h3>
+          <div className="mirror-quick">{STARTERS.map(p => <button key={p.name} className="chip" onClick={() => { setSystem(p.system); setJson(p.json); setSchema(p.schema); }}>{p.name}</button>)}</div>
           <textarea rows={6} maxLength={3500} value={system} onChange={e => setSystem(e.target.value)} placeholder="Ej.: Eres Pingüi, un pingüino guía de un juego de aventuras. Respondes en 1 o 2 frases, con humor y sin spoilers."/>
           <div className="row wrap">
             <select value={model} onChange={e => setModel(e.target.value)} aria-label="Modelo">{models.map(m => <option key={m}>{m}</option>)}</select>

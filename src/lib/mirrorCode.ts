@@ -141,7 +141,7 @@ export function applyReply(path: string, content: string, reply: string): { cont
     const r = applyEdits(out, e.pairs.map(p => ({ find: stripNumbers(p.find), replace: stripNumbers(p.replace) })));
     out = r.content; failed.push(...r.failed);
   }
-  return { content: out, changed: out !== content, failed, note: rest.replace(/^\s*(?:LEER|READ)\s*:.*$/gim, "").trim().slice(0, 800), edits: mine };
+  return { content: out, changed: out !== content, failed, note: rest.replace(/^\s*(?:LEER|READ)\s*:.*$/gim, "").trim().slice(0, 1500), edits: mine };
 }
 
 export interface SearchHit { path: string; line: number; text: string }
