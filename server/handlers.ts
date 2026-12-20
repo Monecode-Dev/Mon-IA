@@ -56,6 +56,7 @@ import { CATALOG_CHECKED, MON_ROLES, PROVIDER_PRESETS, SEARCH_PRESETS, looksVisi
 import { parseGameMove } from "./monGames.js";
 import { browseContext, browseLimitFor, checkUrl } from "./browserCore.js";
 import { bestDriver, runBrowser } from "./browserAgent.js";
+import { BOARD_MORE_SYSTEM, BOARD_SYSTEM, DASH_SYSTEM, DATA_ASK_SYSTEM, MEETING_ASK_SYSTEM, MEETING_NOTES_SYSTEM, boardBrief, isCanvasKind, looseObject, normalizeBoard, normalizeDashboard, normalizeMeetingNotes } from "./canvas.js";
 import { SECRET_MAX_ITEMS, SecretError, normalizeSecret, parseNewSecret, summarize, tryUnlock } from "./secrets.js";
 import { QUICK_FIRST_MS, QUICK_NEXT_MS, QUICK_SLOW, QUICK_SLOW_MS, QUICK_THINKING_MS, isSmallTalk } from "./quick.js";
 import { normalizeWorkMode, workModeInstruction, cleanProjectMemoryText, projectMemoryTextAllowed, normalizeProjectMemory, PROJECT_MEMORY_MAX_ITEMS, type ProjectMemoryItem, type WorkMode } from "./workMode.js";
@@ -5920,6 +5921,47 @@ export const adminAutoConfig = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 12
   if (zone === "models") return { lines: await autoModels(uid) };
   if (zone === "platform") return { lines: await autoPlatform(uid) };
   throw new HttpsError("invalid-argument", "Zona desconocida.");
+
+// ───────── Mon Pizarra, Mon Paneles y Mon en reuniones (cada pedido gasta 1 mensaje del plan) ─────────
+export const monCanvas = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async request => {
+  const w = await who(request);
+  const kind = request.data?.kind;
+  if (!isCanvasKind(kind)) throw new HttpsError("invalid-argument", "Pedido inválido.");
+  const d = request.data ?? {};
+  let system = "", user = "", json = true, maxTokens = 2500;
+  if (kind === "board") {
+    const prompt = str(d.prompt, 2000); if (!prompt) throw new HttpsError("invalid-argument", "Escribe de qué quieres la pizarra.");
+    system = BOARD_SYSTEM; user = prompt;
+  } else if (kind === "boardMore") {
+    const prompt = str(d.prompt, 1000) || "Agrega más ideas útiles.";
+    system = BOARD_MORE_SYSTEM; user = `Pizarra actual:\n${boardBrief(d.nodes)}\n\nQuiero: ${prompt}`;
+  } else if (kind === "dashboard") {
+    const profile = str(d.profile, 14_000); if (!profile) throw new HttpsError("invalid-argument", "Primero carga una tabla.");
+    system = DASH_SYSTEM; user = `${str(d.prompt, 500) ? `La persona quiere: ${str(d.prompt, 500)}\n\n` : ""}Perfil de la tabla:\n${profile}`;
+  } else if (kind === "dataAsk") {
+    const q = str(d.question, 1000); const profile = str(d.profile, 14_000);
+    if (!q || !profile) throw new HttpsError("invalid-argument", "Escribe tu pregunta sobre los datos.");
+    system = DATA_ASK_SYSTEM; json = false; maxTokens = 1800; user = `Perfil:\n${profile}\n\nFilas de muestra:\n${str(d.rows, 16_000)}\n\nPregunta: ${q}`;
+  } else if (kind === "meetingAsk") {
+    const q = str(d.question, 800); if (!q) throw new HttpsError("invalid-argument", "Escribe tu pregunta.");
+    const t = String(d.transcript ?? "").slice(-40_000).trim();
+    system = MEETING_ASK_SYSTEM; json = false; maxTokens = 700; user = `Transcripción hasta ahora:\n"""\n${t || "(todavía no se ha dicho nada)"}\n"""\n\nPregunta: ${q}`;
+  } else {
+    const t = String(d.transcript ?? "").slice(0, 60_000).trim(); if (t.length < 20) throw new HttpsError("invalid-argument", "Todavía no hay suficiente de la reunión para hacer notas.");
+    system = MEETING_NOTES_SYSTEM; maxTokens = 3000; user = `Transcripción:\n"""\n${t}\n"""`;
+  }
+  const refund = await charge(w, 1);
+  try {
+    const models = modelsForPlan(w.access.plan);
+    const r = await runRoutes({ model: models[0], fallbackModels: models, maxTokens: Math.min(maxTokens, Math.max(1200, w.access.limits.maxOutputTokens)), temperature: json ? 0.4 : 0.5, messages: [{ role: "system", content: system }, { role: "user", content: user }] });
+    void bump(`canvas_${kind}`);
+    if (!json) return { text: r.answer.trim().slice(0, 12_000) };
+    const o = looseObject(r.answer);
+    const columns = Array.isArray(d.columns) ? (d.columns as unknown[]).slice(0, 80).map(c => String(c).slice(0, 80)) : [];
+    const out = kind === "dashboard" ? normalizeDashboard(o, columns) : kind === "meetingNotes" ? normalizeMeetingNotes(o) : normalizeBoard(o, kind === "boardMore" && Array.isArray(d.nodes) ? (d.nodes as unknown[]).slice(0, 200).map(n => String((n as { id?: unknown })?.id ?? "").slice(0, 24)).filter(Boolean) : []);
+    if (!out) throw new HttpsError("internal", "Mon no pudo armar esto esta vez. Inténtalo de nuevo; no se gastó tu mensaje.");
+    return { result: out };
+  } catch (e) { await refund(); throw e; }
 });
 
 // ───────── Avisos al teléfono (Web Push) ─────────

@@ -61,6 +61,12 @@ import { readShared, requestCompose } from "./lib/compose";
 import { handoffLink, useHandoff } from "./lib/handoff";
 import { qrSvg } from "./lib/qr";
 const SecretVault = lazy(() => import("./components/SecretVault"));
+const MonBoard = lazy(() => import("./components/MonBoard"));
+const MonDashboards = lazy(() => import("./components/MonDashboards"));
+const MonMeet = lazy(() => import("./components/MonMeet"));
+const MonDesk = lazy(() => import("./components/MonDesk"));
+import MonFloat, { openFloatWindow } from "./components/MonFloat";
+import "./lib/installPrompt";
 import CommandPalette from "./components/CommandPalette";
 import MonBrowserWindow from "./components/MonBrowserWindow";
 import { openBrowser } from "./lib/monBrowser";
@@ -70,10 +76,10 @@ import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { study: "Mon Estudio", notes: "Notas de voz", flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", dive: "Mon Dive y Mon Chrome", arduino: "Arduino Local", terminal: "Terminal local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", mirror: "Codemon Mirror", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { study: "Mon Estudio", notes: "Notas de voz", flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", board: "Mon Pizarra", dash: "Mon Paneles", meet: "Mon en reuniones", desk: "Mon en tu escritorio", dive: "Mon Dive y Mon Chrome", arduino: "Arduino Local", terminal: "Terminal local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", mirror: "Codemon Mirror", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 /** Apartados que se quedan abiertos al cambiar de pestaña: lo que estaban haciendo no se interrumpe (Mon Background). */
-const KEEP: Tab[] = ["terminal", "code", "pics", "stickys", "videos", "music", "model3d", "mirror", "flow", "spaces", "lab", "monGames", "study", "notes"];
+const KEEP: Tab[] = ["terminal", "code", "pics", "stickys", "videos", "music", "model3d", "mirror", "flow", "spaces", "lab", "monGames", "study", "notes", "board", "dash", "meet"];
 
 export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
@@ -201,6 +207,7 @@ export default function App() {
     return subscribeActiveProject(project => setProjectContext(project?.ownerUid === user?.uid ? project : null));
   }, [user?.uid]);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [floatWin, setFloatWin] = useState<Window | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [voiceStart, setVoiceStart] = useState<{ mini?: boolean; camera?: boolean }>({});
   const openVoice = (o: { mini?: boolean; camera?: boolean } = {}) => { setVoiceStart(o); setVoiceOpen(true); };
@@ -436,6 +443,9 @@ export default function App() {
           {k === "flow" && <MonFlow plan={plan} isAdmin={isAdmin} features={features} signedIn={!!actor && !guest} onLogin={loginOrDemo}/>}
           {k === "spaces" && <SpacesView uid={actor?.uid ?? null} signedIn={!!actor && !guest} plan={plan} onLogin={loginOrDemo}/>}
           {k === "lab" && <OpenLab plan={plan} signedIn={!!actor && !guest} onLogin={loginOrDemo}/>}
+          {k === "board" && <MonBoard uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
+          {k === "dash" && <MonDashboards uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
+          {k === "meet" && <MonMeet uid={actor && !guest ? actor.uid : null} onLogin={loginOrDemo} onPlans={() => setTab("plans")} onAsk={t => { setTab("chat"); void chats.startNew(t); }}/>}
           {k === "monGames" && <MonGames signedIn={!!actor && !guest} plan={plan} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
           {k === "study" && <MonStudy signedIn={!!actor} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
           {k === "notes" && <MonNotes signedIn={!!actor} onLogin={loginOrDemo} onPlans={() => setTab("plans")} onAsk={text => { setTab("chat"); void chats.startNew(text); }}/>}
@@ -460,6 +470,7 @@ export default function App() {
         {tab === "monlearns" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonlearnsView uid={actor?.uid ?? null} signedIn={!!actor && !guest} onLogin={loginOrDemo}/></Suspense>}
         {tab === "mods" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><ModsView uid={actor?.uid ?? null} signedIn={!!actor && !guest}/></Suspense>}
         {tab === "siteai" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><SiteAI signedIn={!!user} onLogin={loginOrDemo}/></Suspense>}
+        {tab === "desk" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><MonDesk onOpenTab={openTab} onFloat={async () => { setFloatWin(await openFloatWindow()); }}/></Suspense>}
         {tab === "ads" && <AdsView user={user} guest={guest} onLogin={() => void doLogin()}/>}
         {tab === "store" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><StoreView uid={actor?.uid ?? null} signedIn={!!actor && !guest} onLogin={loginOrDemo} onOpenTab={openTab}/></Suspense>}
         {tab === "pulse" && <Suspense fallback={<div className="content-view"><p className="muted">Cargando…</p></div>}><PulseView signedIn={!!actor && !guest} onLogin={loginOrDemo}/></Suspense>}
@@ -486,6 +497,7 @@ export default function App() {
     {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={async (t, img) => { if (await catchSecret(t, img, true)) { setVoiceOpen(false); return true; } return chats.send(t, false, img); }} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}
       onCommand={c => voiceCmdRef.current(c)} startMini={voiceStart.mini} startCamera={voiceStart.camera}/></Suspense>}
     <ModsLayer uid={actor && !guest ? actor.uid : null}/>
+    {floatWin && <MonFloat win={floatWin} messages={chats.messages} streaming={chats.streaming} sending={chats.sending} onSend={t => chats.send(t)} onClose={() => setFloatWin(null)}/>}
     {pres.active && pres.showQrButton && !pres.showBand && !presOpen && <button className="pres-fab" onClick={() => setPresOpen(true)} aria-label="Mostrar el código QR para probar Mon IA"><QrCode size={18}/> Pruébalo</button>}
     {pres.active && presOpen && <PresentationScreen p={pres} onClose={() => setPresOpen(false)}/>}
     <Suspense fallback={null}>

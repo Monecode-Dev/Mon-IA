@@ -56,7 +56,7 @@ function httpError(status: number): ApiError {
 
 /** Llama a una acción del servidor de Mon IA (carpeta api/ en Vercel). */
 /** Acciones que envían contenido a un proveedor de IA en la nube: en modo local no se ejecutan. El resto (cuenta, panel) sí. */
-const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research", "browse", "deviceAI"]);
+const CLOUD_AI_ACTIONS = new Set(["chat", "monCode", "generatePicture", "transcribe", "appAI", "speak", "judge", "research", "browse", "deviceAI", "monCanvas"]);
 export async function post<O>(name: string, data: unknown, signal?: AbortSignal): Promise<O> {
   if (CLOUD_AI_ACTIONS.has(name) && readAiMode() !== "cloud") throw new ApiError("functions/local-not-ready", "Esta acción requiere el modo Nube. No se enviará a un proveedor externo mientras estés en modo local.");
   const res = await send(`/api/${name}`, { method: "POST", headers: await headers(), body: JSON.stringify({ data }), signal });

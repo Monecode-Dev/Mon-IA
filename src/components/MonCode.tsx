@@ -2,7 +2,7 @@ import { peekPrefill } from "../lib/voiceCommands";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { Wrench, ArrowLeftRight, ChevronDown, ChevronRight, Copy, Download, ExternalLink, Eye, EyeOff, File, FilePlus, Files, Folder, FolderPlus, History, LogIn,
-  Maximize2, Minimize2, Monitor, Rocket, PanelBottom, PanelLeft, PanelRight, Pencil, Play, Plus, RefreshCw, Search, Smartphone, Sparkles, Trash2, Upload, X } from "lucide-react";
+  Maximize2, Minimize2, Rocket, PanelBottom, PanelLeft, PanelRight, Pencil, Play, Plus, RefreshCw, RotateCw, Search, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { db } from "../lib/firebase";
 import { call } from "../lib/api";
 import { MONIA_BRIDGE, appAiModels, usesMonIA } from "../lib/appAi";
@@ -23,10 +23,11 @@ import { publishActiveProject } from "../lib/workMode";
 import { TEMPLATES, detectLang, langById, mainFile } from "../lib/codeLangs";
 import type { RunView } from "../lib/codeRunner";
 import RunPanel from "./code/RunPanel";
+import DeviceFrame, { DEVICES, type DevicePreset } from "./code/DeviceFrame";
 import { binaryKind, binarySize, fileBytes, isBinaryContent, projectPath, readProjectFile, type Skipped } from "../lib/projectFiles";
 
 type Pos = "right" | "left" | "bottom" | "hidden";
-interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; side: boolean; /** ancho del panel de archivos/agente (px) */ sideW: number; /** panel a la derecha */ sideRight: boolean }
+interface Layout { pos: Pos; size: number; max: boolean; device: "desktop" | "mobile"; /** qué dispositivo simula la vista de celular */ phone?: DevicePreset; /** girado */ land?: boolean; side: boolean; /** ancho del panel de archivos/agente (px) */ sideW: number; /** panel a la derecha */ sideRight: boolean }
 const LAYOUT_KEY = "mon-code-layout";
 const LAYOUT_DEFAULT: Layout = { pos: "right", size: 46, max: false, device: "desktop", side: true, sideW: 380, sideRight: false };
 const loadLayout = (): Layout => { try { return { ...LAYOUT_DEFAULT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}") }; } catch { return LAYOUT_DEFAULT; } };
@@ -252,12 +253,17 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
         <option value="">IA del proyecto: sin elegir</option>{aiChoices.map(m => <option key={m} value={m}>IA: {m}</option>)}
         {aiModel && !aiChoices.includes(aiModel) && <option value={aiModel}>IA: {aiModel} (fuera de tu plan)</option>}</select>}
       <button title="Ejecutar de nuevo" aria-label="Ejecutar de nuevo" onClick={run}><RefreshCw size={14}/></button>
-      <button title={layout.device === "mobile" ? "Vista de escritorio" : "Vista de celular"} aria-label="Cambiar dispositivo" onClick={() => setLayout({ device: layout.device === "mobile" ? "desktop" : "mobile" })}>{layout.device === "mobile" ? <Monitor size={14}/> : <Smartphone size={14}/>}</button>
+      <select className="mini-select mc-device" value={layout.device === "mobile" ? layout.phone ?? "phone" : "desktop"} aria-label="Ver como" title="Ver cómo se ve en otro dispositivo"
+        onChange={e => { const v = e.target.value; if (v === "desktop") setLayout({ device: "desktop" }); else setLayout({ device: "mobile", phone: v as DevicePreset }); }}>
+        <option value="desktop">Compu</option>{(Object.keys(DEVICES) as DevicePreset[]).map(k => <option key={k} value={k}>{DEVICES[k].name}</option>)}</select>
+      {layout.device === "mobile" && <button title={layout.land ? "Poner vertical" : "Poner horizontal"} aria-label="Girar el dispositivo" onClick={() => setLayout({ land: !layout.land })}><RotateCw size={14}/></button>}
       <button title="Abrir en otra pestaña" aria-label="Abrir en otra pestaña" onClick={openTab} disabled={!html}><ExternalLink size={14}/></button>
       <button title={layout.max ? "Volver al diseño anterior" : "Maximizar"} aria-label="Maximizar" onClick={() => setLayout({ max: !layout.max })}>{layout.max ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}</button>
       <button className={`mc-console-btn${errorsNow.length ? " bad" : ""}`} onClick={() => setShowConsole(s => !s)} title="Consola">Consola{errorsNow.length ? ` · ${errorsNow.length} error${errorsNow.length > 1 ? "es" : ""}` : ""}</button>
     </div>
-    <div className="mc-frame-wrap">{html ? <iframe key={runKey} ref={frame} title="Vista previa de Mon Code" sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock" srcDoc={html}/>
+    <div className="mc-frame-wrap">{html ? layout.device === "mobile"
+      ? <DeviceFrame preset={layout.phone ?? "phone"} land={!!layout.land}>{(w, h) => <iframe key={runKey} ref={frame} title="Vista previa de Mon Code" sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock" srcDoc={html} style={{ width: w, height: h, flex: "none", maxWidth: "none" }}/>}</DeviceFrame>
+      : <iframe key={runKey} ref={frame} title="Vista previa de Mon Code" sandbox="allow-scripts allow-modals allow-forms allow-pointer-lock" srcDoc={html}/>
       : <p className="muted mc-empty">Crea un archivo <code>index.html</code> para ver la vista previa.</p>}</div>
     {showConsole && <div className="mc-console">{logs.length ? logs.map((l, i) => <div key={i} className={`mc-log ${l.type}`}>{l.msg}</div>) : <div className="muted tiny">Sin mensajes.</div>}</div>}
   </div>;
