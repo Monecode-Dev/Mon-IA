@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { post } from "./api";
 import { notify } from "./notify";
+import { syncJobs, tagOf } from "./activity";
 
 export type MinimonSkill = "organizar" | "escribir" | "explicar" | "ideas" | "codigo" | "revisar";
 export type MinimonAccessory = "lazo" | "lentes" | "bufanda" | "flor" | "gorro" | "audifonos" | "ninguno";
@@ -41,20 +42,32 @@ const readSeen = (): Record<string, string> => { try { return JSON.parse(localSt
 function announce(prev: MinimonsState | null, next: MinimonsState) {
   const seen = readSeen(); let changed = false;
   for (const j of next.jobs) {
-    if (j.parentId || (j.status !== "ready" && j.status !== "needs")) continue;
+    if (j.parentId || (j.status !== "ready" && j.status !== "needs" && j.status !== "failed")) continue;
     const key = `${j.status}:${j.finishedMs ?? 0}`;
     if (seen[j.id] === key) continue;
     const before = prev?.jobs.find(x => x.id === j.id);
     // Solo se avisa si se vio cambiar (o si llegó listo mientras la app estaba cerrada y es reciente).
     if ((before && before.status !== j.status) || (!before && prev && Date.now() - (j.finishedMs ?? 0) < 600_000) || (!prev && Date.now() - (j.finishedMs ?? 0) < 600_000)) {
       const name = j.group ? "Tus Mínimons" : next.team.find(m => m.id === j.minimonId)?.name ?? "Tu Mínimon";
-      notify({ kind: "duet", tab: "duet", title: j.status === "ready" ? `${name} ${j.group ? "terminaron" : "terminó"} tu encargo` : `${name} te pregunta algo`, body: j.status === "ready" ? (j.summary || j.text).slice(0, 140) : (j.question ?? "").slice(0, 140) });
+      const tag = tagOf(`mm-${j.id}`);
+      if (j.status === "ready") notify({ kind: "duet", cat: "done", tab: "duet", tag, title: `${name} ${j.group ? "terminaron" : "terminó"} tu encargo`, body: (j.summary || j.text).slice(0, 140) });
+      else if (j.status === "needs") notify({ kind: "duet", cat: "needs", tab: "duet", tag, title: `${name} te ${j.group ? "preguntan" : "pregunta"} algo`, body: (j.question ?? "").slice(0, 140) });
+      else notify({ kind: "duet", cat: "error", tab: "duet", tag, title: `${name} no ${j.group ? "pudieron" : "pudo"} terminar tu encargo`, body: (j.error || j.text).slice(0, 140) });
     }
     seen[j.id] = key; changed = true;
   }
   if (changed) { const keep = new Set(next.jobs.map(j => j.id)); try { localStorage.setItem(SEEN, JSON.stringify(Object.fromEntries(Object.entries(seen).filter(([k]) => keep.has(k))))); } catch { /* sin espacio */ } }
 }
-function set(next: MinimonsState) { const prev = state; state = next; announce(prev, next); emit(); schedule(); }
+/** Los encargos en curso salen en el indicador «Trabajando» de arriba. */
+function syncActivity(next: MinimonsState) {
+  const now = Date.now();
+  syncJobs("mm-", next.jobs.filter(j => !j.parentId && (j.status === "queued" || j.status === "working") && now - (j.startedMs ?? j.createdMs) < 30 * 60_000).map(j => {
+    const name = j.group ? "Tus Mínimons" : next.team.find(m => m.id === j.minimonId)?.name ?? "Tu Mínimon";
+    return { id: `mm-${j.id}`, kind: "duet" as const, tab: "duet", title: `${name}: ${j.text.replace(/\s+/g, " ").slice(0, 50)}`, startMs: j.startedMs ?? j.createdMs,
+      step: j.status === "queued" ? "En cola" : j.group ? `Repartido entre ${j.children?.length ?? 2} Mínimons` : "Trabajando en tu encargo" };
+  }), false);
+}
+function set(next: MinimonsState) { const prev = state; state = next; announce(prev, next); syncActivity(next); emit(); schedule(); }
 
 type Op = "list" | "tick" | "run" | "assign" | "split" | "answer" | "retry" | "archive" | "delete" | "clearDone" | "member" | "addMember" | "removeMember" | "resetTeam";
 export async function minimonsCall(op: Op, extra: { id?: string; text?: string; minimonId?: string; member?: Partial<Minimon> } = {}): Promise<MinimonsState & { splitFailed?: boolean }> {

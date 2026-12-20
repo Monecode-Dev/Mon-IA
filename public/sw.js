@@ -31,7 +31,7 @@ self.addEventListener("fetch", e => {
 });
 
 // Al tocar una notificación: enfoca Mon IA (o la abre) y la lleva a la pestaña indicada.
-const TABS = ["chat", "code", "pics", "stickys", "sandbox", "games", "plans", "settings", "arduino", "study", "notes", "videos", "music", "model3d"];
+const TABS = ["chat", "code", "pics", "stickys", "sandbox", "games", "plans", "settings", "arduino", "study", "notes", "videos", "music", "model3d", "duet"];
 self.addEventListener("notificationclick", e => {
   e.notification.close();
   const tab = e.notification.data && TABS.includes(e.notification.data.tab) ? e.notification.data.tab : "";

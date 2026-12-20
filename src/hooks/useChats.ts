@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
-import { call, streamChat } from "../lib/api";
+import { call, describeError, streamChat } from "../lib/api";
 import { notify } from "../lib/notify";
+import { asksSomething, startJob, syncJobs, tagOf } from "../lib/activity";
+/** Abre una conversación en el chat (desde el indicador «Trabajando» o un aviso). */
+const openChatTab = () => window.dispatchEvent(new CustomEvent("mon:open-tab", { detail: "chat" }));
 import type { ChatMessage, ChatMeta, UsageSummary } from "../lib/types";
 import { readLocalAlias, type AiMode } from "../lib/monLocal";
 import { phoneModelById, readPhoneModel } from "../lib/phoneLocal";
@@ -57,9 +60,14 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     const now = new Set(chats.filter(c => fresh(c.working)).map(c => c.id));
     for (const id of prevWorking.current) if (!now.has(id) && id !== liveId.current) {
       const c = chats.find(x => x.id === id);
-      if (c) notify({ kind: "reply", title: "Mon terminó en segundo plano", body: c.title, tab: "chat" });
+      if (c) notify({ kind: "reply", cat: "done", title: "Mon terminó en segundo plano", body: c.title, tab: "chat", tag: tagOf(`bg-${id}`) });
     }
     prevWorking.current = now;
+    // El indicador «Trabajando» también muestra las respuestas que siguen en el servidor (Mon Background).
+    syncJobs("bg-", chats.filter(c => now.has(c.id) && c.id !== liveId.current).map(c => ({
+      id: `bg-${c.id}`, kind: "reply" as const, title: c.title || "Una conversación", step: "Respondiendo en segundo plano", tab: "chat",
+      startMs: Number(c.working?.since) || undefined, open: () => { setActiveId(c.id); openChatTab(); },
+    })), false);
   }, [chats]);
   // Al cambiar de cuenta o de modo se cierra la conversación abierta. No cuando alguien sin cuenta
   // envía su primer mensaje y se crea su sesión de invitado: ahí la conversación nueva debe seguir a la vista.
@@ -101,6 +109,17 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     setError(null); setSending(true); setStreaming(""); setStatus("Analizando solicitud");
     abort.current = new AbortController();
     let raf = 0;
+    // Trabajo visible en el indicador «Trabajando» y en los avisos (como en Claude Duet).
+    const chatTitle = chatsRef.current.find(c => c.id === req.chatId)?.title;
+    const asked = ("text" in req && typeof req.text === "string" ? req.text : "").replace(/\s+/g, " ").trim();
+    const job = startJob({
+      id: `chat-${req.chatId}`, kind: "reply", tab: "chat", step: "Analizando solicitud",
+      title: req.action === "continue" ? "Continuando la respuesta" : req.action === "regenerate" ? "Otra respuesta" : chatTitle || (asked ? `«${asked.slice(0, 48)}${asked.length > 48 ? "…" : ""}»` : "Tu mensaje"),
+      open: () => { setActiveId(req.chatId); openChatTab(); },
+    });
+    let wrote = false;
+    const onStatus = (st: string) => { setStatus(st); if (st) job.step(st); };
+    let finished = false;
     try {
       let text = "";
       liveId.current = req.chatId;
@@ -109,11 +128,14 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
       // Velocidad en celular: se pintan los trozos del streaming una vez por cuadro (no una vez por trozo).
       let buf = "";
       const flush = () => { raf = 0; const b = buf; buf = ""; if (b) setStreaming(s => s + b); };
-      const r = await streamChat({ ...req, ...cloudExtra }, d => { text += d; buf += d; setStatus(""); if (!raf) raf = requestAnimationFrame(flush); }, abort.current.signal, setStatus);
-      // Aviso si la persona cambió de pestaña o minimizó mientras la IA respondía.
+      const r = await streamChat({ ...req, ...cloudExtra }, d => { text += d; buf += d; setStatus(""); if (!wrote) { wrote = true; job.step("Escribiendo la respuesta"); } if (!raf) raf = requestAnimationFrame(flush); }, abort.current.signal, onStatus);
+      // Aviso si la persona cambió de pestaña, de apartado o minimizó mientras la IA respondía.
       if (r && !("pending" in r && r.pending)) {
-        const body = (text || ("localAnswer" in r ? String(r.localAnswer || "") : "")).replace(/[#*_`>\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
-        notify({ kind: "reply", title: "La IA ya respondió", body, tab: "chat", onlyWhenHidden: true });
+        const full = text || ("localAnswer" in r ? String(r.localAnswer || "") : "");
+        const body = full.replace(/[#*_`>\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
+        if (asksSomething(full)) job.needs({ title: "Mon IA te pregunta algo", body, tab: "chat", onlyWhenAway: true });
+        else job.done({ title: "Mon IA ya respondió", body, tab: "chat", onlyWhenAway: true });
+        finished = true;
       }
       if ("guestLeft" in r && typeof r.guestLeft === "number") setGuestLeft(r.guestLeft);
       if ("usage" in r && r.usage) setUsage(r.usage);
@@ -122,12 +144,15 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
       // Si se cortó la conexión pero el servidor sigue trabajando (Mon Background), no es un error: la respuesta llega sola.
       const kind = (e as { details?: { kind?: string } }).details?.kind;
       const stillWorking = (kind === "partial" || kind === "network" || kind === "offline") && fresh(chatsRef.current.find(c => c.id === req.chatId)?.working);
-      if ((e as Error).name !== "AbortError" && !stillWorking) { setError(e); const u = (e as { details?: { usage?: UsageSummary } }).details?.usage; if (u) setUsage(u); }
+      if ((e as Error).name !== "AbortError" && !stillWorking) {
+        setError(e); const u = (e as { details?: { usage?: UsageSummary } }).details?.usage; if (u) setUsage(u);
+        const info = describeError(e); job.fail({ title: info.title, body: info.message, tab: "chat", onlyWhenAway: true }); finished = true;
+      }
       if (stillWorking) return { chatId: req.chatId, messageId: "", provider: "", model: "", pending: true };
       // Si la respuesta se cortó, el mensaje ya quedó guardado: no se vuelve a mandar (la caja de texto se limpia) y se puede «Continuar».
       if ((e as { details?: { kind?: string } }).details?.kind === "partial" && req.action !== "continue" && !req.messages) return { chatId: req.chatId, messageId: "", provider: "", model: "", cut: true };
       return null;
-    } finally { if (raf) cancelAnimationFrame(raf); setSending(false); setStreaming(""); setStatus(""); liveId.current = null; }
+    } finally { if (!finished) job.cancel(); if (raf) cancelAnimationFrame(raf); setSending(false); setStreaming(""); setStatus(""); liveId.current = null; }
   }, [aiMode]);
 
   const saveLocal = useCallback((next: LocalChat[]) => {

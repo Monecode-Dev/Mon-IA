@@ -5,6 +5,7 @@ import ErrorCard from "./ErrorCard";
 import VoiceButton from "./VoiceButton";
 import { call, type MediaJob, type MediaKind } from "../lib/api";
 import { notify } from "../lib/notify";
+import { syncJobs, tagOf } from "../lib/activity";
 
 const IDEAS: Record<MediaKind, string[]> = {
   video: ["Un conejito blanco de peluche caminando por el parque central de Villanueva al atardecer", "Toma aérea de un volcán de Guatemala con nubes, estilo cine", "Un robot pequeño regando plantas en una azotea, animación 3D"],
@@ -75,6 +76,14 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
   const [items, setItems] = useState<MediaJob[]>([]);
   const polling = useRef(new Set<string>());
+  // Los videos y canciones en curso salen en el indicador «Trabajando».
+  useEffect(() => {
+    syncJobs(`studio-${kind}-`, items.filter(x => x.status === "running").map(x => ({
+      id: `studio-${kind}-${x.id}`, kind: "info" as const, title: `${kind === "video" ? "Video" : "Canción"}: ${x.prompt.slice(0, 50)}`, step: `Creando tu ${TEXT[kind].noun} (de 1 a 5 minutos)`,
+      tab: kind === "video" ? "videos" : "music", startMs: x.createdAtMs,
+    })), false);
+  }, [items, kind]);
+  useEffect(() => () => syncJobs(`studio-${kind}-`, []), [kind]);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -88,9 +97,10 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
         setItems(list => list.map(x => x.id === id ? { ...x, ...j } : x));
         if (j.status !== "running") {
           polling.current.delete(id);
+          const tab = kind === "video" ? "videos" : "music";
           notify(j.status === "done"
-            ? { kind: "info", title: `Tu ${t.noun} está listo`, body: j.prompt.slice(0, 90), tab: kind === "video" ? "videos" : "music" }
-            : { kind: "info", title: `No se pudo crear tu ${t.noun}`, body: j.error ?? "", tab: kind === "video" ? "videos" : "music" });
+            ? { kind: "info", cat: "done", title: `Tu ${t.noun} está listo`, body: j.prompt.slice(0, 90), tab, tag: tagOf(`studio-${id}`) }
+            : { kind: "info", cat: "error", title: `No se pudo crear tu ${t.noun}`, body: j.error ?? "", tab, tag: tagOf(`studio-${id}`) });
           return;
         }
       } catch { /* reintenta */ }

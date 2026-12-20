@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Bot, Camera, Check, CircleDashed, Compass, FileDiff, Loader2, MessageSquarePlus, Play, RotateCcw, Square, X } from "lucide-react";
 import { openBrowser } from "../../lib/monBrowser";
 import { enterSends } from "../../lib/device";
-import { streamCall } from "../../lib/api";
+import { describeError, streamCall } from "../../lib/api";
+import { startJob, type JobHandle } from "../../lib/activity";
 import { ALL_MODELS, EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
 import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
 import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } from "../../lib/codeEdits";
@@ -96,6 +97,16 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   const setAuto = (v: boolean) => { setAutoState(v); localStorage.setItem(AUTO_KEY, v ? "1" : "0"); };
   const [text, setText] = useState(""); const [turns, setTurns] = useState<Turn[]>([]); const [busy, setBusy] = useState(false); const [status, setStatus] = useState("");
   const [live, setLive] = useState(""); const [error, setError] = useState<unknown>(null); const [autoFix, setAutoFix] = useState(true);
+  // Trabajo de Mon Code en el indicador «Trabajando» y en los avisos (sigue aunque cambies de apartado).
+  const jobRef = useRef<JobHandle | null>(null);
+  const beginJob = (instruction: string) => { jobRef.current?.cancel(); jobRef.current = startJob({ kind: "code", tab: "code", title: `Mon Code: ${instruction.replace(/\s+/g, " ").trim().slice(0, 50) || "tu código"}`, step: "Leyendo tu proyecto" }); };
+  const endJob = (cat: "done" | "needs" | "error", title: string, body: string) => {
+    const j = jobRef.current; jobRef.current = null;
+    if (j) (cat === "done" ? j.done : cat === "needs" ? j.needs : j.fail)({ title, body, tab: "code" });
+    else notify({ kind: "code", cat, title, body, tab: "code" });
+  };
+  useEffect(() => { if (status) jobRef.current?.step(status.replace(/[✓🔎↩️⚠️]/gu, "").trim()); }, [status]);
+  useEffect(() => () => { jobRef.current?.cancel(); }, []);
   const [review, setReview] = useState<{ notes: string; changes: AgentChange[]; accepted: string[]; instruction: string; fix: boolean } | null>(null);
   const [build, setBuild] = useState<Build | null>(null); const [zoom, setZoom] = useState<Shot | null>(null);
   const [resume, setResume] = useState<{ instruction: string; steps: string[]; reqs: string[]; next: number; report: string; shot: string; start: Record<string, string> } | null>(null);
@@ -231,13 +242,14 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     focusNow.current = new Set(); notesNow.current = []; usedNotes.current = 0;
     add({ role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction });
     abort.current = new AbortController();
+    beginJob(fix ? "corregir los errores" : instruction);
     try {
       if (auto && mode !== "explicar") await work(instruction, errors);
       else await proposal(instruction, errors, fix);
     } catch (e) {
-      if ((e as Error).name !== "AbortError") { setError(e); if (!fix) setText(instruction); }
+      if ((e as Error).name !== "AbortError") { setError(e); if (!fix) setText(instruction); endJob("error", "Mon Code no pudo terminar", describeError(e).message); }
       else setStatus("Cancelado. Lo que ya se aplicó sigue en el proyecto (puedes deshacerlo en el historial).");
-    } finally { setBusy(false); setLive(""); setBuild(null); leftoverNotes(); }
+    } finally { jobRef.current?.cancel(); jobRef.current = null; setBusy(false); setLive(""); setBuild(null); leftoverNotes(); }
   }
 
   // ── Modo «trabajar solo»: plan → pasos (aplicar, probar, capturar) → corregir lo que falle ──
@@ -381,7 +393,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
       add({ role: "summary", text: `${parts}. ${ok ? (lastCheck ? "La última prueba pasó sin errores." : "No se pudo probar aquí.") : "La última prueba todavía muestra problemas."}`, summary: { changes: changed, before: start, after: cur, tryIt, ok } });
       add({ role: "assistant", text: "", undo: start });
     }
-    notify({ kind: "code", title: ok ? "Mon Code terminó tu código" : "Mon Code terminó, con algo por revisar", body: instruction.slice(0, 100), tab: "code" });
+    endJob(ok ? "done" : "needs", ok ? "Mon Code terminó tu código" : "Mon Code terminó, con algo por revisar", instruction.slice(0, 100));
   }
 
   // ── Modo «revisar antes de aplicar» (el de siempre) ──
@@ -398,7 +410,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     const preWarn = pre.length ? `\n\n⚠️ Revisé estos cambios antes de ejecutarlos y encontré ${pre.length} error(es):\n${pre.slice(0, 3).map(p => `· ${p}`).join("\n")}` : "";
     add({ role: "assistant", text: (notes || (changes.length ? "Listo. Revisa los cambios." : reply)) + warn + preWarn, ...(proposed.length ? { files: proposed, project: Object.entries(merged).map(([path, content]) => ({ path, content, lang: path.split(".").pop() ?? "" })) } : {}) });
     if (changes.length) setReview({ notes, changes, accepted: changes.map(c => c.path), instruction, fix }); else setStatus("Trabajo terminado");
-    notify({ kind: "code", title: changes.length ? "Mon Code tiene tu código listo para revisar" : "Mon Code respondió", body: instruction.slice(0, 100), tab: "code" });
+    endJob(changes.length ? "needs" : "done", changes.length ? "Mon Code tiene cambios para que los revises" : "Mon Code respondió", instruction.slice(0, 100));
   }
   async function applyReview() {
     if (!review) return;
@@ -418,9 +430,10 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   async function continueBuild() {
     if (!resume || busy) return;
     const r = resume; setResume(null); setBusy(true); setError(null); abort.current = new AbortController();
+    beginJob(r.instruction);
     try { await work(r.instruction, "", r); }
-    catch (e) { if ((e as Error).name !== "AbortError") setError(e); }
-    finally { setBusy(false); setLive(""); setBuild(null); leftoverNotes(); }
+    catch (e) { if ((e as Error).name !== "AbortError") { setError(e); endJob("error", "Mon Code no pudo terminar", describeError(e).message); } }
+    finally { jobRef.current?.cancel(); jobRef.current = null; setBusy(false); setLive(""); setBuild(null); leftoverNotes(); }
   }
 
   const consoleErrors = logs.filter(l => l.type === "error");

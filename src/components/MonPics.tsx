@@ -10,10 +10,10 @@ import ErrorCard from "./ErrorCard";
 import PicEditor from "./PicEditor";
 import { Pencil, RefreshCw, Shuffle, UserRound } from "lucide-react";
 import { db } from "../lib/firebase";
-import { call } from "../lib/api";
+import { call, describeError } from "../lib/api";
 import { usePublicConfig } from "../lib/publicConfig";
 import VoiceButton from "./VoiceButton";
-import { notify } from "../lib/notify";
+import { startJob } from "../lib/activity";
 
 interface Pic { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [
@@ -64,12 +64,13 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
     const extra = again ? undefined : STYLES.find(s => s[0] === style)?.[1];
     const editPhoto = !again && photo ? photo : "";
     setBusy(true); setError(null);
+    const job = startJob({ kind: "pics", tab: "pics", title: `Mon Pics: ${p.slice(0, 50)}`, step: editPhoto ? "Editando tu foto" : "Creando tu imagen" });
     try {
       await call.generatePicture(extra ? `${p}, ${extra}` : p, undefined, editPhoto ? { image: editPhoto, strength } : undefined, editPhoto ? "Mon-2.4-Picture-Edit" : "Mon-2.4-Picture", undefined, false, editPhoto ? undefined : { aspect, refs: again ? [] : refs });
       if (!again) { setPhoto(""); if (model === "Mon-2.4-Picture-Edit") setModel("Mon-2.4-Picture"); }
-      loadUsage(); notify({ kind: "pics", title: "Tu imagen de Mon Pics está lista", body: p.slice(0, 100), tab: "pics" });
+      loadUsage(); job.done({ title: "Tu imagen de Mon Pics está lista", body: p.slice(0, 100) });
     }
-    catch (e) { setError(e); loadUsage(); } finally { setBusy(false); }
+    catch (e) { setError(e); loadUsage(); job.fail({ title: describeError(e).title, body: describeError(e).message }); } finally { job.cancel(); setBusy(false); }
   }
   const pickPhoto = (f: File) => void compressImage(f, 400_000, [[512, 0.9], [512, 0.8], [448, 0.7]]).then(x => { setPhoto(x); setRefs([]); setModel("Mon-2.4-Picture-Edit"); }).catch(x => setError((x as Error).message));
   const pickRef = (f: File) => void compressImage(f, 400_000, [[512, 0.9], [512, 0.8], [448, 0.7]]).then(x => { setRefs(r => [...r, x].slice(-3)); setPhoto(""); setModel("Mon-2.4-Picture"); }).catch(x => setError((x as Error).message));
