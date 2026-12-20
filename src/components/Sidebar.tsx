@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import type { User } from "firebase/auth";
-import { AtSign, Blocks, Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug, Workflow, Users, Store, Newspaper, Scale, Loader2, Terminal, MonitorUp, GraduationCap, NotebookPen } from "lucide-react";
+import { AtSign, Blocks, Clapperboard, Crown, FlaskConical, Gamepad2, LogIn, MessageSquare, Pencil, Plus, Search, Settings, LayoutGrid, Trash2, X, Cpu, Megaphone, Globe, Plug, Workflow, Users, Store, Newspaper, Scale, Loader2, Terminal, MonitorUp, GraduationCap, NotebookPen } from "lucide-react";
 import type { ChatMeta } from "../lib/types";
 import Mascot from "./Mascot";
 
 /** Muestra Mon Videos y Mon Música (se crean en el navegador, sin proveedores externos). */
 export const STUDIO_ON = true;
-export type Tab = "chat" | "terminal" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "siteai" | "connectors" | "monlearns" | "mods" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings" | "flow" | "spaces" | "store" | "pulse" | "lab" | "monGames" | "dive" | "study" | "notes";
+export type Tab = "chat" | "terminal" | "code" | "pics" | "sandbox" | "stickys" | "videos" | "music" | "model3d" | "mirror" | "siteai" | "connectors" | "monlearns" | "mods" | "games" | "pubs" | "arduino" | "plans" | "ads" | "settings" | "flow" | "spaces" | "store" | "pulse" | "lab" | "monGames" | "dive" | "study" | "notes";
 
 interface Props {
   user: User | null; localMode: boolean; tab: Tab; setTab: (t: Tab) => void; open: boolean; close: () => void;
@@ -50,6 +50,7 @@ export default function Sidebar(p: Props) {
         {STUDIO_ON && nav("videos", <Mascot kind="video" size={20} still/>, "Mon Videos")}
         {STUDIO_ON && nav("music", <Mascot kind="music" size={20} still/>, "Mon Música")}
         {nav("model3d", <Mascot kind="build" size={20} still/>, "Mon 3D")}
+        {nav("mirror", <Clapperboard size={17}/>, "Codemon Mirror")}
         {nav("dive", <MonitorUp size={17}/>, "Mon Dive y Chrome")}
         {!p.localMode && nav("study", <GraduationCap size={17}/>, "Mon Estudio")}
         {!p.localMode && nav("notes", <NotebookPen size={17}/>, "Notas de voz")}

@@ -37,6 +37,7 @@ const MonPics = lazy(() => import("./components/MonPics"));
 const MonStickys = lazy(() => import("./components/MonStickys"));
 const MonStudio = lazy(() => import("./components/MonCreate"));
 const Mon3D = lazy(() => import("./components/Mon3D"));
+const CodemonMirror = lazy(() => import("./components/mirror/CodemonMirror"));
 const SiteAI = lazy(() => import("./components/SiteAI"));
 const Connectors = lazy(() => import("./components/Connectors"));
 const MonlearnsView = lazy(() => import("./components/Monlearns"));
@@ -69,10 +70,10 @@ import type { AgentDoc } from "./components/Sandbox";
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
 const AdminGate = lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminGate })));
 
-const TITLES: Record<Tab, string> = { study: "Mon Estudio", notes: "Notas de voz", flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", dive: "Mon Dive y Mon Chrome", arduino: "Arduino Local", terminal: "Terminal local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
+const TITLES: Record<Tab, string> = { study: "Mon Estudio", notes: "Notas de voz", flow: "Mon Flow", spaces: "Espacios compartidos", store: "Tienda Mon", pulse: "Mon Pulse", lab: "Mon Open Lab", monGames: "Mon Games", dive: "Mon Dive y Mon Chrome", arduino: "Arduino Local", terminal: "Terminal local", chat: "Chat", code: "Mon Code", pics: "Mon Pics", sandbox: "Sandbox de IA", stickys: "Mon Stickys", videos: "Mon Videos", music: "Mon Música", model3d: "Mon 3D", mirror: "Codemon Mirror", siteai: "IA en tu página web", connectors: "Conectores", monlearns: "Monlearns", mods: "Mods", games: "Juegos del clan", pubs: "Publicaciones", plans: "Planes", ads: "Anuncios", settings: "Configuración" };
 
 /** Apartados que se quedan abiertos al cambiar de pestaña: lo que estaban haciendo no se interrumpe (Mon Background). */
-const KEEP: Tab[] = ["terminal", "code", "pics", "stickys", "videos", "music", "model3d", "flow", "spaces", "lab", "monGames", "study", "notes"];
+const KEEP: Tab[] = ["terminal", "code", "pics", "stickys", "videos", "music", "model3d", "mirror", "flow", "spaces", "lab", "monGames", "study", "notes"];
 
 export type ThemeMode = "system" | "dark" | "light";
 /** Tema: el del sistema (por defecto), claro u oscuro. */
@@ -431,6 +432,7 @@ export default function App() {
           {STUDIO_ON && k === "videos" && <MonStudio kind="video" uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
           {STUDIO_ON && k === "music" && <MonStudio kind="music" uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
           {k === "model3d" && <Mon3D uid={actor?.uid ?? null} onLogin={loginOrDemo} onPlans={() => setTab("plans")}/>}
+          {k === "mirror" && <CodemonMirror uid={actor?.uid ?? null} plan={plan} dark={resolvedTheme === "dark"} onLogin={loginOrDemo} onPlans={() => setTab("plans")} onOpenTab={openTab}/>}
           {k === "flow" && <MonFlow plan={plan} isAdmin={isAdmin} features={features} signedIn={!!actor && !guest} onLogin={loginOrDemo}/>}
           {k === "spaces" && <SpacesView uid={actor?.uid ?? null} signedIn={!!actor && !guest} plan={plan} onLogin={loginOrDemo}/>}
           {k === "lab" && <OpenLab plan={plan} signedIn={!!actor && !guest} onLogin={loginOrDemo}/>}
