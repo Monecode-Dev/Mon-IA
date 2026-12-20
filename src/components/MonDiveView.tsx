@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Download, Globe, MonitorUp, MousePointer2, RefreshCw, Smartphone, X } from "lucide-react";
 import { canShareScreen } from "../lib/screenShare";
 import { monChromePing } from "../lib/monChrome";
+import { ANDROID_DIVE_DOWNLOAD, MONLOCAL_DOWNLOAD, isAndroid } from "../lib/downloads";
 
 /** Archivo que se genera en cada build con scripts/pack-monchrome.mjs. */
 export const MON_CHROME_ZIP = "/downloads/mon-chrome.zip";
@@ -42,8 +43,11 @@ export default function MonDiveView({ onVoice }: { onVoice?: () => void }) {
     </div></header>
 
     {phone && <div className="panel dive-phone"><Smartphone size={20}/><div>
-      <b>Funcionan en una computadora</b>
-      <p className="tiny">Abre Mon IA en una computadora con Chrome o Edge para usarlos. Los navegadores del teléfono no permiten compartir la pantalla ni instalar extensiones.</p>
+      <b>En el teléfono</b>
+      <p className="tiny">{isAndroid()
+        ? <>Abre el modo voz y muéstrale algo a Mon con la cámara o sube una captura. Para que Mon vea tu pantalla en vivo, instala la app Mon Dive para Android (gratis).</>
+        : <>Abre el modo voz y muéstrale algo a Mon con la cámara, comparte la pantalla si tu iPhone lo permite o sube una captura.</>}</p>
+      {isAndroid() && <a className="primary small button-link" href={ANDROID_DIVE_DOWNLOAD}><Download size={15}/> Descargar app Mon Dive (.apk)</a>}
     </div></div>}
 
     <div className="dive-cards">
@@ -55,9 +59,9 @@ export default function MonDiveView({ onVoice }: { onVoice?: () => void }) {
           <li>Toca el botón de la <b>pantalla</b>, arriba.</li>
           <li>Elige qué compartir y háblale a Mon.</li>
         </ol>
-        {onVoice && canDive
+        {onVoice && (canDive || phone)
           ? <button className="primary small" onClick={onVoice}><MonitorUp size={15}/> Abrir modo voz</button>
-          : <p className="tiny muted">{phone ? "Disponible en la computadora." : "El modo voz no está disponible ahora mismo."}</p>}
+          : <p className="tiny muted">El modo voz no está disponible ahora mismo.</p>}
       </article>
 
       <article className="panel dive-card">
@@ -80,6 +84,14 @@ export default function MonDiveView({ onVoice }: { onVoice?: () => void }) {
       <article className="panel dive-card">
         <h3><MousePointer2 size={18}/> Control del equipo <small className="muted">Windows</small></h3>
         <p className="tiny">Con MonLocal abierto en tu PC, Mon puede mover el ratón y escribir por ti, siempre con tu aprobación en MonLocal. Se activa con el botón del cursor en el modo voz. Para detenerlo: <b>Ctrl + Alt + Esc</b>.</p>
+        {!phone && <>
+          <ol className="dive-steps">
+            <li>Descarga MonLocal y ábrelo. Se instala solo, sin pasos extra.</li>
+            <li>Si Windows avisa que la app no es conocida, toca <b>Más información</b> y luego <b>Ejecutar de todas formas</b>.</li>
+            <li>En el modo voz toca el botón del cursor. MonLocal te pide permiso una vez.</li>
+          </ol>
+          <a className="primary small button-link" href={MONLOCAL_DOWNLOAD}><Download size={15}/> Descargar MonLocal para Windows</a>
+        </>}
       </article>
     </div>
   </section>;

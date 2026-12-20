@@ -3,7 +3,7 @@
 // Si una frase no es una orden clara, va al chat como siempre (preguntas, ideas, «recuerda que…»).
 
 export type VoiceTab = "chat" | "code" | "pics" | "stickys" | "videos" | "music" | "model3d" | "settings" | "plans" | "connectors" | "games"
-  | "monGames" | "pubs" | "mods" | "monlearns" | "sandbox" | "flow" | "spaces" | "store" | "pulse" | "lab" | "terminal" | "arduino" | "ads" | "siteai" | "study" | "notes";
+  | "monGames" | "pubs" | "mods" | "monlearns" | "sandbox" | "flow" | "spaces" | "store" | "pulse" | "lab" | "terminal" | "arduino" | "ads" | "siteai" | "study" | "notes" | "dive";
 export type CreateTab = "pics" | "code" | "stickys" | "model3d" | "videos" | "music" | "study";
 
 export type VoiceCmd =
@@ -79,7 +79,8 @@ const TAB_NAMES: [VoiceTab, string[]][] = [
   ["ads", ["anuncios", "mis anuncios"]],
   ["siteai", ["ia en tu pagina", "ia en mi pagina", "ia para mi pagina", "ia en tu pagina web", "ia para mi pagina web"]],
   ["study", ["mon estudio", "estudio", "modo estudio", "estudiar"]],
-  ["notes", ["notas de voz", "mon notas", "notas", "reuniones", "grabadora", "mis notas de voz"]]
+  ["notes", ["notas de voz", "mon notas", "notas", "reuniones", "grabadora", "mis notas de voz"]],
+  ["dive", ["mon dive", "mon chrome", "mon dive y chrome", "apartado de mon dive", "descargas", "mis descargas"]]
 ];
 const TAB_BY_NAME = new Map<string, VoiceTab>(TAB_NAMES.flatMap(([tab, names]) => names.map(n => [n, tab] as [string, VoiceTab])));
 
