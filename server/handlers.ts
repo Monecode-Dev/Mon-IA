@@ -32,7 +32,7 @@ import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgen
 import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, projectMapText, readCodeLang, readCodeTask } from "./codeAgent.js";
 import { RunBusy, canRun, runAllowed, runProject } from "./codeRun.js";
-import { MONLOCAL_CHECKED, MONLOCAL_PRESETS, PHONE_FILES, buildMonLocal, publicCatalog, tagListed, type AliasConfig } from "./monLocalCatalog.js";
+import { MONLOCAL_CHECKED, MONLOCAL_PRESETS, PHONE_FILES, buildMonLocal, publicCatalog as monLocalPublic, tagListed, type AliasConfig } from "./monLocalCatalog.js";
 import { JUDGE_COST, JUDGE_ROLES, JUDGE_SYSTEM, judgePrompt, parseScores, roleSystem, shuffleOrder } from "./judge.js";
 import { MAX_PENDING_ADS, cleanAdInput, isAdStatus } from "./ads.js";
 import { MEDIA_KEYS, cleanPrompt as cleanMediaPrompt, cleanUpload, cleanVideoSource, editRequest, imageRequest, remixRequest, findMediaUrl, musicRequest, normalizeMedia, parseGeminiModels, safeProviderUrl, veoOperationUrl, videoRequest, type MediaKind, type MediaSettings, type MediaStep, type VideoProvider } from "./media.js";
@@ -6030,7 +6030,7 @@ async function autoMonLocal(uid: string) {
   await db.doc("config/monLocalBackup").set({ monLocal: prevDoc, catalog: catalogPrev, savedAtMs: Date.now() });
   const batch = db.batch();
   batch.set(ref, { enabled, lightMode, engine: "ollama", models, updatedAt: FieldValue.serverTimestamp(), autoConfiguredAt: FieldValue.serverTimestamp() });
-  batch.set(db.doc("config/monLocalCatalog"), { enabled, lightMode, models: publicCatalog(models), updatedAt: FieldValue.serverTimestamp() });
+  batch.set(db.doc("config/monLocalCatalog"), { enabled, lightMode, models: monLocalPublic(models), updatedAt: FieldValue.serverTimestamp() });
   await batch.commit();
   lines.push(enabled ? `MonLocal habilitado con ${ok} modelos. En cada compu, «Configurar todo» de Local Computadora elige el que le cabe.` : "No quedó ningún modelo listo; MonLocal sigue apagado.");
   // Local Teléfono no se configura en el panel: cada teléfono elige y descarga solo. Aquí solo se revisa que las descargas funcionen.
