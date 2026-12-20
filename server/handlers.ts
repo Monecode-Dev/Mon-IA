@@ -8,7 +8,7 @@ import {
   allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  busyWaitMs, queueWaitMs, demoteUnreliable, HEDGE_MS, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, HEDGE_MS, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
   type ProviderConfig, type QuotaLimits, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
@@ -695,7 +695,18 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
   // (también si las que se probaron fallaron: una pausa puede venir de un fallo pasajero de hace minutos).
   if (!lastResort && pausedPlan.length) {
     console.warn(attempts ? "Las probadas fallaron y las demás estaban en pausa: último recurso" : "Todas las rutas estaban en pausa: último recurso", opts.model);
-    return runRoutesOnce(opts, true, pausedPlan);
+    // Los «pro/preview/customtools» casi nunca tienen cupo gratis: en el último recurso van solo si no hay otros.
+    const reliable = pausedPlan.filter(p => !LIKELY_PAID_OR_UNSTABLE.test(p.route.modelId));
+    try { return await runRoutesOnce(opts, true, reliable.length ? reliable : pausedPlan); }
+    catch (e) {
+      // Si el último recurso tampoco pudo, se avisa con lo más pronto que vuelve algún modelo (de las dos vueltas),
+      // así la fila puede esperar a que se libere el cupo del minuto en vez de rendirse.
+      const d = e instanceof HttpsError ? e.details as { kind?: string; retryAtMs?: number | null; skipped?: string[] } | undefined : undefined;
+      if (!(e instanceof HttpsError) || d?.kind !== "providers") throw e;
+      const inner = typeof d.retryAtMs === "number" ? d.retryAtMs : null;
+      const soonest = retryAtMs === null ? inner : inner === null ? retryAtMs : Math.min(retryAtMs, inner);
+      throw new HttpsError("resource-exhausted", "Todos los proveedores gratuitos están temporalmente limitados.", { kind: "providers", retryAtMs: soonest, skipped: [...skipped, ...(d.skipped ?? [])] });
+    }
   }
   // Ningún proveedor pudo responder: se devuelve el mensaje y NUNCA se usa uno de pago.
   if (busy === 0 && broken > 0) throw new HttpsError("failed-precondition", "Los proveedores de este modelo no están bien configurados (clave, modelo o permisos).", { kind: "providers_unconfigured", model: opts.model, skipped });
