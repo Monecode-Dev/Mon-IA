@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { post } from "./api";
 import { notify } from "./notify";
-import { syncJobs, tagOf } from "./activity";
+import { syncJobs, tagOf, clip } from "./activity";
 
 export type MinimonSkill = "organizar" | "escribir" | "explicar" | "ideas" | "codigo" | "revisar";
 export type MinimonAccessory = "lazo" | "lentes" | "bufanda" | "flor" | "gorro" | "audifonos" | "ninguno";
@@ -63,7 +63,7 @@ function syncActivity(next: MinimonsState) {
   const now = Date.now();
   syncJobs("mm-", next.jobs.filter(j => !j.parentId && (j.status === "queued" || j.status === "working") && now - (j.startedMs ?? j.createdMs) < 30 * 60_000).map(j => {
     const name = j.group ? "Tus Mínimons" : next.team.find(m => m.id === j.minimonId)?.name ?? "Tu Mínimon";
-    return { id: `mm-${j.id}`, kind: "duet" as const, tab: "duet", title: `${name}: ${j.text.replace(/\s+/g, " ").slice(0, 50)}`, startMs: j.startedMs ?? j.createdMs,
+    return { id: `mm-${j.id}`, kind: "duet" as const, tab: "duet", title: `${name}: ${clip(j.text, 50)}`, startMs: j.startedMs ?? j.createdMs,
       step: j.status === "queued" ? "En cola" : j.group ? `Repartido entre ${j.children?.length ?? 2} Mínimons` : "Trabajando en tu encargo" };
   }), false);
 }
@@ -89,15 +89,21 @@ function schedule() {
   if (timer) return;
   timer = window.setTimeout(() => { timer = undefined; void refresh().finally(schedule); }, document.hidden ? 15_000 : 4_000);
 }
+/** Por qué no se ven los Mínimons: plan sin ellos o función pausada. */
+let blockedWhy: "plan" | "off" | "" = "";
 export async function refresh(): Promise<void> {
   if (polling || blocked) return; polling = true;
   try { set(await post<MinimonsState>("minimons", { op: "list", tz: tz() })); }
-  catch (e) { const code = (e as { code?: string }).code ?? ""; if (/permission|unauthenticated/.test(code)) { blocked = true; emit(); } }
+  catch (e) {
+    const code = (e as { code?: string }).code ?? "";
+    if (/permission|unauthenticated/.test(code)) { blocked = true; blockedWhy = "plan"; emit(); }
+    else if (/failed-precondition/.test(code)) { blocked = true; blockedWhy = "off"; emit(); }
+  }
   finally { polling = false; }
 }
 let ticked = 0;
 /** Al abrir el tablero de Mon Duet: carga el equipo y retoma lo que se quedó en la cola (como mucho cada 2 minutos). */
-export function useMinimons(uid: string | null): { st: MinimonsState | null; blocked: boolean; working: boolean } {
+export function useMinimons(uid: string | null): { st: MinimonsState | null; blocked: boolean; working: boolean; why: "plan" | "off" | "" } {
   const [, force] = useState(0);
   useEffect(() => { const f = () => force(x => x + 1); listeners.add(f); schedule(); return () => { listeners.delete(f); schedule(); }; }, []);
   useEffect(() => {
@@ -106,7 +112,7 @@ export function useMinimons(uid: string | null): { st: MinimonsState | null; blo
     if (Date.now() - ticked > 120_000) { ticked = Date.now(); void refresh().then(() => { if (!blocked && state?.jobs.some(j => j.status === "queued" || (j.status === "working" && Date.now() - (j.startedMs ?? 0) > 420_000))) void minimonsCall("tick").catch(() => undefined); }); }
     else void refresh();
   }, [uid]);
-  return { st: state, blocked, working: busy > 0 };
+  return { st: state, blocked, working: busy > 0, why: blockedWhy };
 }
 /** Encargos que Mon Duet hizo desde el chat: se ponen a trabajar una sola vez por dispositivo. */
 const KICKED = new Set<string>();

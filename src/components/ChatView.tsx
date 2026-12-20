@@ -386,7 +386,13 @@ export default function ChatView(p: Props) {
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
     <ErrorCard error={p.error} onClose={p.clearError} onLogin={p.onLogin} onPlans={p.onUpgrade}
       support={p.uid && !p.localMode ? { area: p.agent?.id === "monDuet" ? "duet" : "chat", chatId: p.chatId ?? undefined } : undefined}
-      onRetry={() => { p.clearError(); if (unanswered) p.onRegenerate(); else void submit(); }}/>
+      onRetry={() => {
+        p.clearError();
+        // Si tu mensaje ya quedó en la conversación, se pide otra vez la respuesta (antes se volvía a mandar y salía repetido).
+        const lastUser = [...p.messages].reverse().find(m => m.role === "user");
+        const same = !!lastUser && !!text.trim() && lastUser.content.trim() === text.trim();
+        if (unanswered || same) { if (same) { setText(""); setImage(""); } p.onRegenerate(); } else void submit();
+      }}/>
     <ErrorCard error={imgErr} onClose={() => setImgErr("")} compact support={p.uid ? { area: "pics", chatId: p.chatId ?? undefined } : undefined}/>
     {toast && <div className={`cmd-toast${toast.bad ? " bad" : ""}`} role="status" onClick={() => setToast(null)}>{toast.text}</div>}
     {help && <div className="cmd-help" role="dialog" aria-label="Comandos disponibles">

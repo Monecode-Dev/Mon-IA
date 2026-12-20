@@ -33,6 +33,14 @@ function MiniVisual({ raw }: { raw: string }) {
   return null;
 }
 
+/** Imagen de una hojita: si el enlace no carga (inventado, caído o bloqueado), se quita en vez de dejar un icono roto. */
+function SlideImg({ src, alt }: { src: string; alt: string }) {
+  const [bad, setBad] = useState(false);
+  const ok = /^(https:\/\/|\/api\/|data:image\/)/i.test(src);
+  if (bad || !ok) return null;
+  return <img className="slide-img" src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)}/>;
+}
+
 // ───────── Hojitas ─────────
 export function SlidesBlock({ raw }: { raw: string }) {
   const s = useMemo(() => parseSlides(raw), [raw]);
@@ -47,7 +55,7 @@ export function SlidesBlock({ raw }: { raw: string }) {
   const pptx = async () => { setBusy(true); try { const { exportPptx } = await import("../lib/files"); download(`${fileName(s.title)}.pptx`, await exportPptx(slidesToMarkdown(s), s.title || "Hojitas")); } finally { setBusy(false); } };
   const card = (h: (typeof s.slides)[number], k: number) => <article key={k} className={`slide${h.image ? " has-img" : ""}`} aria-roledescription="hojita" aria-label={`${k + 1} de ${n}`}>
     <div className="slide-head">{h.icon ? <span className="slide-icon"><Ico name={h.icon} size={20}/></span> : <span className="slide-num">{k + 1}</span>}<h4>{h.title || `Paso ${k + 1}`}</h4></div>
-    {h.image && <img className="slide-img" src={h.image} alt={h.title} loading="lazy" referrerPolicy="no-referrer"/>}
+    {h.image && <SlideImg src={h.image} alt={h.title}/>}
     {h.text && <p className="slide-text">{h.text}</p>}
     {h.steps.length > 0 && <ol className="slide-steps">{h.steps.map((p, j) => <li key={j}>{p}</li>)}</ol>}
     {h.visual && <MiniVisual raw={h.visual}/>}

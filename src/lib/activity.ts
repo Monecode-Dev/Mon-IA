@@ -27,10 +27,18 @@ export const tagOf = (id: string) => `mon-job-${id}`;
 export const getJobs = () => jobs;
 
 /** Empieza un trabajo. Si ya existe uno con ese id, lo actualiza (no lo duplica). */
+/** Recorta un título sin partir palabras y con «…» si sobró texto (antes se cortaba a media palabra). */
+export function clip(text: string, max = 50): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const sp = cut.lastIndexOf(" ");
+  return `${(sp > max * 0.5 ? cut.slice(0, sp) : cut).replace(/[\s,.;:¿¡-]+$/, "")}…`;
+}
 export function startJob(o: { id?: string; kind: NotifKind; title: string; step?: string; tab?: string; open?: () => void; startMs?: number }): JobHandle {
   const id = o.id ?? newId();
   const prev = jobs.find(j => j.id === id);
-  const job: Job = { id, kind: o.kind, title: o.title.slice(0, 90), step: (o.step ?? prev?.step ?? "").slice(0, 120), tab: o.tab, startMs: prev?.startMs ?? o.startMs ?? Date.now(), open: o.open, shown: prev?.shown };
+  const job: Job = { id, kind: o.kind, title: clip(o.title, 90), step: (o.step ?? prev?.step ?? "").slice(0, 120), tab: o.tab, startMs: prev?.startMs ?? o.startMs ?? Date.now(), open: o.open, shown: prev?.shown };
   jobs = prev ? jobs.map(j => j.id === id ? job : j) : [...jobs, job];
   emit(); ensureTimer();
   // Cada trabajo termina una sola vez (después de «listo», un «cancelar» del finally no hace nada).

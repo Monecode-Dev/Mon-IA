@@ -5,7 +5,7 @@ import ErrorCard from "./ErrorCard";
 import VoiceButton from "./VoiceButton";
 import { call, type MediaJob, type MediaKind } from "../lib/api";
 import { notify } from "../lib/notify";
-import { syncJobs, tagOf } from "../lib/activity";
+import { syncJobs, tagOf, clip } from "../lib/activity";
 
 const IDEAS: Record<MediaKind, string[]> = {
   video: ["Un conejito blanco de peluche caminando por el parque central de Villanueva al atardecer", "Toma aérea de un volcán de Guatemala con nubes, estilo cine", "Un robot pequeño regando plantas en una azotea, animación 3D"],
@@ -79,7 +79,7 @@ function Studio({ kind, onPlans }: { kind: MediaKind; onPlans: () => void }) {
   // Los videos y canciones en curso salen en el indicador «Trabajando».
   useEffect(() => {
     syncJobs(`studio-${kind}-`, items.filter(x => x.status === "running").map(x => ({
-      id: `studio-${kind}-${x.id}`, kind: "info" as const, title: `${kind === "video" ? "Video" : "Canción"}: ${x.prompt.slice(0, 50)}`, step: `Creando tu ${TEXT[kind].noun} (de 1 a 5 minutos)`,
+      id: `studio-${kind}-${x.id}`, kind: "info" as const, title: `${kind === "video" ? "Video" : "Canción"}: ${clip(x.prompt, 50)}`, step: `Creando tu ${TEXT[kind].noun} (de 1 a 5 minutos)`,
       tab: kind === "video" ? "videos" : "music", startMs: x.createdAtMs,
     })), false);
   }, [items, kind]);

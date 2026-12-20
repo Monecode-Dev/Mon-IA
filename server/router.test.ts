@@ -119,6 +119,10 @@ describe("respaldo: pausa por modelo", () => {
     expect(cooldownMsFor("retryable", 408)).toBe(120_000);
     expect(NON_CHAT_MODEL.test("gemini-3.8-flash-tts")).toBe(true);
     expect(NON_CHAT_MODEL.test("llama-3.3-70b-versatile")).toBe(false);
+    expect(NON_CHAT_MODEL.test("gemini-robotics-er-2-streaming-preview")).toBe(true);
+    expect(NON_CHAT_MODEL.test("aqa")).toBe(true);
+    expect(NON_CHAT_MODEL.test("allam-2-7b")).toBe(true);
+    expect(NON_CHAT_MODEL.test("gemini-4-carbon")).toBe(false);
     expect(cooldownMsFor("fatal", 401)).toBe(0);
     expect(cooldownMsFor("fatal", 404)).toBe(6 * 3600_000);
   });

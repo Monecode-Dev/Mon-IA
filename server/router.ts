@@ -277,4 +277,4 @@ export function usageSummary(limits: { messagesPerDay: number; messagesPerMonth:
 }
 
 /** Modelos que no son de chat (voz, imagen, transcripción, clasificadores): si alguien los puso en una ruta de chat, se saltan sin esperar. */
-export const NON_CHAT_MODEL = /(^|[\/-])(tts|whisper|orpheus|prompt-guard|guard-|embed|embedding|native-audio|live|image|imagen|nano-banana|veo|lyria|transcribe|translate|rerank|moderation)([\/.-]|$)/i;
+export const NON_CHAT_MODEL = /(^|[\/-])(tts|whisper|orpheus|prompt-guard|guard-|embed|embedding|native-audio|live|image|imagen|nano-banana|veo|lyria|transcribe|translate|rerank|moderation|robotics|aqa|allam)([\/.-]|$)/i;

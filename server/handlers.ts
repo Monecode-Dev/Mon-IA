@@ -256,6 +256,13 @@ async function reserveProvider(p: ProviderConfig, route: Route, nowMs: number): 
 const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${key}`).digest("hex").slice(0, 16);
 
 /** Pausas de modelos que recuerda este servidor (ver routeMemory.ts). */
+/** Título de una conversación: sin partir palabras y con «…» si el mensaje era más largo. */
+function shortTitle(text: string, max: number): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1); const sp = cut.lastIndexOf(" ");
+  return `${(sp > max * 0.5 ? cut.slice(0, sp) : cut).replace(/[\s,.;:¿¡-]+$/, "")}…`;
+}
 const localPauses = new LocalPauses();
 /** Pedidos que este servidor ya reservó en el minuto y el día (ver LocalCounter). */
 const localCounts = new LocalCounter();
@@ -1208,7 +1215,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
       if (bgOn) await chatRef.update({ working: FieldValue.delete(), stopReq: FieldValue.delete() }).catch(() => undefined);
     }
     const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp(), model, workMode, projectId: projectId || FieldValue.delete() };
-    if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${duetChannelName ? `#${duetChannelName} · ` : ""}${text.slice(0, 48) || (image ? "Imagen" : "Nueva conversación")}`;
+    if (isNew || action === "send" && (await messages.count().get()).data().count <= 2) patch.title = `${agent ? `${agent.emoji} ` : ""}${duetChannelName ? `#${duetChannelName} · ` : ""}${shortTitle(text, 48) || (image ? "Imagen" : "Nueva conversación")}`;
     if (guest) patch.guest = true;
     await chatRef.update(patch).catch(e => console.warn("No se actualizó la conversación", (e as Error).message)); // la respuesta ya está guardada
     // Respuesta larga: aviso al teléfono por si la persona se fue a otra app (el service worker no lo muestra si Mon IA está a la vista).

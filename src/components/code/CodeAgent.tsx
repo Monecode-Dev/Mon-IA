@@ -6,7 +6,7 @@ import { ArrowUp, Bot, Camera, Check, CircleDashed, Compass, FileDiff, Loader2, 
 import { openBrowser } from "../../lib/monBrowser";
 import { enterSends } from "../../lib/device";
 import { describeError, streamCall } from "../../lib/api";
-import { startJob, type JobHandle } from "../../lib/activity";
+import { startJob, type JobHandle, clip } from "../../lib/activity";
 import { ALL_MODELS, EFFORTS, effortsForPlan, modelsForPlan, type EffortId } from "../../lib/plans";
 import { STARTER, parseAgentReply, type AgentChange } from "../../lib/codeProjects";
 import { checkFailed, describeCheck, parsePlan, wantsSteps, type CheckReport } from "../../lib/codeEdits";
@@ -99,7 +99,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   const [live, setLive] = useState(""); const [error, setError] = useState<unknown>(null); const [autoFix, setAutoFix] = useState(true);
   // Trabajo de Mon Code en el indicador «Trabajando» y en los avisos (sigue aunque cambies de apartado).
   const jobRef = useRef<JobHandle | null>(null);
-  const beginJob = (instruction: string) => { jobRef.current?.cancel(); jobRef.current = startJob({ kind: "code", tab: "code", title: `Mon Code: ${instruction.replace(/\s+/g, " ").trim().slice(0, 50) || "tu código"}`, step: "Leyendo tu proyecto" }); };
+  const beginJob = (instruction: string) => { jobRef.current?.cancel(); jobRef.current = startJob({ kind: "code", tab: "code", title: `Mon Code: ${clip(instruction, 50) || "tu código"}`, step: "Leyendo tu proyecto" }); };
   const endJob = (cat: "done" | "needs" | "error", title: string, body: string) => {
     const j = jobRef.current; jobRef.current = null;
     if (j) (cat === "done" ? j.done : cat === "needs" ? j.needs : j.fail)({ title, body, tab: "code" });

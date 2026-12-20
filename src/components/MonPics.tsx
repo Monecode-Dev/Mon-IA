@@ -13,7 +13,7 @@ import { db } from "../lib/firebase";
 import { call, describeError } from "../lib/api";
 import { usePublicConfig } from "../lib/publicConfig";
 import VoiceButton from "./VoiceButton";
-import { startJob } from "../lib/activity";
+import { startJob, clip } from "../lib/activity";
 
 interface Pic { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [
@@ -64,7 +64,7 @@ function Studio({ uid, onLogin, onPlans }: { uid: string; onLogin: () => void; o
     const extra = again ? undefined : STYLES.find(s => s[0] === style)?.[1];
     const editPhoto = !again && photo ? photo : "";
     setBusy(true); setError(null);
-    const job = startJob({ kind: "pics", tab: "pics", title: `Mon Pics: ${p.slice(0, 50)}`, step: editPhoto ? "Editando tu foto" : "Creando tu imagen" });
+    const job = startJob({ kind: "pics", tab: "pics", title: `Mon Pics: ${clip(p, 50)}`, step: editPhoto ? "Editando tu foto" : "Creando tu imagen" });
     try {
       await call.generatePicture(extra ? `${p}, ${extra}` : p, undefined, editPhoto ? { image: editPhoto, strength } : undefined, editPhoto ? "Mon-2.4-Picture-Edit" : "Mon-2.4-Picture", undefined, false, editPhoto ? undefined : { aspect, refs: again ? [] : refs });
       if (!again) { setPhoto(""); if (model === "Mon-2.4-Picture-Edit") setModel("Mon-2.4-Picture"); }

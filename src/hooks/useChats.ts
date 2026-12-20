@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { collection, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
+import { collection, doc, getDoc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { call, describeError, streamChat } from "../lib/api";
 import { notify } from "../lib/notify";
@@ -46,6 +46,9 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   const [streaming, setStreaming] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // El aviso de error es de la conversación donde pasó: al abrir otra (o una nueva) ya no se muestra.
+  const keepError = useRef(false); // un envío nuevo que falló cierra su conversación vacía, pero su aviso se queda
+  useEffect(() => { if (keepError.current) keepError.current = false; else setError(null); }, [activeId]);
   const [guestLeft, setGuestLeft] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const [usage, setUsage] = useState<UsageSummary | null>(null);
@@ -186,7 +189,12 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     if (activeId && !forceNew) return Boolean(await run({ action: "send", chatId: activeId, text, image, model, effort }));
     const id = newId(); setActiveId(id);
     const ok = await run({ action: "send", chatId: id, newChat: true, text, image, model, effort, agentId, ...(extraRef.current.temporary && !agentId ? { temporary: true } : {}) });
-    if (!ok) setActiveId(null);
+    // Si falló pero el servidor ya guardó la conversación con tu mensaje (p. ej. «muy ocupada»), se queda abierta:
+    // así «Reintentar» pide la respuesta otra vez en vez de crear otra conversación con el mismo mensaje.
+    if (!ok) {
+      const kept = uid && db ? await getDoc(doc(db, "users", uid, "chats", id)).then(d => d.exists()).catch(() => false) : false;
+      if (!kept) { keepError.current = true; setActiveId(null); }
+    }
     return Boolean(ok);
   }, [uid, sending, activeId, model, effort, agentId, run, ensureUser, aiMode, localChats, saveLocal]);
 

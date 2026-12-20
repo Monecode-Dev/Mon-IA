@@ -8,7 +8,7 @@ import { db } from "../lib/firebase";
 import { call, describeError } from "../lib/api";
 import { ANIMS, cutout, drawFrame, exportGif, exportStill, loadImage, outline, type AnimId, type Caption } from "../lib/sticker";
 import VoiceButton from "./VoiceButton";
-import { startJob } from "../lib/activity";
+import { startJob, clip } from "../lib/activity";
 
 interface Sticker { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [["Kawaii", "cute kawaii style"], ["Pixel art", "pixel art style"], ["Caricatura", "cartoon style"], ["Emoji 3D", "3D emoji style, glossy"], ["Anime", "anime chibi style"], ["Graffiti", "street graffiti style"]];
@@ -42,7 +42,7 @@ function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
   async function create() {
     const p = prompt.trim(); if (p.length < 3 || busy) return;
     setBusy(true); setError(null);
-    const job = startJob({ kind: "stickys", tab: "stickys", title: `Sticker: ${p.slice(0, 50)}`, step: "Dibujando tu sticker" });
+    const job = startJob({ kind: "stickys", tab: "stickys", title: `Sticker: ${clip(p, 50)}`, step: "Dibujando tu sticker" });
     try { const extra = STYLES.find(s => s[0] === style)?.[1]; await call.generatePicture(extra ? `${p}, ${extra}` : p, "sticker"); setPrompt(""); job.done({ title: "Tu sticker está listo", body: p.slice(0, 100) }); }
     catch (e) { setError(e); job.fail({ title: describeError(e).title, body: describeError(e).message }); } finally { job.cancel(); setBusy(false); loadUsage(); }
   }

@@ -19,12 +19,19 @@ function moodOf(m: Minimon, st: MinimonsState): MinimonMood {
 }
 
 export default function Minimons({ uid, onSend, disabled }: { uid: string | null; onSend: (t: string) => void; disabled?: boolean }) {
-  const { st, blocked, working } = useMinimons(uid);
+  const { st, blocked, working, why } = useMinimons(uid);
   const [text, setText] = useState(""); const [who, setWho] = useState("auto");
   const [err, setErr] = useState(""); const [note, setNote] = useState("");
   const [editing, setEditing] = useState(false); const [showOld, setShowOld] = useState(false);
   const [sending, setSending] = useState(false);
-  if (!uid || blocked || !st) return null;
+  // Antes no se mostraba nada y parecía que faltaba el tablero: ahora se explica por qué y cómo tenerlos.
+  if (!uid || blocked || !st) return <section className="duet-card minimons mm-locked">
+    <header><Users size={16}/><b>Tus Mínimons</b></header>
+    <p className="muted small">{!uid ? "Inicia sesión para tener tu equipo de Mínimons: conejitos que hacen encargos por ti aunque cierres Mon IA."
+      : why === "off" ? "Los Mínimons están en pausa por ahora. Vuelve a intentarlo más tarde."
+      : blocked ? "Tus Mínimons son conejitos que hacen encargos por ti aunque cierres Mon IA. Están en los planes Pro, Coding y Max."
+      : "Cargando tu equipo…"}</p>
+  </section>;
   const busyN = st.jobs.filter(j => !j.group && (j.status === "working" || j.status === "queued")).length;
   const open = st.jobs.filter(j => !j.parentId && OPEN.includes(j.status)).sort((a, b) => OPEN.indexOf(a.status) - OPEN.indexOf(b.status) || b.createdMs - a.createdMs);
   const old = st.jobs.filter(j => !j.parentId && !OPEN.includes(j.status)).slice(0, 6);
