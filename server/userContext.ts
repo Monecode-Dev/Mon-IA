@@ -112,7 +112,8 @@ export function userContextBlock(i: UserContextInput): string {
     if (i.unlimited) lines.push("- Mensajes: sin límite.");
     else if (i.usage) {
       const u = i.usage;
-      lines.push(`- Mensajes: lleva ${u.day} de ${u.perDay} hoy y ${u.month} de ${u.perMonth} este mes (contando este). Le quedan ${Math.max(0, u.left)}; el cupo se renueva ${fmtWhen(u.resetAtMs, i.nowMs, i.tz)}.`);
+      const n = (x: number) => Math.round(x).toLocaleString("es-GT");
+      lines.push(`- Mensajes: lleva ${n(u.day)} de ${n(u.perDay)} hoy y ${n(u.month)} de ${n(u.perMonth)} este mes (contando este). Le quedan ${n(Math.max(0, u.left))}; el cupo se renueva ${fmtWhen(u.resetAtMs, i.nowMs, i.tz)}.`.replace(/\.\.$/, "."));
     }
     if (i.images) lines.push(`- Imágenes hoy: ${i.images.today} de ${i.images.perDay}.`);
     if (i.models?.length) lines.push(`- Modelos de su plan: ${i.models.slice(0, 12).join(", ")}.`);
