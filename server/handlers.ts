@@ -8,7 +8,7 @@ import {
   allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, HEDGE_MS, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, usageSummary, type UsageSummary,
+  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, HEDGE_MS, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, refusesImages, usageSummary, type UsageSummary,
   type ProviderConfig, type QuotaLimits, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
@@ -264,6 +264,8 @@ function shortTitle(text: string, max: number): string {
   return `${(sp > max * 0.5 ? cut.slice(0, sp) : cut).replace(/[\s,.;:¿¡-]+$/, "")}…`;
 }
 const localPauses = new LocalPauses();
+/** Rutas que rechazaron una imagen en este servidor: reciben solo texto (el informe de la prueba en vez de la captura). */
+const noVision = new Set<string>();
 /** Pedidos que este servidor ya reservó en el minuto y el día (ver LocalCounter). */
 const localCounts = new LocalCounter();
 /** Modelos que hace poco no arrancaron a tiempo ante un saludo: los próximos saludos los saltan (las preguntas normales sí los usan). */
@@ -561,11 +563,11 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     const { mon, route } = run[pi];
     if (opts.signal?.aborted) throw new HttpsError("unavailable", "Se canceló (otra respuesta empezó primero).", { kind: "hedge_cancelled" });
     const tag = `${route.providerId}${mon !== opts.model ? ` (${mon})` : ""}`;
-    const canSee = routeSupportsVision(route, requiresVision);
+    const rKey = routeKey(route.providerId, route.modelId);
+    const canSee = routeSupportsVision(route, requiresVision) && !noVision.has(rKey);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
     const routeMessages = canSee ? opts.messages : opts.textOnlyMessages!;
     // Pausa recordada en este servidor: se salta al instante, sin leer Firestore ni esperar otra vez el fallo.
-    const rKey = routeKey(route.providerId, route.modelId);
     const pause = localPauses.get(rKey, Date.now());
     if (lastResort && pause && !pause.busy) continue; // mal configurado o retirado: ni como último recurso
     const local = lastResort ? null : pause;
@@ -659,6 +661,14 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
       if (race.winner === "b" && hedge) { if (!started) localPauses.pause(rKey, Date.now() + 120_000, true); return await (hedge as { promise: Promise<RunResult> }).promise; }
       if (opts.signal?.aborted && !started) throw new HttpsError("unavailable", "Se canceló (otra respuesta empezó primero).", { kind: "hedge_cancelled" });
       const status = e instanceof ProviderError ? e.status : 0;
+      // El modelo no acepta imágenes (Groq, OpenRouter, Antigravity…): se repite al instante con el informe en texto,
+      // sin pausarlo ni anotarlo como mal configurado. Antes esto dejaba a Mon Code sin modelos a mitad del trabajo.
+      if (!started && canSee && requiresVision && imageOptional && e instanceof ProviderError && refusesImages(status, `${e.message} ${e.detail ?? ""}`)) {
+        noVision.add(rKey);
+        (hedge as { ac: AbortController } | null)?.ac.abort();
+        console.warn("Sin visión:", rKey, "se repite sin la imagen");
+        pi--; continue;
+      }
       // Un modelo que no arrancó en los pocos segundos de un saludo no está saturado: solo es lento para eso. No se pausa ni se anota.
       const quickTimeout = !!opts.quick && !started && status === 408;
       if (quickTimeout) quickSlow.pause(rKey, Date.now() + QUICK_SLOW_MS, true);

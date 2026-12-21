@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, classifyHttpError, escalatedCooldownMs, currentStreak, STREAK_WINDOW_MS, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision,
+  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, classifyHttpError, escalatedCooldownMs, currentStreak, STREAK_WINDOW_MS, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision, refusesImages,
   type ProviderConfig, type Usage
 } from "./router.js";
 import { effectivePlan, hasMonCode, modelsForPlan } from "./plans.js";
@@ -98,6 +98,13 @@ describe("visión multimodal", () => {
     expect(routeSupportsVision({ providerId: "p", modelId: "m", supportsVision: false }, true)).toBe(false);
     expect(routeSupportsVision({ providerId: "p", modelId: "m", supportsVision: true }, true)).toBe(true);
     expect(routeSupportsVision({ providerId: "p", modelId: "m" }, false)).toBe(true);
+  });
+  it("reconoce cuando un modelo rechaza la imagen (para reintentar sin ella)", () => {
+    expect(refusesImages(400, "messages[1].content must be a string")).toBe(true);
+    expect(refusesImages(400, "Image input modality is not enabled for models/x")).toBe(true);
+    expect(refusesImages(404, "No endpoints found that support image input")).toBe(true);
+    expect(refusesImages(429, "image quota")).toBe(false);
+    expect(refusesImages(400, "context length exceeded")).toBe(false);
   });
 });
 

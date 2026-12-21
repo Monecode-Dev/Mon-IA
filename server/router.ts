@@ -159,6 +159,11 @@ export interface Route {
 export function routeSupportsVision(route: Route, requiresVision: boolean): boolean {
   return !requiresVision || route.supportsVision === true;
 }
+/** El proveedor rechazó el pedido porque ese modelo no acepta imágenes (aunque estuviera marcado con visión). */
+const IMAGE_REFUSED = /image|modalit|vision|multimodal|content must be a string/i;
+export function refusesImages(status: number, text: string): boolean {
+  return (status === 400 || status === 404 || status === 415 || status === 422) && IMAGE_REFUSED.test(text);
+}
 
 export interface Usage {
   requests: number;
