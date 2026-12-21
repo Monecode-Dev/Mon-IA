@@ -9,6 +9,7 @@ import { MONIA_BRIDGE, appAiModels, usesMonIA } from "../lib/appAi";
 import { attachMonIA } from "../lib/appBridge";
 import { ALL_MODELS, hasMonCode, modelsForPlan } from "../lib/plans";
 import { downloadBlob, sizeLabel, unzipFiles, zipFiles } from "../lib/files";
+import { PREVIEW_STORE_MAX, loadPreviewStore, previewStoreKey, storageBridge } from "../lib/previewStore";
 import { CONSOLE_BRIDGE, MAX_PROJECT_CHARS, createProject, deleteProject, listHistory, projectChars, saveProject, snapshot, type CodeProject } from "../lib/codeProjects";
 import { bundleHtml } from "./FileCards";
 import CodeEditor from "./code/CodeEditor";
@@ -118,17 +119,24 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
 
   // Vista previa aislada + errores de la consola.
   const entry = "index.html" in files ? "index.html" : Object.keys(files).find(p => /\.html?$/.test(p));
+  const storeId = useRef(""); storeId.current = current?.id ?? ""; // a qué proyecto pertenece lo que guarda la vista previa
   const html = useMemo(() => {
     if (!entry) return "";
     const list = Object.entries(files).map(([path, content]) => ({ path, content }));
     const b = bundleHtml({ path: entry, content: files[entry] }, list);
-    const bridges = CONSOLE_BRIDGE + MONIA_BRIDGE;
+    const bridges = storageBridge(current ? loadPreviewStore(current.id) : {}) + CONSOLE_BRIDGE + MONIA_BRIDGE;
     return /<head[^>]*>/i.test(b) ? b.replace(/<head[^>]*>/i, m => m + bridges) : bridges + b;
   }, [runKey, entry]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const on = (e: MessageEvent) => {
-      const d = e.data as { __monCode?: number; type?: Log["type"]; msg?: string };
-      if (!d?.__monCode || e.source !== frame.current?.contentWindow) return;
+      const d = e.data as { __monCode?: number; __monStore?: number; data?: unknown; type?: Log["type"]; msg?: string };
+      if (e.source !== frame.current?.contentWindow) return;
+      // Lo que la app guardó (su localStorage) se conserva para la próxima vez que se abra la vista previa.
+      if (d?.__monStore && storeId.current && d.data && typeof d.data === "object") {
+        try { const json = JSON.stringify(d.data); if (json.length <= PREVIEW_STORE_MAX) localStorage.setItem(previewStoreKey(storeId.current), json); } catch { /* sin espacio */ }
+        return;
+      }
+      if (!d?.__monCode) return;
       setLogs(l => [...l.slice(-199), { type: d.type ?? "log", msg: String(d.msg ?? ""), at: Date.now() }]);
       if (d.type === "error") setShowConsole(true);
     };
@@ -320,7 +328,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
           <button className="ghost small" onClick={() => setLayout({ sideRight: !layout.sideRight })} title={layout.sideRight ? "Mover el panel a la izquierda" : "Mover el panel a la derecha"} aria-label="Mover el panel"><ArrowLeftRight size={14}/></button></div>
         {side === "tools" ? <CodeTools files={files} saved={saved} onOpen={p => openFile(p)} onReplace={(next, note) => { void snapshot(uid, current.id, files, note).catch(() => undefined); setFiles(next); setRunKey(k => k + 1); }}/>
           : side === "files" ? <Explorer files={files} folders={folders} active={active} dirty={dirty} clip={clip} onUpload={(l, d) => void uploadFiles(l, d)} onOpen={openFile} onNewFile={newFile} onNewFolder={newFolder} onRename={rename} onDuplicate={duplicate} onDelete={remove} onCopy={setClip} onPaste={paste}/>
-          : hasMonCode(plan) ? <CodeAgent plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} lang={lang} stdin={stdin} onLang={pickLang} onRun={setRunView} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel}
+          : hasMonCode(plan) ? <CodeAgent projectId={current.id} plan={plan} files={files} logs={logs} mobile={layout.device === "mobile"} lang={lang} stdin={stdin} onLang={pickLang} onRun={setRunView} aiModel={aiModel} aiChoices={aiChoices} onAiModel={setAiModel}
               github={current.github ? { repo: current.github.repo, branch: current.github.branch } : undefined} onGithubPush={t => { setPushNote(t); setGithub(true); }} onApply={(next, note, snap) => {
               if (snap) void snapshot(uid, current.id, files, note).catch(() => undefined);
               setFiles(next); const changed = Object.keys(next).filter(p => next[p] !== files[p]); if (changed[0]) openFile(changed[0]); setLogs([]); setRunKey(k => k + 1);

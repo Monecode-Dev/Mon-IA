@@ -84,7 +84,10 @@ describe("reintentos", () => {
     expect(retryDelay({ code: "functions/resource-exhausted", details: { kind: "providers", retryAtMs: 20_000 } }, 0, 0)).toBe(20_000);
     expect(retryDelay({ code: "functions/resource-exhausted", details: { kind: "user_limit" } }, 0)).toBeNull();
     expect(retryDelay({ code: "functions/unavailable", details: { kind: "offline" } }, 0)).toBeNull();
-    expect(retryDelay({ code: "functions/unavailable" }, 2)).toBeNull();
+    expect(retryDelay({ code: "functions/unavailable" }, 2)).toBe(15_000);
+    expect(retryDelay({ code: "functions/unavailable" }, 3)).toBeNull();
+    expect(retryDelay({ code: "functions/resource-exhausted", details: { kind: "providers" } }, 4, 0)).toBe(30_000);
+    expect(retryDelay({ code: "functions/resource-exhausted", details: { kind: "providers" } }, 5, 0)).toBeNull();
     expect(retryDelay({ name: "AbortError" }, 0)).toBeNull();
   });
 });

@@ -41,6 +41,31 @@ interface Turn {
 interface Build { steps: string[]; done: number; current: number; label: string }
 interface Log { type: "error" | "warn" | "log"; msg: string }
 const AUTO_KEY = "mon-code-auto";
+/** Historial del agente por proyecto: sigue ahí al recargar o al ocultar y volver a abrir el panel. */
+const HIST_KEY = (id: string) => `mon-code-history:${id}`;
+const HIST_MAX = 350_000; // caracteres guardados como mucho (sin capturas ni copias de archivos completos)
+function slimTurn(t: Turn): Turn | null {
+  if (t.role === "shots") return null; // las capturas pesan mucho: se vuelven a tomar en la próxima prueba
+  const { undo: _u, files: _f, project: _p, shots: _s, ...rest } = t;
+  const out: Turn = { ...rest, text: t.text.slice(0, 8000) };
+  if (t.summary) { const keep = (o: Record<string, string>) => Object.fromEntries(t.summary!.changes.map(c => [c.path, o[c.path] ?? ""]).filter(([, v]) => v.length < 60_000)); out.summary = { ...t.summary, before: keep(t.summary.before), after: keep(t.summary.after) }; }
+  if (t.run) out.run = { ...t.run, ...(typeof (t.run as { output?: string }).output === "string" ? { output: (t.run as { output?: string }).output!.slice(-4000) } : {}) } as RunView;
+  return out;
+}
+function loadTurns(id: string): Turn[] {
+  if (!id) return [];
+  try { const v = JSON.parse(localStorage.getItem(HIST_KEY(id)) ?? "[]"); return Array.isArray(v) ? v as Turn[] : []; } catch { return []; }
+}
+function saveTurns(id: string, turns: Turn[]) {
+  if (!id) return;
+  const out: Turn[] = []; let size = 0;
+  for (let i = turns.length - 1; i >= 0 && out.length < 80; i--) {
+    const t = slimTurn(turns[i]); if (!t) continue;
+    const n = JSON.stringify(t).length; if (size + n > HIST_MAX) break;
+    size += n; out.unshift(t);
+  }
+  try { if (out.length) localStorage.setItem(HIST_KEY(id), JSON.stringify(out)); else localStorage.removeItem(HIST_KEY(id)); } catch { /* sin espacio: se queda solo en esta pestaña */ }
+}
 /** Ideas para empezar según el lenguaje del proyecto. */
 const STARTER_CHIPS: Record<string, string[]> = {
   web: ["Un juego de plataformas con 3 niveles, monedas, enemigos y menú", "Una página para mi canal con mis juegos y un formulario de contacto", "Un programa en Python que adivine números", "Un semáforo con Arduino y un botón"],
@@ -79,7 +104,8 @@ export const withNotes = (instruction: string, notes: string[]) => notes.length
   ? `${instruction}\n\nIndicaciones que la persona añadió mientras trabajabas (síguelas desde ahora; si chocan con lo anterior, mandan estas):\n${notes.map(n => `- ${n}`).join("\n")}`.slice(0, instruction.length + 1800)
   : instruction;
 
-export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLang, onRun, onApply, aiModel, aiChoices, onAiModel, github, onGithubPush }: {
+export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLang, onRun, onApply, aiModel, aiChoices, onAiModel, github, onGithubPush, projectId = "" }: {
+  /** Proyecto abierto: su historial con el agente se guarda en este dispositivo. */ projectId?: string;
   plan: string; files: Record<string, string>; logs: Log[]; mobile: boolean;
   /** Lenguaje del proyecto (web, python, rust, arduino…), la entrada para ejecutarlo y cómo avisar de un cambio de lenguaje o de una ejecución. */
   lang: string; stdin: string; onLang: (l: string | null) => void; onRun: (r: RunView | null) => void;
@@ -95,7 +121,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   const [mode, setMode] = useState<Mode>("automatico");
   const [auto, setAutoState] = useState(() => localStorage.getItem(AUTO_KEY) !== "0");
   const setAuto = (v: boolean) => { setAutoState(v); localStorage.setItem(AUTO_KEY, v ? "1" : "0"); };
-  const [text, setText] = useState(""); const [turns, setTurns] = useState<Turn[]>([]); const [busy, setBusy] = useState(false); const [status, setStatus] = useState("");
+  const [text, setText] = useState(""); const [turns, setTurns] = useState<Turn[]>(() => loadTurns(projectId)); const [busy, setBusy] = useState(false); const [status, setStatus] = useState("");
   const [live, setLive] = useState(""); const [error, setError] = useState<unknown>(null); const [autoFix, setAutoFix] = useState(true);
   // Trabajo de Mon Code en el indicador «Trabajando» y en los avisos (sigue aunque cambies de apartado).
   const jobRef = useRef<JobHandle | null>(null);
@@ -118,10 +144,19 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
   const isWebNow = () => langById(langNow.current).runner === "web";
   /** Pedido que lleva IA dentro y espera a que se elija su modelo; aiNow: el modelo de ese trabajo ("none" = sin IA). */
   const [askAi, setAskAi] = useState<string | null>(null); const aiNow = useRef("");
+  /** El trabajo ya iba a medias cuando falló: se sigue con «Continuar desde ahí», no se devuelve el pedido a la caja. */
+  const stoppedMid = useRef(false);
   // Mon Navegador: lo que Mon vio en la web se agrega a la instrucción (para leer documentación o revisar tu app publicada).
   useEffect(() => { const f = (e: Event) => { const d = String((e as CustomEvent).detail ?? ""); if (d) setText(t => `${t ? `${t}\n\n` : ""}${d}`); }; window.addEventListener("mon-browser-to-code", f); return () => window.removeEventListener("mon-browser-to-code", f); }, []);
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [turns.length, live, review, status, build, askAi]);
   const add = (t: Turn) => setTurns(x => [...x, t]);
+  // Al cambiar de proyecto se carga su historial; se guarda cada cambio en el proyecto al que pertenece.
+  const histOwner = useRef(projectId); const histPending = useRef("");
+  useEffect(() => { if (histOwner.current === projectId) return; histOwner.current = ""; histPending.current = projectId; setTurns(loadTurns(projectId)); }, [projectId]);
+  useEffect(() => {
+    if (histPending.current) { histOwner.current = histPending.current; histPending.current = ""; return; }
+    if (histOwner.current) saveTurns(histOwner.current, turns);
+  }, [turns]);
   /** Archivos que la IA pidió leer o que cambiaron en este trabajo (en proyectos grandes van completos). */
   const focusNow = useRef(new Set<string>());
   /** Indicaciones que añades mientras trabaja; usedNotes: cuántas ya vio la IA. */
@@ -238,7 +273,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
     const blank = Object.keys(filesNow.current).length === 0 || Object.keys(filesNow.current).every(p => STARTER[p] === filesNow.current[p] || /^readme\.md$/i.test(p));
     if (asked && asked !== lang && (blank || lang === "web" && !Object.keys(filesNow.current).some(p => /\.html?$/i.test(p) && STARTER[p] !== filesNow.current[p]))) { langNow.current = asked; onLang(asked); }
     else langNow.current = lang;
-    setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setResume(null); setPushAsk(null); setStatus("Leyendo tu proyecto");
+    setText(""); setBusy(true); setError(null); setLive(""); setReview(null); setResume(null); setPushAsk(null); setStatus("Leyendo tu proyecto"); stoppedMid.current = false;
     focusNow.current = new Set(); notesNow.current = []; usedNotes.current = 0;
     add({ role: "user", text: fix ? "🔧 Corrige los errores de la consola" : instruction });
     abort.current = new AbortController();
@@ -247,7 +282,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
       if (auto && mode !== "explicar") await work(instruction, errors);
       else await proposal(instruction, errors, fix);
     } catch (e) {
-      if ((e as Error).name !== "AbortError") { setError(e); if (!fix) setText(instruction); endJob("error", "Mon Code no pudo terminar", describeError(e).message); }
+      if ((e as Error).name !== "AbortError") { setError(e); if (!fix && !stoppedMid.current) setText(instruction); endJob("error", "Mon Code no pudo terminar", describeError(e).message); }
       else setStatus("Cancelado. Lo que ya se aplicó sigue en el proyecto (puedes deshacerlo en el historial).");
     } finally { jobRef.current?.cancel(); jobRef.current = null; setBusy(false); setLive(""); setBuild(null); leftoverNotes(); }
   }
@@ -296,7 +331,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
         try {
           await round(`Paso ${i + 1} de ${total} · ${steps[i]}`, { phase: "step", plan: planText, step: i + 1, total, report, screenshot: shot, errors: i === 0 ? errors : "" }, i);
         } catch (e) {
-          if ((e as Error).name !== "AbortError") setResume({ instruction, steps, reqs, next: i, report, shot, start });
+          if ((e as Error).name !== "AbortError") { stoppedMid.current = true; setResume({ instruction, steps, reqs, next: i, report, shot, start }); }
           throw e;
         }
       }

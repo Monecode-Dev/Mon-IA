@@ -1,3 +1,4 @@
+import { storageBridge } from "./previewStore";
 // Mon Code: prueba automática del proyecto en un iframe oculto y aislado (como cuando Claude Code ejecuta y mira
 // lo que hizo). Abre la página, la mira, toca/pulsa teclas, la vuelve a mirar y toma capturas de pantalla.
 import type { CheckLog, CheckReport, Probe } from "./codeEdits";
@@ -82,7 +83,7 @@ export function runCheck(html: string, opts: { mobile?: boolean; signal?: AbortS
     opts.signal?.addEventListener("abort", end);
     window.addEventListener("message", on);
     document.body.appendChild(f);
-    f.srcdoc = inject(html, CHECK_BRIDGE);
+    f.srcdoc = inject(html, storageBridge() + CHECK_BRIDGE); // localStorage en memoria: la app se prueba como en la vista previa
     void (async () => {
       await new Promise<void>(ok => { f.onload = () => ok(); setTimeout(ok, 4000); });
       await wait(1400); if (over) return;

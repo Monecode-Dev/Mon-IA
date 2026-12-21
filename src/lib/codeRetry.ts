@@ -3,7 +3,10 @@
 // Límite de tu plan, plan sin Mon Code, mantenimiento, sin internet o algo inválido: no, eso hay que decírtelo.
 
 export interface RetryInfo { code?: string; details?: unknown; name?: string }
-export const MAX_AGENT_RETRIES = 2;
+/** Modelos ocupados: hasta 5 reintentos (unos 2 minutos de paciencia) antes de pararse; antes eran 2 y el trabajo se detenía a medias. */
+export const MAX_AGENT_RETRIES = 5;
+const MAX_SERVER_RETRIES = 3;
+const BUSY_WAITS = [6_000, 12_000, 20_000, 30_000, 30_000];
 
 /** Milisegundos a esperar antes del reintento número `attempt` (0, 1…), o null si no se debe reintentar. */
 export function retryDelay(e: RetryInfo, attempt: number, now = Date.now()): number | null {
@@ -14,9 +17,9 @@ export function retryDelay(e: RetryInfo, attempt: number, now = Date.now()): num
   if (e.code === "functions/resource-exhausted") {
     if (kind !== "providers") return null; // límite de tu plan o de la demo
     const wait = typeof retryAt === "number" ? retryAt - now : 0;
-    return Math.min(30_000, Math.max(6_000, wait, attempt ? 15_000 : 6_000));
+    return Math.min(30_000, Math.max(6_000, wait, BUSY_WAITS[attempt] ?? 30_000));
   }
-  if (e.code === "functions/unavailable" || e.code === "functions/deadline-exceeded") return attempt ? 9_000 : 3_000;
+  if (e.code === "functions/unavailable" || e.code === "functions/deadline-exceeded") return attempt >= MAX_SERVER_RETRIES ? null : [3_000, 9_000, 15_000][attempt];
   if (e.code === "functions/internal" && !kind) return attempt ? null : 4_000;
   return null;
 }

@@ -26,7 +26,7 @@ export const CODE_WORKFLOW = `## Cómo trabajas (como un programador profesional
 - Antes de tocar un archivo, revisa quién lo importa o lo carga: si cambias el nombre de una función, un id o una ruta, cambia también cada lugar que la usa.
 - Mantén un solo lugar para cada cosa (constantes, configuración, estado) y no declares la misma variable global en dos scripts de la misma página.
 - Si el proyecto crece, añade un README.md corto con qué hace cada archivo.
-- La vista previa es un iframe aislado: localStorage y sessionStorage pueden fallar; úsalos siempre dentro de try/catch. No uses alert() para el juego (usa mensajes en la página).
+- Si la app maneja datos de la persona (tareas, notas, listas, puntajes, ajustes), guárdalos en localStorage al cambiar y cárgalos al abrir, para que sigan ahí al recargar: la vista previa de Mon Code los conserva por proyecto. Usa localStorage dentro de try/catch (fuera de Mon Code puede fallar). No uses alert() para el juego (usa mensajes en la página).
 - Piensa antes de escribir: qué archivos tocas, qué funciones y elementos necesitas y cómo se conectan.
 - Además de la revisión de abajo, repasa tu código como un revisor exigente:
   1. Los bloques BUSCAR copian el texto ACTUAL al pie de la letra; si dudas, entrega el archivo completo.
