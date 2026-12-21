@@ -3,6 +3,7 @@ import { AudioLines, Command, Maximize, Menu, Minimize, Moon, Shield, Sun, WifiO
 import { firebaseConfigured } from "./lib/firebase";
 import { call, describeError, setAdminView } from "./lib/api";
 import { DEFAULT_MODEL, effortsForPlan, modelsForPlan, type EffortId } from "./lib/plans";
+import { otherModelsForPlan } from "./lib/otherModels";
 import type { MyUsage } from "./lib/types";
 import { readAiMode, saveAiMode, type AiMode } from "./lib/monLocal";
 import { planActive, useAuth } from "./hooks/useAuth";
@@ -184,7 +185,7 @@ export default function App() {
   const can = (id: FeatureId) => cloud && !!actor && featureOn(features, id, plan, isAdmin);
   // Ctrl+K: paleta de comandos globales.
   useEffect(() => { const f = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(o => !o); } }; window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
-  const allowed = actor ? modelsForPlan(plan) : [DEFAULT_MODEL];
+  const allowed = actor ? [...modelsForPlan(plan), ...otherModelsForPlan(plan)] : [DEFAULT_MODEL];
   const activeModel = allowed.includes(model) ? model : DEFAULT_MODEL;
   useEffect(() => { localStorage.setItem("mon-model", activeModel); }, [activeModel]);
   useEffect(() => { const t = profile?.settings?.theme; if (t) setTheme(t); }, [profile?.settings?.theme, setTheme]);

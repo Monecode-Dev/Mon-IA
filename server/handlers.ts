@@ -61,6 +61,7 @@ import { bestDriver, runBrowser } from "./browserAgent.js";
 import { BOARD_MORE_SYSTEM, BOARD_SYSTEM, DASH_SYSTEM, DATA_ASK_SYSTEM, MEETING_ASK_SYSTEM, MEETING_NOTES_SYSTEM, boardBrief, isCanvasKind, looseObject, normalizeBoard, normalizeDashboard, normalizeMeetingNotes } from "./canvas.js";
 import { SECRET_MAX_ITEMS, SecretError, normalizeSecret, parseNewSecret, summarize, tryUnlock } from "./secrets.js";
 import { QUICK_FIRST_MS, QUICK_NEXT_MS, QUICK_SLOW, QUICK_SLOW_MS, QUICK_THINKING_MS, isSmallTalk } from "./quick.js";
+import { OTHER_USER_DAILY, isOtherModel, otherKey, otherModel, otherModelInstruction, otherModelsForPlan } from "./otherModels.js";
 import { normalizeWorkMode, workModeInstruction, cleanProjectMemoryText, projectMemoryTextAllowed, normalizeProjectMemory, PROJECT_MEMORY_MAX_ITEMS, type ProjectMemoryItem, type WorkMode } from "./workMode.js";
 import { SPACES_PER_USER, SPACE_MAX_MEMBERS, SPACE_MSG_MAX, callsMon, fillTemplate, inviteCode, normalizeExtensions, spaceSystem, validCode, type Extension, type SpaceMember } from "./ecosystem.js";
 import { APP_CATEGORIES, MAX_PIC_BYTES, clean, isReservedSlug, MAX_VIDEO_BYTES, PER_USER, PUB_CHUNK, PUB_KINDS, REPORTS_TO_HIDE, cleanTitle, isPubKind, publicEntry, slugCandidates, thumbBytes, upsertEntry, validAppId, validSlug, type AppCategory, type PubEntry, type PubKind } from "./pubs.js";
@@ -266,6 +267,21 @@ async function reserveProvider(p: ProviderConfig, route: Route, nowMs: number): 
   await batch.commit().catch(e => console.warn("No se guardó el conteo de uso", route.providerId, (e as Error).message));
   return { ok: true };
 }
+/**
+ * Otros Modelos: tope diario propio entre todas las personas, para que no se acabe el cupo gratis que comparten con los modelos Mon.
+ * Cuenta el intento (aunque luego falle) para no gastar más de la cuenta con mucha gente a la vez.
+ */
+async function reserveOther(id: string, cap: number): Promise<void> {
+  const nowMs = Date.now(); const day = dayKey(nowMs); const key = `otros__${otherKey(id)}`;
+  const ref = db.doc(`providerUsage/${key}__d${day}`);
+  let used = 0;
+  try { used = Number((await ref.get()).data()?.requests ?? 0); } catch (e) { console.warn("Conteo de Otros Modelos no disponible", id, (e as Error).message); }
+  used = Math.max(used, localCounts.get(key, minuteKey(nowMs), day).day);
+  if (used >= cap) throw new HttpsError("resource-exhausted", `${id} ya se usó mucho hoy en Mon IA.`, { kind: "other_limit", model: id, retryAtMs: nextUtcMidnightMs(nowMs) });
+  localCounts.add(key, minuteKey(nowMs), day);
+  await ref.set({ otherModel: id, day, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(e => console.warn("No se guardó el conteo de Otros Modelos", (e as Error).message));
+}
+const nextUtcMidnightMs = (nowMs: number) => { const d = new Date(nowMs); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1); };
 /** Huella corta de una clave (nunca la clave): sirve para saber si la cambiaron después de un 402. */
 const keyFingerprint = (key: string) => createHash("sha256").update(`mon-key:${key}`).digest("hex").slice(0, 16);
 
@@ -483,6 +499,7 @@ No inventes nada: si algo no se distingue, dilo.`;
 const PICTURE_MODEL = "Mon-2.4-Picture";
 const PICTURE_EDIT_MODEL = "Mon-2.4-Picture-Edit";
 function modelInstruction(model: string): string {
+  if (isOtherModel(model)) return otherModelInstruction(model);
   return model === PICTURE_MODEL
     ? "## Especialidad: fotos e imágenes\nEres el modo de Mon IA para imágenes. Analiza fotos con detalle (objetos, texto, colores, luz, composición), da ideas para editarlas y escribe descripciones (prompts) muy buenas para generar imágenes. Si la persona quiere CREAR una imagen, escríbele un prompt listo y dile que lo pegue en Mon Pics (en el menú)."
     : "";
@@ -505,6 +522,21 @@ type RunResult = { answer: string; provider: string; modelId: string; monModel: 
  * (hasta ~45 s, avisándole) y se vuelve a intentar, en vez de ver «los modelos están al límite».
  */
 async function runRoutes(opts: RunOpts): Promise<RunResult> {
+  if (!isOtherModel(opts.model)) return runRoutesQueued(opts);
+  // Otros Modelos: si su único modelo no pudo responder, se dice cuál y se sugiere un modelo Mon (que sí tiene respaldo).
+  const other = otherModel(opts.model)!;
+  await reserveOther(other.id, other.dailyCap); // una vez por mensaje (no en cada vuelta de la fila)
+  try { return await runRoutesQueued(opts); }
+  catch (e) {
+    const kind = e instanceof HttpsError ? (e.details as { kind?: string } | undefined)?.kind : undefined;
+    if (e instanceof HttpsError && (kind === "providers" || kind === "providers_unconfigured" || kind === "model_unconfigured")) {
+      const d = e.details as { retryAtMs?: number | null; skipped?: string[] };
+      throw new HttpsError("resource-exhausted", `${opts.model} no pudo responder ahora.`, { kind: "other_busy", model: opts.model, retryAtMs: d.retryAtMs ?? null, skipped: d.skipped ?? [] });
+    }
+    throw e;
+  }
+}
+async function runRoutesQueued(opts: RunOpts): Promise<RunResult> {
   let waited = 0;
   for (let round = 0; ; round++) {
     try { return await runRoutesOnce(round ? { ...opts, quick: false } : opts); }
@@ -528,7 +560,10 @@ async function runRoutes(opts: RunOpts): Promise<RunResult> {
   }
 }
 async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { mon: string; route: Route }[]): Promise<RunResult> {
-  const allRoutes = await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
+  const other = otherModel(opts.model);
+  // Otros Modelos: solo su propio modelo real, sin el respaldo de los modelos Mon ni el «respaldo de todos» (no gastan su cupo).
+  const allRoutes: Record<string, Route[]> = other ? { [other.id]: [other.route] } : await cached("modelMap", CACHE_MS, async () => ((await db.doc("config/modelMap").get()).data()?.routes ?? {}) as Record<string, Route[]>);
+  if (other) opts = { ...opts, fallbackModels: [], noUniversal: true, noHedge: true };
   // Respaldo automático: si el modelo elegido no puede responder, se prueban los demás modelos Mon que la persona tiene en su plan.
   const plan: { mon: string; route: Route }[] = [];
   const seen = new Set<string>();
@@ -961,7 +996,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   const data = request.data ?? {};
   const action = ["send", "regenerate", "edit", "continue"].includes(data.action) ? (data.action as "send" | "regenerate" | "edit" | "continue") : "send";
   const model = str(data.model, 60) || DEFAULT_MODEL;
-  if (!isMonModel(model)) throw new HttpsError("invalid-argument", "Modelo desconocido.");
+  if (!isMonModel(model) && !isOtherModel(model)) throw new HttpsError("invalid-argument", "Modelo desconocido.");
 
   const userSnap = await db.doc(`users/${uid}`).get();
   const u = userSnap.data() ?? {};
@@ -973,7 +1008,15 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     plan: userPlan, planLimits: (await loadPlanLimits())[userPlan]
   });
   if (limitedGuest && model !== DEFAULT_MODEL) throw new HttpsError("permission-denied", `Sin cuenta solo puedes usar ${DEFAULT_MODEL}. Inicia sesión con Google para elegir otros modelos.`);
-  if (!modelsForPlan(access.plan).includes(model)) throw new HttpsError("permission-denied", `El modelo ${model} no está incluido en tu plan.`, { kind: "plan_required" });
+  if (!modelsForPlan(access.plan).includes(model) && !otherModelsForPlan(access.plan).includes(model)) throw new HttpsError("permission-denied", `El modelo ${model} no está incluido en tu plan.`, { kind: "plan_required" });
+  if (isOtherModel(model) && request.auth?.token.admin !== true) {
+    // Otros Modelos: tope por persona al día, para que una sola persona no use todo el cupo compartido.
+    const oRef = db.doc(`otherUsage/${usageUid}__${dayKey(nowMs)}`);
+    const k = otherKey(model);
+    const used = Number((await oRef.get().catch(() => null))?.data()?.[k] ?? 0);
+    if (used >= OTHER_USER_DAILY) throw new HttpsError("resource-exhausted", `Ya usaste ${model} muchas veces hoy.`, { kind: "other_user_limit", model, retryAtMs: nextUtcMidnightMs(nowMs) });
+    await oRef.set({ [k]: FieldValue.increment(1), day: dayKey(nowMs) }, { merge: true }).catch(() => undefined);
+  }
   const limits = limitedGuest ? { ...access.limits, maxInputChars: Math.min(access.limits.maxInputChars, 4000) } : access.limits;
   const effort: Effort = isEffort(data.effort) ? data.effort : DEFAULT_EFFORT;
   if (!effortsForPlan(limitedGuest ? "free" : access.plan).includes(effort)) throw new HttpsError("permission-denied", `El esfuerzo «${effort}» necesita el plan ${minPlanForEffort(effort) === "max" ? "Max" : "Pro"} o superior.`, { kind: "plan_required" });

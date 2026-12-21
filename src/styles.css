@@ -2148,3 +2148,16 @@ body:has(.voice-mode) .mod-dock,body:has(.voice-mode) .mod-panel{display:none}
 .mc-agent pre{overflow-x:auto}
 .mc-agent p,.mc-agent li,.mc-agent span,.mc-agent b{overflow-wrap:anywhere}
 .mc-agent-log{overflow-x:hidden;min-width:0}
+
+/* ===== Selector de modelos compacto (menos alto y menos ancho; la descripción en una línea) ===== */
+.model-select-pop{width:min(292px,calc(100vw - 24px));max-height:min(52vh,400px);padding:4px;border-radius:16px;overscroll-behavior:contain}
+.model-select-pop .model-group+.model-group{margin-top:2px;padding-top:2px}
+.model-select-pop .model-group-title{font-size:10.5px;padding:7px 10px 2px}
+.model-select-pop .model-opt{padding:6px 10px;gap:8px;border-radius:10px}
+.model-select-pop .mo-text b{font-size:13.5px;line-height:1.25}
+.model-select-pop .mo-text small{font-size:11.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.model-select-pop .mo-lock{padding:2px 7px;font-size:10.5px}
+.model-select-pop .other-models .model-group-title{color:var(--accent2)}
+@media(max-width:600px){
+  .composer .model-pop.model-select-pop{left:8px;right:auto;width:min(288px,calc(100vw - 24px));max-height:min(46vh,360px)}
+}

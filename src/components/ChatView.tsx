@@ -7,6 +7,7 @@ import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
 import { ALL_MODELS, DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
+import { OTHER_MODELS, otherModelsForPlan } from "../lib/otherModels";
 import ConnectorLogo from "./ConnectorLogo";
 import ToTasks from "./ToTasks";
 import ErrorCard from "./ErrorCard";
@@ -192,7 +193,7 @@ export default function ChatView(p: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // La caja de texto crece con el contenido (hasta el máximo del CSS).
   useEffect(() => { const el = inputRef.current; if (!el) return; el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; }, [text]);
-  const allowed = useMemo(() => (p.guest ? [DEFAULT_MODEL] : modelsForPlan(p.plan)), [p.plan, p.guest, ALL_MODELS.length]);
+  const allowed = useMemo(() => (p.guest ? [DEFAULT_MODEL] : [...modelsForPlan(p.plan), ...otherModelsForPlan(p.plan)]), [p.plan, p.guest, ALL_MODELS.length]);
   const allowedEfforts = useMemo(() => effortsForPlan(p.guest ? "free" : p.plan), [p.plan, p.guest]);
   // Bajar solo si la persona ya estaba al final: si subió a leer mientras Mon escribe, no la jalamos hacia abajo.
   const logRef = useRef<HTMLDivElement>(null);
@@ -500,7 +501,7 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
   return <div className="model-menu" ref={ref}>
     <button className="model-btn" onClick={() => setOpen(o => !o)} aria-haspopup="listbox" aria-expanded={open} title="Elegir modelo">
       <span>{model}</span><ChevronDown size={14}/></button>
-    {open && <div className="model-pop" role="listbox" aria-label="Modelos">
+    {open && <div className="model-pop model-select-pop" role="listbox" aria-label="Modelos">
       {PLANS.map(plan => <div key={plan.id} className="model-group">
         <div className="model-group-title">{plan.id === "free" ? "Gratis" : `Plan ${plan.name}`}</div>
         {plan.models.map(m => {
@@ -511,6 +512,17 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
           </button>;
         })}
       </div>)}
+      <div className="model-group other-models">
+        <div className="model-group-title">Otros Modelos</div>
+        {OTHER_MODELS.map(o => {
+          const ok = allowed.includes(o.id);
+          const planName = PLANS.find(pl => pl.id === o.plan)?.name ?? "";
+          return <button key={o.id} role="option" aria-selected={o.id === model} className={`model-opt${o.id === model ? " on" : ""}${ok ? "" : " locked"}`} onClick={() => { onPick(o.id); setOpen(false); }}>
+            <span className="mo-text"><b>{o.id}</b><small>{o.info}</small></span>
+            {o.id === model ? <Check size={15}/> : !ok ? <span className="mo-lock"><Lock size={12}/> {guest && o.plan === "free" ? "Con cuenta" : planName}</span> : null}
+          </button>;
+        })}
+      </div>
     </div>}
   </div>;
 }
