@@ -69,6 +69,12 @@ describe("userContextBlock", () => {
     const off = userContextBlock({ ...base, personal: { ...personal, on: false } });
     expect(off).not.toContain("Quiere que le llames");
   });
+  it("conoce su propia capacidad para planear trabajos largos", () => {
+    const b = userContextBlock({ ...base, capacity: { maxInputChars: 32000, maxOutputTokens: 6144, historyChars: 24000, historyMessages: 30 } });
+    expect(b).toContain("6144 tokens".replace("6144", (6144).toLocaleString("es-GT")));
+    expect(b).toContain("hasta 30 mensajes");
+    expect(b).toContain("80 %");
+  });
   it("una zona horaria inválida no rompe nada", () => {
     const b = userContextBlock({ ...base, tz: "Marte/Base", usage: { day: 1, perDay: 10, month: 1, perMonth: 100, left: 9, resetAtMs: NOW + 3_600_000 } });
     expect(b).toContain("Le quedan 9");

@@ -342,8 +342,10 @@ function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): Provid
   };
 }
 
+/** Lo que Mon IA recuerda de una conversación (también se le dice, para que planee trabajos largos). */
+const HISTORY_MESSAGES = 30, HISTORY_CHARS = 24000;
 async function buildHistory(chatRef: FirebaseFirestore.DocumentReference): Promise<ChatMsg[]> {
-  const snap = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(30).get();
+  const snap = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(HISTORY_MESSAGES).get();
   const msgs = snap.docs.map(d => {
     const x = d.data() as { role: "user" | "assistant"; content?: string; image?: string; attachments?: unknown; seen?: string; seenWhat?: string; partial?: boolean };
     // Los adjuntos del equipo no se envían a la IA, pero sí sabe que existen. Lo que Mon IA vio de un audio, video o PDF sí.
@@ -351,7 +353,7 @@ async function buildHistory(chatRef: FirebaseFirestore.DocumentReference): Promi
       x.partial && x.role === "assistant" ? "[Nota: esta respuesta tuya se cortó aquí por la conexión; la persona la vio incompleta.]" : ""].filter(Boolean).join("\n\n");
     return { role: x.role, image: x.image, content: [typeof x.content === "string" ? x.content : "", note].filter(Boolean).join("\n\n") };
   }).reverse();
-  let budget = 24000;
+  let budget = HISTORY_CHARS;
   const kept: ChatMsg[] = [];
   let imageUsed = false; // solo se envía la imagen más reciente (ahorra tokens de la cuota gratuita)
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -1205,7 +1207,8 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
         family: guest ? null : usageUid !== uid ? "member" : str(u.familyOwnerUid, 128) === uid && (tsMs(u.familyExpiresAt) ?? 0) > nowMs ? "owner" : null,
         usage: usage ?? null, guestLeft: limitedGuest ? guestLeft ?? null : null,
         images: imgSnap ? { today: Number(imgSnap.data()?.images ?? 0), perDay: access.limits.imagesPerDay } : null,
-        models: limitedGuest ? [DEFAULT_MODEL] : modelsForPlan(access.plan), personal, recentTitles
+        models: limitedGuest ? [DEFAULT_MODEL] : modelsForPlan(access.plan), personal, recentTitles,
+        capacity: { maxInputChars: limits.maxInputChars, maxOutputTokens: effortTokens(effort, data.lite === true ? Math.min(limits.maxOutputTokens, 900) : limits.maxOutputTokens), historyChars: HISTORY_CHARS, historyMessages: HISTORY_MESSAGES }
       }));
     } catch (e) { console.warn("Sobre la persona no disponible", e instanceof Error ? e.message : e); }
     if (attachedProjectContext) { extra.push(attachedProjectContext); step("Cargó el contexto del proyecto activo"); }

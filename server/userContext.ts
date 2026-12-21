@@ -72,6 +72,8 @@ export interface UserContextInput {
   personal?: Personal | null;
   /** Títulos de sus conversaciones recientes (de otras conversaciones, no esta). */
   recentTitles?: string[];
+  /** Capacidad de Mon IA en esta conversación, para planear trabajos largos sin pasarse. */
+  capacity?: { maxInputChars: number; maxOutputTokens: number; historyChars: number; historyMessages: number } | null;
 }
 
 function fmtDate(ms: number, tz: string): string {
@@ -114,6 +116,13 @@ export function userContextBlock(i: UserContextInput): string {
     }
     if (i.images) lines.push(`- Imágenes hoy: ${i.images.today} de ${i.images.perDay}.`);
     if (i.models?.length) lines.push(`- Modelos de su plan: ${i.models.slice(0, 12).join(", ")}.`);
+  }
+  const c = i.capacity;
+  if (c) {
+    const n = (x: number) => Math.round(x).toLocaleString("es-GT");
+    const words = Math.round(c.maxOutputTokens * 0.7 / 50) * 50;
+    lines.push(`- Tu capacidad en esta conversación: cada mensaje suyo puede tener hasta ${n(c.maxInputChars)} caracteres; cada respuesta tuya llega a unos ${n(c.maxOutputTokens)} tokens (unas ${n(words)} palabras o ${n(c.maxOutputTokens * 3)} caracteres de código) antes de cortarse; recuerdas unos ${n(c.historyChars)} caracteres de esta conversación (hasta ${c.historyMessages} mensajes).`);
+    lines.push("- Usa esa capacidad para planear: si un trabajo no cabe en una respuesta, divídelo en partes, di cuántas respuestas (mensajes de su cupo) calculas que gastará y no planees más de los mensajes que le quedan. Si te pide no llegar a tu capacidad máxima, deja margen (más o menos el 80 %). No le pidas que te explique tus límites: ya los sabes.");
   }
   const p = i.personal;
   const personal: string[] = [];
