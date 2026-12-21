@@ -68,7 +68,7 @@ function SpaceRoom({ id, uid, plan, onBack }: { id: string; uid: string; plan: s
     </details>}
     <div className="space-log">
       {msgs.map(m => m.role === "system" ? <p key={m.id} className="space-sys muted tiny">{m.content}</p>
-        : <div key={m.id} className={`space-msg${m.role === "assistant" ? " mon" : m.uid === uid ? " mine" : ""}`}><small className="space-who">{m.role === "assistant" ? `Mon IA${m.monModel ? ` · ${m.monModel}` : ""}` : m.uid === uid ? "Tú" : m.name}</small>
+        : <div key={m.id} className={`space-msg${m.role === "assistant" ? " mon" : m.uid === uid ? " mine" : ""}`}><small className="space-who">{m.role === "assistant" ? "Mon IA" : m.uid === uid ? "Tú" : m.name}</small>
           {m.role === "assistant" ? <Markdown text={m.content}/> : <p className="plain">{m.content}</p>}</div>)}
       {live && <div className="space-msg mon"><small className="space-who">Mon IA</small><Markdown text={live}/></div>}
       {working && !live && <p className="muted tiny">Mon IA está respondiendo…</p>}

@@ -274,7 +274,7 @@ export default function ChatView(p: Props) {
       }
       if (c.name === "exportar") {
         if (!p.messages.length) throw new Error("No hay mensajes para exportar.");
-        const md = p.messages.map(m => `### ${m.role === "user" ? "Tú" : m.human ? "Equipo Mon" : `Mon IA${m.monModel ? ` (${m.monModel})` : ""}`}\n\n${m.content}`).join("\n\n---\n\n");
+        const md = p.messages.map(m => `### ${m.role === "user" ? "Tú" : m.human ? "Equipo Mon" : "Mon IA"}\n\n${m.content}`).join("\n\n---\n\n");
         download(`mon-ia-conversacion-${new Date().toISOString().slice(0, 10)}.md`, `# Conversación con Mon IA\n\n${md}\n`, "text/markdown"); setToast({ text: "Conversación descargada." }); return true;
       }
       const msg = p.onCommand(c.name, c.arg);
@@ -462,7 +462,7 @@ export default function ChatView(p: Props) {
               {copied === m.id ? <Check size={14}/> : <Copy size={14}/>}</button>
             {(m.role === "user" || (p.onFix && !m.human && !m.partial && m.kind !== "learn")) && !p.sending && !p.humanActive && <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={14}/></button>}
             {m.edited && <span className="via">editado</span>}
-            {m.role === "assistant" && m.learns?.length ? <span className="via learn-tag" title={m.routedFrom ? `Smart Router cambió ${m.routedFrom} por ${m.monModel}` : undefined}>{m.learns.map(l => `@${l}`).join(" ")}</span> : null}
+            {m.role === "assistant" && m.learns?.length ? <span className="via learn-tag" >{m.learns.map(l => `@${l}`).join(" ")}</span> : null}
             {(m.id === lastAssistant && !m.human || m.id === unanswered) && !p.sending && !p.humanActive && <button className="ghost small" title={m.id === unanswered ? "Obtener respuesta" : "Regenerar"} aria-label="Regenerar" onClick={p.onRegenerate}><RefreshCw size={14}/></button>}
             {m.human && <span className="via human-tag" title="Este mensaje lo escribió una persona del equipo de Mon IA, no la IA">👤 Equipo Mon</span>}
             {m.role === "assistant" && !m.human && m.content.length > 20 && <button className={`ghost small${speaking === m.id ? " on" : ""}`} title={speaking === m.id ? "Detener lectura" : "Leer en voz alta"} aria-label="Leer en voz alta" onClick={() => speak(m)}>{speaking === m.id ? <Square size={14}/> : <Volume2 size={14}/>}</button>}
@@ -470,7 +470,6 @@ export default function ChatView(p: Props) {
             {m.role === "assistant" && !m.human && p.signedIn && !p.localMode && m.content.length > 20 && <button className="ghost small" title="Guardar en mi memoria" aria-label="Guardar en mi memoria" onClick={() => void keep(m)}><BookmarkPlus size={14}/></button>}
             {m.role === "assistant" && p.signedIn && !p.sending && m.content.length > 80 && <ToTasks text={m.content}/>}
             {m.role === "assistant" && m.content.length > 40 && <ExportMenu content={m.content} title={(p.messages.find(x => x.role === "user")?.content ?? "Respuesta de Mon IA").slice(0, 60)}/>}
-            {m.role === "assistant" && !m.human && m.monModel && <span className="via">{m.monModel}</span>}
             {m.id === lastAssistant && m.role === "assistant" && !m.human && !m.partial && !m.sources?.length && m.content.length > 120 && !p.sending && !p.localMode && can("sources") && p.setSourcesOn && <button className="via honest" title="Esta respuesta viene de lo que Mon IA sabe, sin búsqueda en la web. Toca para verificarla con fuentes." onClick={verify}><Globe size={11}/> Sin fuentes · verificar</button>}
           </div>}
         </div>
