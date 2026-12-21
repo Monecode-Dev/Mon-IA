@@ -8,6 +8,15 @@ export class ProviderError extends Error {
     super(message);
   }
 }
+/**
+ * Mensajes como los espera cualquier proveedor: si un mensaje trae solo partes de texto (sin imagen), se manda como
+ * texto simple. Groq (gpt-oss) rechazaba con 400 «messages[1].content must be a string» los pedidos de Mon Code.
+ */
+export function wireMessages(messages: ChatMsg[]): ChatMsg[] {
+  return messages.map(m => Array.isArray(m.content) && m.content.every(p => p.type === "text")
+    ? { ...m, content: m.content.map(p => (p.type === "text" ? p.text : "")).join("\n\n") }
+    : m);
+}
 /** El pedido es demasiado grande para ESE modelo (contexto, max_tokens o tokens por minuto): no es mala configuración. */
 const TOO_LARGE_TEXT = /context.?length|context.?window|too (large|long)|reduce the length|maximum context|max_?tokens|max_completion_tokens|tokens per minute|\bTPM\b|request too large|prompt is too long/i;
 /** Resumen corto del error del proveedor para los registros del servidor (sin claves ni correos). */
@@ -65,7 +74,7 @@ export async function* streamChat(opts: {
       res = await race(fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
-        body: JSON.stringify({ model: opts.model, messages: opts.messages, max_tokens: opts.maxTokens, stream: true, ...(typeof opts.temperature === "number" ? { temperature: opts.temperature } : {}) }),
+        body: JSON.stringify({ model: opts.model, messages: wireMessages(opts.messages), max_tokens: opts.maxTokens, stream: true, ...(typeof opts.temperature === "number" ? { temperature: opts.temperature } : {}) }),
         signal: ctrl.signal
       }));
     } catch (e) { if (timedOut) throw tooSlow(); throw e; }
