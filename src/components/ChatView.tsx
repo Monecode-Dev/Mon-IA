@@ -1,5 +1,5 @@
 import { useCompose } from "../lib/compose";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
 import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, EyeOff, ImagePlus, Lock, Smartphone, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
 import { enterSends } from "../lib/device";
@@ -498,10 +498,20 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
     document.addEventListener("mousedown", close); document.addEventListener("keydown", close);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
   }, [open]);
+  // Que la ventana nunca se salga de la pantalla (en el teléfono se cortaba abajo): se ajusta su alto al espacio que hay.
+  const popRef = useRef<HTMLDivElement>(null);
+  const [fitH, setFitH] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!open) { setFitH(null); return; }
+    const el = popRef.current; if (!el) return;
+    const r = el.getBoundingClientRect(); const vh = window.innerHeight;
+    const room = r.bottom > vh - 8 ? vh - 8 - r.top : r.top < 8 ? r.bottom - 8 : null;
+    if (room !== null) setFitH(Math.max(180, Math.floor(room)));
+  }, [open]);
   return <div className="model-menu" ref={ref}>
     <button className="model-btn" onClick={() => setOpen(o => !o)} aria-haspopup="listbox" aria-expanded={open} title="Elegir modelo">
       <span>{model}</span><ChevronDown size={14}/></button>
-    {open && <div className="model-pop model-select-pop" role="listbox" aria-label="Modelos">
+    {open && <div ref={popRef} className="model-pop model-select-pop" role="listbox" aria-label="Modelos" style={fitH ? { maxHeight: fitH } : undefined}>
       {PLANS.map(plan => <div key={plan.id} className="model-group">
         <div className="model-group-title">{plan.id === "free" ? "Gratis" : `Plan ${plan.name}`}</div>
         {plan.models.map(m => {
