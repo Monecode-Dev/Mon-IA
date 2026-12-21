@@ -11,6 +11,8 @@ export interface UserProfile {
   plan?: PlanId; planExpiresAt?: Timestamp | null; compPlan?: PlanId; compExpiresAt?: Timestamp | null; suspended?: boolean;
   familyOwnerUid?: string; familyExpiresAt?: Timestamp | null;
   settings?: { theme?: "system" | "dark" | "light" }; unlimited?: boolean; role?: "admin";
+  /** Personalización de Mon IA: cómo te llama, a qué te dedicas, qué debe saber y cómo responderte. */
+  personal?: { on?: boolean; nickname?: string; work?: string; about?: string; style?: string };
 }
 export interface Attachment { name: string; url: string; type: string; size: number; kind: "image" | "audio" | "video" | "file" }
 export interface Takeover { by: string; sinceMs: number; heartbeatMs: number }

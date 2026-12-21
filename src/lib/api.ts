@@ -99,7 +99,7 @@ export interface GeminiModel { id: string; name: string; methods: string[]; vide
 export interface MediaSettings { video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string; real?: boolean }; music: { enabled: boolean; falModel: string }; perDay: { guest: number; free: number; paid: number };
   videoChain: MediaStep[]; editChain: string[]; editEnabled: boolean; musicChain: string[]; imageChain: string[]; remixChain: string[]; tools: { model3d: string[]; judge: string[]; research: string[] } }
 export const call = {
-  updateProfile: (d: { displayName?: string; username?: string }) => fn<typeof d, { ok: true }>("updateProfile")(d),
+  updateProfile: (d: { displayName?: string; username?: string; personal?: { on: boolean; nickname: string; work: string; about: string; style: string } }) => fn<typeof d, { ok: true }>("updateProfile")(d),
   deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
   redeemPromoCode: (code: string) => fn<{ code: string }, { ok: true }>("redeemPromoCode")({ code }),
   getMyUsage: async () => (await fn<Record<string, never>, MyUsage>("getMyUsage")({})).data,

@@ -18,6 +18,7 @@ import { CHAT_TEMPERATURE, CODE_TEMPERATURE, hasForeignScript, stripForeignScrip
 import { ALL_SECRETS, PROVIDER_DEFS, defaultProviderDoc, getApiKey, secretNameFor } from "./providers.js";
 import { PANEL_SECRETS, isPanelSecret, mask, normalizeConfig, type PublicConfig } from "./settings.js";
 import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstName, sanitizeGame } from "./games.js";
+import { asksAboutAccount, normalizePersonal, userContextBlock } from "./userContext.js";
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { geminiImageModels } from "./geminiImages.js";
@@ -101,6 +102,19 @@ function userPlanOf(u: FirebaseFirestore.DocumentData, nowMs: number): PlanId {
 }
 function familyUsageUid(uid: string, u: FirebaseFirestore.DocumentData, nowMs: number): string {
   return getFamilyUsageUid(uid, str(u.familyOwnerUid, 128), tsMs(u.familyExpiresAt), nowMs);
+}
+/** Títulos de las conversaciones recientes de la persona (las suyas, sin temporales). Caché de 5 min: pocas lecturas aunque haya mucha gente. */
+const recentTitlesCache = new Map<string, { atMs: number; titles: { id: string; title: string }[] }>();
+async function recentChatTitles(uid: string, exceptId: string): Promise<string[]> {
+  const hit = recentTitlesCache.get(uid);
+  let titles = hit && Date.now() - hit.atMs < 300_000 ? hit.titles : null;
+  if (!titles) {
+    const snap = await db.collection(`users/${uid}/chats`).orderBy("updatedAt", "desc").select("title", "temporary").limit(8).get().catch(() => null);
+    titles = (snap?.docs ?? []).filter(d => d.get("temporary") !== true).map(d => ({ id: d.id, title: str(d.get("title"), 80) })).filter(t => t.title);
+    if (recentTitlesCache.size > 2000) recentTitlesCache.clear();
+    recentTitlesCache.set(uid, { atMs: Date.now(), titles });
+  }
+  return titles.filter(t => t.id !== exceptId).map(t => t.title).slice(0, 5);
 }
 
 /** Caché corta en memoria: ahorra lecturas de la cuota gratuita de Firestore (los cambios del panel tardan ≤ 30 s). */
@@ -1174,6 +1188,26 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     if (replyModel !== model) step(`El Smart Router eligió ${replyModel}`);
     if (connectors?.context) step("Revisó tus conectores");
     const extra: string[] = [workModeInstruction(workMode)];
+    // Sobre la persona: nombre, usuario, plan y cuánto le queda, más su personalización (solo sus propios datos, sin correo ni claves).
+    try {
+      const personal = !guest && !temporary ? normalizePersonal(u.personal) : null;
+      const accountAsk = !!text && asksAboutAccount(text);
+      const [imgSnap, recentTitles] = await Promise.all([
+        !guest && accountAsk ? db.doc(`userUsage/${usageUid}_img${dayKey(nowMs)}`).get().catch(() => null) : Promise.resolve(null),
+        // Temas de sus conversaciones recientes: solo al empezar una conversación (no en cada mensaje) y con caché corta.
+        !guest && !temporary && isNew && text && !isSmallTalk(text) ? recentChatTitles(uid, chatRef.id) : Promise.resolve([] as string[])
+      ]);
+      extra.push(userContextBlock({
+        nowMs, tz, kind: demo ? "demo" : guest ? "guest" : "account",
+        displayName: str(u.displayName, 60), username: str(u.username, 20), joinedAtMs: tsMs(u.createdAt),
+        plan: access.plan, planExpiresAtMs: compActive(u, nowMs) ? tsMs(u.compExpiresAt) : tsMs(u.planExpiresAt),
+        admin: request.auth?.token.admin === true, unlimited: access.unlimited,
+        family: guest ? null : usageUid !== uid ? "member" : str(u.familyOwnerUid, 128) === uid && (tsMs(u.familyExpiresAt) ?? 0) > nowMs ? "owner" : null,
+        usage: usage ?? null, guestLeft: limitedGuest ? guestLeft ?? null : null,
+        images: imgSnap ? { today: Number(imgSnap.data()?.images ?? 0), perDay: access.limits.imagesPerDay } : null,
+        models: limitedGuest ? [DEFAULT_MODEL] : modelsForPlan(access.plan), personal, recentTitles
+      }));
+    } catch (e) { console.warn("Sobre la persona no disponible", e instanceof Error ? e.message : e); }
     if (attachedProjectContext) { extra.push(attachedProjectContext); step("Cargó el contexto del proyecto activo"); }
     step(`Modo de trabajo: ${workMode === "app" ? "Solo aplicación" : workMode === "tools" ? "Aplicación + herramientas" : "Automático"}`);
     let memState: MemoryState | null = null;
@@ -1319,6 +1353,8 @@ export const updateProfile = onCall(async request => {
     const user = await tx.get(userRef);
     const patch: Record<string, unknown> = {};
     if (displayName) patch.displayName = displayName;
+    // Personalización de Mon IA (como en ChatGPT): solo la escribe el servidor, ya limpia y recortada.
+    if (request.data?.personal && typeof request.data.personal === "object") patch.personal = { ...normalizePersonal(request.data.personal), updatedAt: FieldValue.serverTimestamp() };
     if (username && username !== user.data()?.username) {
       const nameRef = db.doc(`usernames/${username}`);
       const taken = await tx.get(nameRef);

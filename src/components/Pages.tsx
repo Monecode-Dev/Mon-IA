@@ -250,6 +250,7 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
         <label className="field">Nombre de usuario<input value={username} maxLength={20} onChange={e => setUsername(e.target.value.toLowerCase())} placeholder="minúsculas, números y _"/></label>
         <p className="muted tiny">Tu foto de perfil es la de tu cuenta de Google.</p>
         <div className="row"><button className="primary" disabled={busy} onClick={() => void saveProfile()}>Guardar</button></div></div>
+      <PersonalPanel profile={profile}/>
       <div className="panel"><h3>Consumo y límites</h3>
         {usage ? <ul className="plain-list">
           <li>Mensajes hoy: <b>{usage.messagesToday}</b>{usage.unlimited ? " · sin límite" : ` de ${usage.limits.messagesPerDay}`}</li>
@@ -269,4 +270,30 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
     </> : <p className="muted">Inicia sesión para editar tu perfil.</p>}
     {msg && <div className="notice">{msg}</div>}
   </section>;
+}
+
+/** Personalizar Mon IA (como en ChatGPT): cómo te llama, a qué te dedicas, qué debe saber de ti y cómo responderte. */
+function PersonalPanel({ profile }: { profile: UserProfile | null }) {
+  const p = profile?.personal;
+  const [on, setOn] = useState(p?.on !== false);
+  const [nickname, setNickname] = useState(p?.nickname ?? ""); const [work, setWork] = useState(p?.work ?? "");
+  const [about, setAbout] = useState(p?.about ?? ""); const [style, setStyle] = useState(p?.style ?? "");
+  const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { setOn(p?.on !== false); setNickname(p?.nickname ?? ""); setWork(p?.work ?? ""); setAbout(p?.about ?? ""); setStyle(p?.style ?? ""); }, [p?.on, p?.nickname, p?.work, p?.about, p?.style]);
+  async function save() {
+    setBusy(true); setMsg("");
+    try { await call.updateProfile({ personal: { on, nickname, work, about, style } }); setMsg("Listo. Mon IA lo usará desde tu próximo mensaje."); }
+    catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
+  }
+  return <div className="panel"><h3>Personalizar Mon IA</h3>
+    <p className="muted tiny">Mon IA ya sabe tu nombre, tu nombre de usuario, tu plan y cuántos mensajes te quedan. Aquí le cuentas más sobre ti para que te responda a tu manera. Solo tú lo ves.</p>
+    <div className="seg" role="group" aria-label="Usar personalización">{([[true, "Usar en mis chats"], [false, "No usar"]] as const).map(([v, l]) =>
+      <button key={String(v)} className={on === v ? "on" : ""} aria-pressed={on === v} onClick={() => setOn(v)}>{l}</button>)}</div>
+    <label className="field">¿Cómo quieres que te llame?<input value={nickname} maxLength={40} onChange={e => setNickname(e.target.value)} placeholder="Por ejemplo: Capi"/></label>
+    <label className="field">¿A qué te dedicas?<input value={work} maxLength={120} onChange={e => setWork(e.target.value)} placeholder="Por ejemplo: estudio y hago juegos web"/></label>
+    <label className="field">¿Qué debería saber Mon IA de ti?<textarea value={about} maxLength={500} rows={3} onChange={e => setAbout(e.target.value)} placeholder="Tus gustos, tus proyectos, el teléfono que usas…"/></label>
+    <label className="field">¿Cómo quieres que te responda?<textarea value={style} maxLength={300} rows={2} onChange={e => setStyle(e.target.value)} placeholder="Por ejemplo: corto, con ejemplos y sin tecnicismos"/></label>
+    <p className="muted tiny">No escribas contraseñas, números de tarjeta ni datos que no quieras que la IA lea. Los chats temporales no usan esto.</p>
+    <div className="row"><button className="primary" disabled={busy} onClick={() => void save()}>Guardar</button>{msg && <span className="muted tiny">{msg}</span>}</div>
+  </div>;
 }
