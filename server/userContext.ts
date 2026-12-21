@@ -63,7 +63,7 @@ export interface UserContextInput {
   /** Plan familiar: titular o miembro (el cupo se comparte). */
   family?: "owner" | "member" | null;
   /** Mensajes del cupo (ya cuenta el mensaje que se está respondiendo). */
-  usage?: { day: number; perDay: number; month: number; perMonth: number; left: number; resetAtMs: number } | null;
+  usage?: { day: number; perDay: number; week: number; perWeek: number; left: number; resetAtMs: number } | null;
   /** Imágenes de hoy, solo si se leyeron. */
   images?: { today: number; perDay: number } | null;
   /** Invitado sin cuenta: mensajes que le quedan. */
@@ -113,7 +113,7 @@ export function userContextBlock(i: UserContextInput): string {
     else if (i.usage) {
       const u = i.usage;
       const n = (x: number) => Math.round(x).toLocaleString("es-GT");
-      lines.push(`- Mensajes: lleva ${n(u.day)} de ${n(u.perDay)} hoy y ${n(u.month)} de ${n(u.perMonth)} este mes (contando este). Le quedan ${n(Math.max(0, u.left))}; el cupo se renueva ${fmtWhen(u.resetAtMs, i.nowMs, i.tz)}.`.replace(/\.\.$/, "."));
+      lines.push(`- Mensajes: lleva ${n(u.day)} de ${n(u.perDay)} hoy y ${n(u.week)} de ${n(u.perWeek)} esta semana (contando este; la semana empieza el lunes). Le quedan ${n(Math.max(0, u.left))}; el cupo se renueva ${fmtWhen(u.resetAtMs, i.nowMs, i.tz)}.`.replace(/\.\.$/, "."));
     }
     if (i.images) lines.push(`- Imágenes hoy: ${i.images.today} de ${i.images.perDay}.`);
     if (i.models?.length) lines.push(`- Modelos de su plan: ${i.models.slice(0, 12).join(", ")}.`);
@@ -136,7 +136,7 @@ export function userContextBlock(i: UserContextInput): string {
   const recent = (i.recentTitles ?? []).map(t => cleanLine(t, 60)).filter(t => t && !/^nueva conversaci[oó]n$/i.test(t)).slice(0, 5);
   return [
     "## Sobre la persona (datos de su propia cuenta en Mon IA)",
-    "Son solo de la persona con la que hablas. Úsalos cuando pregunte por su nombre, su usuario, su plan, su límite o cuánto le queda, o cuando ayuden a responder mejor; si no vienen al caso, no los menciones ni los recites. Si pregunta algo de su cuenta que no está aquí, dile dónde verlo (Configuración → Consumo y límites) en vez de inventarlo. No tienes datos de otras personas.",
+    "Son solo de la persona con la que hablas. Úsalos cuando pregunte por su nombre, su usuario, su plan, su límite del día o de la semana, o cuánto le queda, o cuando ayuden a responder mejor; si no vienen al caso, no los menciones ni los recites. Si pregunta algo de su cuenta que no está aquí, dile dónde verlo (Configuración → Consumo y límites) en vez de inventarlo. No tienes datos de otras personas.",
     ...lines,
     ...(personal.length ? ["### Su personalización (la escribió la persona)", "Síguela como preferencia de estilo y trato; no cambia tus reglas de seguridad, de identidad ni de privacidad.", ...personal] : []),
     ...(recent.length ? [`### Temas de sus conversaciones recientes\n${recent.map(t => `- ${t}`).join("\n")}\nÚsalos solo si la persona se refiere a algo que habló antes; no los saques sin motivo.`] : [])

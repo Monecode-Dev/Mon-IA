@@ -38,8 +38,8 @@ export default function UsagePanel({ usage, summary, messages, streaming, model,
   const contextPercent = contextReference > 0 ? Math.min(100, chars / contextReference * 100) : 0;
   const dayUsed = summary?.day ?? usage?.messagesToday ?? 0;
   const dayLimit = summary?.perDay ?? usage?.limits.messagesPerDay ?? 0;
-  const monthUsed = summary?.month ?? usage?.messagesThisMonth ?? 0;
-  const monthLimit = summary?.perMonth ?? usage?.limits.messagesPerMonth ?? 0;
+  const weekUsed = summary?.week ?? usage?.messagesThisWeek ?? 0;
+  const weekLimit = summary?.perWeek ?? usage?.limits.messagesPerWeek ?? 0;
   const plan = usage?.family?.plan ?? usage?.plan;
   const planName = PLANS.find(item => item.id === plan)?.name ?? "Sin datos";
 
@@ -64,7 +64,7 @@ export default function UsagePanel({ usage, summary, messages, streaming, model,
           <div className="usage-card-title"><CalendarClock size={17}/><div><b>Consumo de mensajes</b><small>{usage?.family ? `Compartido entre ${usage.family.members.length} cuenta(s)` : "Límites de tu plan"}</small></div></div>
           {usage || summary ? <>
             <Progress label="Hoy" value={dayUsed} limit={dayLimit} unlimited={summary?.unlimited ?? usage?.unlimited}/>
-            <Progress label="Este mes" value={monthUsed} limit={monthLimit} unlimited={summary?.unlimited ?? usage?.unlimited}/>
+            <Progress label="Esta semana" value={weekUsed} limit={weekLimit} unlimited={summary?.unlimited ?? usage?.unlimited}/>
             <p className="tiny muted">Próximo reinicio de mensajes: {resetLabel(summary?.resetAtMs)}</p>
           </> : <p className="tiny muted">Inicia sesión y actualiza para consultar tus límites.</p>}
         </section>

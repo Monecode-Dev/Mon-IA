@@ -86,11 +86,11 @@ export interface Game {
   featured: boolean; published: boolean; order: number;
 }
 export interface UsageSummary {
-  day: number; perDay: number; month: number; perMonth: number; unlimited: boolean; left: number; resetAtMs: number; level: "ok" | "near" | "last" | "out";
+  day: number; perDay: number; week: number; perWeek: number; unlimited: boolean; left: number; resetAtMs: number; level: "ok" | "near" | "last" | "out";
 }
 export interface MyUsage {
   usage?: UsageSummary;
-  plan: PlanId; planExpiresAtMs: number | null; unlimited?: boolean; guestLeft?: number; demo?: boolean; supportMember?: boolean; messagesToday: number; messagesThisMonth: number; models: string[];
+  plan: PlanId; planExpiresAtMs: number | null; unlimited?: boolean; guestLeft?: number; demo?: boolean; supportMember?: boolean; messagesToday: number; messagesThisWeek: number; models: string[];
   imagesToday?: number; imageLimit?: number; family?: { ownerUid: string; members: string[]; plan: PlanId; isOwner: boolean };
-  limits: { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages?: boolean; imagesPerDay?: number };
+  limits: { messagesPerDay: number; messagesPerWeek: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages?: boolean; imagesPerDay?: number };
 }

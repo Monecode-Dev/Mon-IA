@@ -56,13 +56,13 @@ export const MODEL_INFO: Record<string, string> = {
   "Mon-9.8-code": "El más fuerte de Mon para proyectos de código grandes"
 };
 
-export interface PlanLimits { messagesPerDay: number; messagesPerMonth: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages: boolean; imagesPerDay: number }
+export interface PlanLimits { messagesPerDay: number; messagesPerWeek: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages: boolean; imagesPerDay: number }
 /** Copia de los valores iniciales del servidor (functions/src/plans.ts). Lo guardado en config/planLimits los reemplaza. */
 export const DEFAULT_PLAN_LIMITS: Record<(typeof ORDER)[number], PlanLimits> = {
-  free: { messagesPerDay: 80, messagesPerMonth: 2000, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
-  pro: { messagesPerDay: 500, messagesPerMonth: 12000, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
-  coding: { messagesPerDay: 900, messagesPerMonth: 22000, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
-  max: { messagesPerDay: 1500, messagesPerMonth: 40000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
+  free: { messagesPerDay: 80, messagesPerWeek: 500, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
+  pro: { messagesPerDay: 500, messagesPerWeek: 3000, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
+  coding: { messagesPerDay: 900, messagesPerWeek: 5500, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
+  max: { messagesPerDay: 1500, messagesPerWeek: 10000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
 };
 
 /** Niveles de esfuerzo (igual que el servidor: server/effort.ts). */
@@ -78,3 +78,18 @@ export function effortsForPlan(plan: string): EffortId[] {
   return EFFORTS.filter(e => ORDER.indexOf(e.plan) <= i).map(e => e.id);
 }
 export const hasMonCode = (plan: string) => ORDER.indexOf(plan as (typeof ORDER)[number]) >= ORDER.indexOf("coding");
+
+/** Igual que en el servidor (server/plans.ts): un tope mensual viejo guardado en el panel pasa a semanal (un cuarto). */
+export function mergePlanLimits(base: PlanLimits, saved: unknown): PlanLimits {
+  const o = (saved && typeof saved === "object" ? saved : {}) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.round(v) : undefined);
+  const week = num(o.messagesPerWeek) ?? (num(o.messagesPerMonth) !== undefined ? Math.max(1, Math.round(num(o.messagesPerMonth)! / 4)) : undefined);
+  return {
+    messagesPerDay: num(o.messagesPerDay) ?? base.messagesPerDay,
+    messagesPerWeek: week ?? base.messagesPerWeek,
+    maxInputChars: num(o.maxInputChars) ?? base.maxInputChars,
+    maxOutputTokens: num(o.maxOutputTokens) ?? base.maxOutputTokens,
+    unlimitedMessages: typeof o.unlimitedMessages === "boolean" ? o.unlimitedMessages : base.unlimitedMessages,
+    imagesPerDay: typeof o.imagesPerDay === "number" && Number.isFinite(o.imagesPerDay) && o.imagesPerDay >= 0 ? Math.round(o.imagesPerDay) : base.imagesPerDay
+  };
+}

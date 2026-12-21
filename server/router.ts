@@ -175,7 +175,7 @@ export interface Usage {
 
 export type Rejection =
   | "disabled" | "no_confirmado" | "requiere_facturacion" | "bloqueado_facturacion"
-  | "sin_limites" | "cooldown" | "limite_dia_usuario" | "limite_mes_usuario" | "limite_rpm" | "limite_rpd" | "limite_tpd" | "limite_rpmo" | "modelo_no_gratuito";
+  | "sin_limites" | "cooldown" | "limite_dia_usuario" | "limite_semana_usuario" | "limite_rpm" | "limite_rpd" | "limite_tpd" | "limite_rpmo" | "modelo_no_gratuito";
 
 export interface Decision {
   ok: boolean;
@@ -237,6 +237,18 @@ export function nextUtcMonth(nowMs: number): number {
 export function dayKey(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10).replace(/-/g, "");
 }
+/** Semana de cupo: empieza el lunes a las 00:00 UTC (domingo 6 p. m. en Guatemala). La clave es la fecha de ese lunes. */
+export function weekStartUtc(nowMs: number): number {
+  const d = new Date(nowMs);
+  const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return midnight - ((d.getUTCDay() + 6) % 7) * 86_400_000;
+}
+export function weekKey(nowMs: number): string {
+  return dayKey(weekStartUtc(nowMs));
+}
+export function nextUtcWeek(nowMs: number): number {
+  return weekStartUtc(nowMs) + 7 * 86_400_000;
+}
 export function monthKey(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 7).replace("-", "");
 }
@@ -249,34 +261,30 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-export interface UserUsage { day: number; month: number }
+export interface UserUsage { day: number; week: number }
 export function evaluateUserLimit(
-  limits: { messagesPerDay: number; messagesPerMonth: number },
+  limits: { messagesPerDay: number; messagesPerWeek: number },
   usage: UserUsage,
   nowMs: number
 ): Decision {
   if (usage.day >= limits.messagesPerDay) return { ok: false, reason: "limite_dia_usuario", retryAtMs: nextUtcMidnight(nowMs) };
-  if (usage.month >= limits.messagesPerMonth) {
-    const d = new Date(nowMs);
-    return { ok: false, reason: "limite_mes_usuario", retryAtMs: Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) };
-  }
+  if (usage.week >= limits.messagesPerWeek) return { ok: false, reason: "limite_semana_usuario", retryAtMs: nextUtcWeek(nowMs) };
   return { ok: true };
 }
 
 export interface UsageSummary {
-  day: number; perDay: number; month: number; perMonth: number; unlimited: boolean;
-  /** Mensajes que quedan (el menor entre el día y el mes). */
+  day: number; perDay: number; week: number; perWeek: number; unlimited: boolean;
+  /** Mensajes que quedan (el menor entre el día y la semana). */
   left: number; resetAtMs: number; level: "ok" | "near" | "last" | "out";
 }
 /** Resumen para avisar ANTES de llegar al límite: «near» desde el 75 % (o 5 restantes), «last» con 2 o menos. */
-export function usageSummary(limits: { messagesPerDay: number; messagesPerMonth: number }, day: number, month: number, unlimited: boolean, nowMs: number): UsageSummary {
-  const base = { day, perDay: limits.messagesPerDay, month, perMonth: limits.messagesPerMonth, unlimited };
+export function usageSummary(limits: { messagesPerDay: number; messagesPerWeek: number }, day: number, week: number, unlimited: boolean, nowMs: number): UsageSummary {
+  const base = { day, perDay: limits.messagesPerDay, week, perWeek: limits.messagesPerWeek, unlimited };
   if (unlimited) return { ...base, left: Number.MAX_SAFE_INTEGER, resetAtMs: nextUtcMidnight(nowMs), level: "ok" };
-  const leftDay = Math.max(0, limits.messagesPerDay - day), leftMonth = Math.max(0, limits.messagesPerMonth - month);
-  const left = Math.min(leftDay, leftMonth);
-  const d = new Date(nowMs);
-  const resetAtMs = leftMonth < leftDay ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) : nextUtcMidnight(nowMs);
-  const used = Math.max(day / Math.max(1, limits.messagesPerDay), month / Math.max(1, limits.messagesPerMonth));
+  const leftDay = Math.max(0, limits.messagesPerDay - day), leftWeek = Math.max(0, limits.messagesPerWeek - week);
+  const left = Math.min(leftDay, leftWeek);
+  const resetAtMs = leftWeek < leftDay ? nextUtcWeek(nowMs) : nextUtcMidnight(nowMs);
+  const used = Math.max(day / Math.max(1, limits.messagesPerDay), week / Math.max(1, limits.messagesPerWeek));
   const level = left === 0 ? "out" : left <= 2 ? "last" : used >= 0.75 || left <= 5 ? "near" : "ok";
   return { ...base, left, resetAtMs, level };
 }

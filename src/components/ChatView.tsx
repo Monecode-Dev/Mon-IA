@@ -572,10 +572,10 @@ const when = (ms: number) => {
 function UsageNotice({ usage, onPlans }: { usage: UsageSummary; onPlans: () => void }) {
   const [hidden, setHidden] = useState(false);
   if (hidden && usage.level !== "out") return null;
-  const monthly = usage.month >= usage.perMonth;
+  const weekly = usage.week >= usage.perWeek;
   const text = usage.level === "out"
-    ? `Usaste todos tus mensajes ${monthly ? "de este mes" : "de hoy"}. Se renuevan ${when(usage.resetAtMs)}.`
-    : `Te ${usage.left === 1 ? "queda 1 mensaje" : `quedan ${usage.left} mensajes`} ${monthly || usage.perMonth - usage.month < usage.perDay - usage.day ? "este mes" : "hoy"}. Se renuevan ${when(usage.resetAtMs)}.`;
+    ? `Usaste todos tus mensajes ${weekly ? "de esta semana" : "de hoy"}. Se renuevan ${when(usage.resetAtMs)}.`
+    : `Te ${usage.left === 1 ? "queda 1 mensaje" : `quedan ${usage.left} mensajes`} ${weekly || usage.perWeek - usage.week < usage.perDay - usage.day ? "esta semana" : "hoy"}. Se renuevan ${when(usage.resetAtMs)}.`;
   return <div className={`usage-notice lvl-${usage.level}`} role="status">
     <span>{text} <span className="muted">Con un plan mayor tienes muchos más.</span></span>
     <button className="linkish" onClick={onPlans}>Ver planes</button>

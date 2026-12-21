@@ -33,7 +33,7 @@ describe("planes", () => {
 });
 import { usageSummary } from "./router.js";
 describe("aviso de límite", () => {
-  const L = { messagesPerDay: 80, messagesPerMonth: 2000 }; const now = Date.UTC(2026, 11, 7, 15);
+  const L = { messagesPerDay: 80, messagesPerWeek: 500 }; const now = Date.UTC(2026, 11, 7, 15);
   it("niveles: ok, cerca, últimos y agotado", () => {
     expect(usageSummary(L, 10, 10, false, now).level).toBe("ok");
     expect(usageSummary(L, 60, 60, false, now).level).toBe("near");
@@ -41,8 +41,8 @@ describe("aviso de límite", () => {
     const out = usageSummary(L, 80, 80, false, now); expect(out.level).toBe("out"); expect(out.left).toBe(0);
     expect(out.resetAtMs).toBe(Date.UTC(2026, 11, 8));
   });
-  it("si el mes se acaba antes, avisa con el reinicio del mes", () => {
-    const s = usageSummary(L, 5, 1999, false, now); expect(s.left).toBe(1); expect(s.resetAtMs).toBe(Date.UTC(2027, 0, 1));
+  it("si la semana se acaba antes, avisa con el reinicio del lunes", () => {
+    const s = usageSummary(L, 5, 499, false, now); expect(s.left).toBe(1); expect(s.resetAtMs).toBe(Date.UTC(2026, 11, 14));
   });
   it("sin límite nunca avisa", () => { expect(usageSummary(L, 999, 9999, true, now).level).toBe("ok"); });
 });

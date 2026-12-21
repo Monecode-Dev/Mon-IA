@@ -29,7 +29,7 @@ describe("acceso sin límite", () => {
     const a = resolveAccess({ isAdmin: true, unlimitedFlag: false, plan: "free", planLimits: DEFAULT_PLAN_LIMITS.free });
     expect(a.plan).toBe("max");
     expect(a.unlimited).toBe(true);
-    expect(evaluateUserLimit(a.limits, { day: 1_000_000, month: 50_000_000 }, now).ok).toBe(true);
+    expect(evaluateUserLimit(a.limits, { day: 1_000_000, week: 50_000_000 }, now).ok).toBe(true);
   });
   it("un usuario «sin límite» conserva su plan pero sin tope de mensajes", () => {
     const a = resolveAccess({ isAdmin: false, unlimitedFlag: true, plan: "pro", planLimits: DEFAULT_PLAN_LIMITS.pro });
@@ -40,14 +40,14 @@ describe("acceso sin límite", () => {
   it("el plan Max no tiene tope de mensajes y conserva sus tamaños", () => {
     const a = resolveAccess({ isAdmin: false, unlimitedFlag: false, plan: "max", planLimits: DEFAULT_PLAN_LIMITS.max });
     expect(a.unlimited).toBe(true);
-    expect(evaluateUserLimit(a.limits, { day: 1_000_000, month: 50_000_000 }, now).ok).toBe(true);
+    expect(evaluateUserLimit(a.limits, { day: 1_000_000, week: 50_000_000 }, now).ok).toBe(true);
     expect(a.limits.maxInputChars).toBe(DEFAULT_PLAN_LIMITS.max.maxInputChars);
   });
   it("cada plan da más que el anterior", () => {
     const [f, p, c, m] = (["free", "pro", "coding", "max"] as const).map(k => DEFAULT_PLAN_LIMITS[k]);
     for (const [lo, hi] of [[f, p], [p, c], [c, m]]) {
       expect(hi.messagesPerDay).toBeGreaterThan(lo.messagesPerDay);
-      expect(hi.messagesPerMonth).toBeGreaterThan(lo.messagesPerMonth);
+      expect(hi.messagesPerWeek).toBeGreaterThan(lo.messagesPerWeek);
       expect(hi.maxInputChars).toBeGreaterThan(lo.maxInputChars);
       expect(hi.maxOutputTokens).toBeGreaterThanOrEqual(lo.maxOutputTokens);
     }
@@ -60,7 +60,7 @@ describe("acceso sin límite", () => {
   it("los demás siguen con los límites de su plan", () => {
     const a = resolveAccess({ isAdmin: false, unlimitedFlag: false, plan: "free", planLimits: DEFAULT_PLAN_LIMITS.free });
     expect(a.unlimited).toBe(false);
-    expect(evaluateUserLimit(a.limits, { day: DEFAULT_PLAN_LIMITS.free.messagesPerDay, month: 0 }, now).ok).toBe(false);
+    expect(evaluateUserLimit(a.limits, { day: DEFAULT_PLAN_LIMITS.free.messagesPerDay, week: 0 }, now).ok).toBe(false);
   });
 });
 
@@ -92,5 +92,19 @@ describe("adjuntos del operador", () => {
   it("describe los adjuntos para la IA", () => {
     expect(describeAttachments([{ name: "a.pdf", kind: "file" }])).toBe("[Adjuntos enviados: a.pdf (file)]");
     expect(describeAttachments(undefined)).toBe("");
+  });
+});
+
+import { mergePlanLimits } from "./plans.js";
+describe("límites guardados en el panel", () => {
+  it("un tope mensual viejo pasa a semanal (un cuarto)", () => {
+    const m = mergePlanLimits(DEFAULT_PLAN_LIMITS.pro, { messagesPerMonth: 12000, messagesPerDay: 400 });
+    expect(m.messagesPerWeek).toBe(3000); expect(m.messagesPerDay).toBe(400);
+    expect("messagesPerMonth" in m).toBe(false);
+  });
+  it("lo semanal guardado manda y lo inválido se ignora", () => {
+    expect(mergePlanLimits(DEFAULT_PLAN_LIMITS.free, { messagesPerWeek: 700, messagesPerMonth: 99999 }).messagesPerWeek).toBe(700);
+    expect(mergePlanLimits(DEFAULT_PLAN_LIMITS.free, { messagesPerWeek: "mucho", maxInputChars: -3 })).toEqual(DEFAULT_PLAN_LIMITS.free);
+    expect(mergePlanLimits(DEFAULT_PLAN_LIMITS.free, null)).toEqual(DEFAULT_PLAN_LIMITS.free);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  nextUtcWeek, weekKey, weekStartUtc,
   busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, classifyHttpError, escalatedCooldownMs, currentStreak, STREAK_WINDOW_MS, cooldownKey, shouldRecheckBilling, BILLING_RECHECK_MS, cooldownMsFor, NON_CHAT_MODEL, dayKey, evaluateRoute, evaluateUserLimit, isOpenRouterFreeModel, minuteKey, nextUtcMidnight, routeSupportsVision, refusesImages,
   type ProviderConfig, type Usage
 } from "./router.js";
@@ -52,12 +53,12 @@ describe("clasificación de errores y claves de tiempo", () => {
 });
 
 describe("límites por usuario y planes", () => {
-  const lim = { messagesPerDay: 3, messagesPerMonth: 10 };
+  const lim = { messagesPerDay: 3, messagesPerWeek: 10 };
   it("bloquea por día y por mes", () => {
-    expect(evaluateUserLimit(lim, { day: 2, month: 2 }, NOW).ok).toBe(true);
-    expect(evaluateUserLimit(lim, { day: 3, month: 3 }, NOW).reason).toBe("limite_dia_usuario");
-    const m = evaluateUserLimit(lim, { day: 0, month: 10 }, NOW);
-    expect(m.reason).toBe("limite_mes_usuario"); expect(m.retryAtMs).toBe(Date.UTC(2027, 0, 1));
+    expect(evaluateUserLimit(lim, { day: 2, week: 2 }, NOW).ok).toBe(true);
+    expect(evaluateUserLimit(lim, { day: 3, week: 3 }, NOW).reason).toBe("limite_dia_usuario");
+    const m = evaluateUserLimit(lim, { day: 0, week: 10 }, NOW);
+    expect(m.reason).toBe("limite_semana_usuario"); expect(m.retryAtMs).toBe(nextUtcWeek(NOW));
   });
   it("los planes superiores incluyen los modelos de los inferiores", () => {
     expect(modelsForPlan("free")).toEqual(["Mon-5.5", "Mon-5.3-flash", "Mon-6.3-smart"]);
@@ -196,5 +197,15 @@ describe("fila amable y orden de rutas", () => {
     expect(out).toEqual(["gemini-3.5-flash-lite", "gpt-oss-120b", "gemini-3-pro-preview-customtools", "antigravity-preview"]);
     expect(demoteUnreliable([r("solo-preview")]).length).toBe(1);
     expect(LIKELY_PAID_OR_UNSTABLE.test("gemini-3.8-flash")).toBe(false);
+  });
+});
+
+describe("semana de cupo", () => {
+  it("empieza el lunes a las 00:00 UTC", () => {
+    expect(weekStartUtc(Date.UTC(2026, 11, 21, 20))).toBe(Date.UTC(2026, 11, 21)); // lunes
+    expect(weekStartUtc(Date.UTC(2026, 11, 27, 23, 59))).toBe(Date.UTC(2026, 11, 21)); // domingo
+    expect(weekStartUtc(Date.UTC(2026, 11, 28, 0, 0))).toBe(Date.UTC(2026, 11, 28));
+    expect(weekKey(Date.UTC(2027, 0, 2))).toBe("20261228"); // la semana cruza el año
+    expect(nextUtcWeek(Date.UTC(2026, 11, 23))).toBe(Date.UTC(2026, 11, 28));
   });
 });

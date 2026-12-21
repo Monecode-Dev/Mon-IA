@@ -285,7 +285,7 @@ export default function App() {
         const u = chats.usage;
         if (!user) return chats.guestLeft !== null ? `Sin cuenta te quedan ${chats.guestLeft} mensajes.` : "Sin cuenta tienes 15 mensajes. Inicia sesión para tener más.";
         if (!u) return "Aún no hay datos de uso. Envía un mensaje e inténtalo de nuevo.";
-        return u.unlimited ? `Tu plan no tiene límite de mensajes. Hoy llevas ${u.day}.` : `Hoy: ${u.day} de ${u.perDay} · Este mes: ${u.month} de ${u.perMonth} · Te quedan ${u.left}.`;
+        return u.unlimited ? `Tu plan no tiene límite de mensajes. Hoy llevas ${u.day}.` : `Hoy: ${u.day} de ${u.perDay} · Esta semana: ${u.week} de ${u.perWeek} · Te quedan ${u.left}.`;
       }
       case "renombrar": if (!chats.activeId) throw new Error("Primero abre una conversación."); if (!arg) throw new Error("Escribe /renombrar seguido del título."); void chats.rename(chats.activeId, arg); return "Conversación renombrada.";
       case "borrar": if (!chats.activeId) throw new Error("No hay una conversación abierta."); if (confirm("¿Borrar esta conversación? No se puede deshacer.")) { void chats.remove(chats.activeId); return "Conversación borrada."; } return "";

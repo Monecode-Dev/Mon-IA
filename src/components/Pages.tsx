@@ -254,7 +254,7 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
       <div className="panel"><h3>Consumo y límites</h3>
         {usage ? <ul className="plain-list">
           <li>Mensajes hoy: <b>{usage.messagesToday}</b>{usage.unlimited ? " · sin límite" : ` de ${usage.limits.messagesPerDay}`}</li>
-          <li>Mensajes este mes: <b>{usage.messagesThisMonth}</b>{usage.unlimited ? " · sin límite" : ` de ${usage.limits.messagesPerMonth}`}</li>
+          <li>Mensajes esta semana: <b>{usage.messagesThisWeek}</b>{usage.unlimited ? " · sin límite" : ` de ${usage.limits.messagesPerWeek}`} <span className="muted">(se renueva cada lunes)</span></li>
           <li>Imágenes hoy: <b>{usage.imagesToday ?? 0}</b> de {usage.imageLimit ?? usage.limits.imagesPerDay ?? 0}</li>
           {usage.family && <li><Users size={14}/> Uso compartido con <b>{usage.family.members.length}</b> cuentas</li>}
           <li>Máximo por mensaje: {usage.limits.maxInputChars.toLocaleString("es-GT")} caracteres</li></ul>

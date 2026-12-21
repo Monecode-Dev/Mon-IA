@@ -33,7 +33,7 @@ describe("userContextBlock", () => {
   const base = { nowMs: NOW, tz: TZ, kind: "account" as const, displayName: "Capi Morales", username: "capi_99", plan: "pro", models: ["Mon-5.5", "Mon-2.4-Picture"] };
 
   it("da nombre, usuario, plan y cuánto le queda con la hora local", () => {
-    const b = userContextBlock({ ...base, planExpiresAtMs: Date.UTC(2027, 0, 5, 12), usage: { day: 12, perDay: 100, month: 300, perMonth: 2000, left: 88, resetAtMs: Date.UTC(2026, 11, 22, 0, 0) } });
+    const b = userContextBlock({ ...base, planExpiresAtMs: Date.UTC(2027, 0, 5, 12), usage: { day: 12, perDay: 100, week: 300, perWeek: 2000, left: 88, resetAtMs: Date.UTC(2026, 11, 22, 0, 0) } });
     expect(b).toContain("Nombre: Capi Morales");
     expect(b).toContain("@capi_99");
     expect(b).toContain("Plan: Pro (vigente hasta el 5 de enero de 2027)");
@@ -76,7 +76,7 @@ describe("userContextBlock", () => {
     expect(b).toContain("80 %");
   });
   it("una zona horaria inválida no rompe nada", () => {
-    const b = userContextBlock({ ...base, tz: "Marte/Base", usage: { day: 1, perDay: 10, month: 1, perMonth: 100, left: 9, resetAtMs: NOW + 3_600_000 } });
+    const b = userContextBlock({ ...base, tz: "Marte/Base", usage: { day: 1, perDay: 10, week: 1, perWeek: 100, left: 9, resetAtMs: NOW + 3_600_000 } });
     expect(b).toContain("Le quedan 9");
   });
 });

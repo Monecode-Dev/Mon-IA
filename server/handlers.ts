@@ -4,11 +4,11 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldPath, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { HttpsError, defineSecret, onCall, type CallableRequest } from "./shim.js";
 import {
-  ALL_MON_MODELS, DEFAULT_MODEL, DEFAULT_PLAN_LIMITS, PLAN_ORDER, PLAN_PRICE_Q, betterPlan, effectivePlan, hasMonCode, isPlanId,
+  ALL_MON_MODELS, DEFAULT_MODEL, DEFAULT_PLAN_LIMITS, PLAN_ORDER, PLAN_PRICE_Q, betterPlan, effectivePlan, hasMonCode, isPlanId, mergePlanLimits,
   allMonModels, isMonModel, modelsForPlan, setCustomModels, type PlanId, type PlanLimits
 } from "./plans.js";
 import {
-  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, HEDGE_MS, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, refusesImages, usageSummary, type UsageSummary,
+  busyWaitMs, queueWaitMs, demoteUnreliable, LIKELY_PAID_OR_UNSTABLE, HEDGE_MS, cooldownKey, cooldownMsFor, currentStreak, escalatedCooldownMs, NON_CHAT_MODEL, shouldRecheckBilling, dayKey, weekKey, estimateTokens, evaluateRoute, evaluateUserLimit, limitsFor, routeSupportsVision, minuteKey, monthKey, refusesImages, usageSummary, type UsageSummary,
   type ProviderConfig, type QuotaLimits, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
@@ -180,7 +180,7 @@ async function loadPlanLimits(): Promise<Record<PlanId, PlanLimits>> {
     const snap = await db.doc("config/planLimits").get();
     const over = (snap.data() ?? {}) as Partial<Record<PlanId, Partial<PlanLimits>>>;
     const out = { ...DEFAULT_PLAN_LIMITS };
-    (Object.keys(out) as PlanId[]).forEach(p => { out[p] = { ...out[p], ...(over[p] ?? {}) }; });
+    (Object.keys(out) as PlanId[]).forEach(p => { out[p] = mergePlanLimits(out[p], over[p]); });
     return out;
   });
 }
@@ -202,29 +202,29 @@ async function loadGamesContext(nowMs: number): Promise<string> {
 }
 
 // ───────────────────────── chat con streaming ─────────────────────────
-interface ReserveResult { ok: boolean; retryAtMs?: number; day: number; month: number }
+interface ReserveResult { ok: boolean; retryAtMs?: number; day: number; week: number }
 
 /** Cuenta el mensaje del usuario. Con acceso sin límite se cuenta igual (para verlo en el panel) pero nunca se bloquea. */
 async function reserveUserMessage(uid: string, limits: PlanLimits, nowMs: number, unlimited = false, usageUid = uid): Promise<ReserveResult> {
-  const day = dayKey(nowMs); const month = monthKey(nowMs);
+  const day = dayKey(nowMs); const week = weekKey(nowMs);
   const dRef = db.doc(`userUsage/${usageUid}_d${day}`);
-  const mRef = db.doc(`userUsage/${usageUid}_m${month}`);
+  const wRef = db.doc(`userUsage/${usageUid}_w${week}`);
   return db.runTransaction(async tx => {
-    const [d, m] = await Promise.all([tx.get(dRef), tx.get(mRef)]);
+    const [d, w] = await Promise.all([tx.get(dRef), tx.get(wRef)]);
     if (!unlimited) {
-      const usage = { day: Number(d.data()?.messages ?? 0), month: Number(m.data()?.messages ?? 0) };
+      const usage = { day: Number(d.data()?.messages ?? 0), week: Number(w.data()?.messages ?? 0) };
       const decision = evaluateUserLimit(limits, usage, nowMs);
-      if (!decision.ok) return { ok: false, retryAtMs: decision.retryAtMs, day: usage.day, month: usage.month };
+      if (!decision.ok) return { ok: false, retryAtMs: decision.retryAtMs, day: usage.day, week: usage.week };
     }
     tx.set(dRef, { uid: usageUid, day, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    tx.set(mRef, { uid: usageUid, month, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    return { ok: true, day: Number(d.data()?.messages ?? 0) + 1, month: Number(m.data()?.messages ?? 0) + 1 };
+    tx.set(wRef, { uid: usageUid, week, messages: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true, day: Number(d.data()?.messages ?? 0) + 1, week: Number(w.data()?.messages ?? 0) + 1 };
   });
 }
 async function refundUserMessage(uid: string, nowMs: number, usageUid = uid) {
   await Promise.all([
     db.doc(`userUsage/${usageUid}_d${dayKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true }),
-    db.doc(`userUsage/${usageUid}_m${monthKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true })
+    db.doc(`userUsage/${usageUid}_w${weekKey(nowMs)}`).set({ messages: FieldValue.increment(-1) }, { merge: true })
   ]);
 }
 
@@ -407,7 +407,7 @@ async function demoFor(request: CallableRequest): Promise<Demo | null> {
 /** Acceso de un invitado en demostración: el plan elegido en el panel, con cupo propio de mensajes e imágenes. */
 async function demoAccess(demo: Demo): Promise<{ plan: PlanId; unlimited: boolean; limits: PlanLimits }> {
   const base = (await loadPlanLimits())[demo.plan];
-  return { plan: demo.plan, unlimited: false, limits: { ...base, messagesPerDay: demo.messages, messagesPerMonth: demo.messages, unlimitedMessages: false, imagesPerDay: demo.images, maxOutputTokens: Math.min(base.maxOutputTokens, 6144) } };
+  return { plan: demo.plan, unlimited: false, limits: { ...base, messagesPerDay: demo.messages, messagesPerWeek: demo.messages, unlimitedMessages: false, imagesPerDay: demo.images, maxOutputTokens: Math.min(base.maxOutputTokens, 6144) } };
 }
 /** Tope diario entre TODOS los invitados de la demostración (cuida la cuota gratuita de los proveedores). */
 async function reserveDemoGlobal(demo: Demo, nowMs: number): Promise<boolean> {
@@ -423,7 +423,7 @@ const refundDemoGlobal = (nowMs: number) => db.doc(`demoUsage/d${dayKey(nowMs)}`
 async function reserveDemoMessage(uid: string, demo: Demo, limits: PlanLimits, nowMs: number): Promise<ReserveResult & { global?: boolean }> {
   const r = await reserveUserMessage(uid, limits, nowMs, false);
   if (!r.ok) return r;
-  if (!(await reserveDemoGlobal(demo, nowMs))) { await refundUserMessage(uid, nowMs).catch(() => undefined); return { ok: false, day: r.day - 1, month: r.month - 1, global: true }; }
+  if (!(await reserveDemoGlobal(demo, nowMs))) { await refundUserMessage(uid, nowMs).catch(() => undefined); return { ok: false, day: r.day - 1, week: r.week - 1, global: true }; }
   return r;
 }
 const demoLimitError = (global: boolean | undefined, usage?: UsageSummary) => global
@@ -1071,7 +1071,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
   let usage: UsageSummary | undefined;
   if (demo) {
     const reserved = await reserveDemoMessage(uid, demo, limits, nowMs);
-    usage = usageSummary(limits, reserved.day, reserved.month, false, nowMs);
+    usage = usageSummary(limits, reserved.day, reserved.week, false, nowMs);
     if (!reserved.ok) throw demoLimitError(reserved.global, usage);
     guestLeft = Math.max(0, demo.messages - reserved.day);
   } else if (guest) {
@@ -1080,7 +1080,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     guestLeft = g.left;
   } else {
     const reserved = await reserveUserMessage(uid, limits, nowMs, access.unlimited, usageUid);
-    usage = usageSummary(limits, reserved.day, reserved.month, access.unlimited, nowMs);
+    usage = usageSummary(limits, reserved.day, reserved.week, access.unlimited, nowMs);
     if (!reserved.ok) {
       throw new HttpsError("resource-exhausted", "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null, usage });
     }
@@ -1380,7 +1380,7 @@ export const getMyUsage = onCall(async request => {
   const userPlan = userPlanOf(u, nowMs);
   const familyActive = usageUid !== uid || (str(u.familyOwnerUid, 128) === uid && (tsMs(u.familyExpiresAt) ?? 0) > nowMs);
   const [d, m, images, family, limits] = await Promise.all([
-    db.doc(`userUsage/${usageUid}_d${dayKey(nowMs)}`).get(), db.doc(`userUsage/${usageUid}_m${monthKey(nowMs)}`).get(),
+    db.doc(`userUsage/${usageUid}_d${dayKey(nowMs)}`).get(), db.doc(`userUsage/${usageUid}_w${weekKey(nowMs)}`).get(),
     db.doc(`userUsage/${usageUid}_img${dayKey(nowMs)}`).get(),
     familyActive ? db.doc(`families/${usageUid}`).get() : Promise.resolve(null),
     loadPlanLimits()
@@ -1391,7 +1391,7 @@ export const getMyUsage = onCall(async request => {
     ...(demo ? { demo: true } : {}),
     plan: access.plan, planExpiresAtMs: compActive(u, nowMs) ? tsMs(u.compExpiresAt) : tsMs(u.planExpiresAt), limits: access.limits, unlimited: access.unlimited,
     ...(await isSupportMember(request) ? { supportMember: true } : {}),
-    messagesToday: Number(d.data()?.messages ?? 0), messagesThisMonth: Number(m.data()?.messages ?? 0), models: modelsForPlan(access.plan),
+    messagesToday: Number(d.data()?.messages ?? 0), messagesThisWeek: Number(m.data()?.messages ?? 0), models: modelsForPlan(access.plan),
     imagesToday: Number(images.data()?.images ?? 0), imageLimit: access.limits.imagesPerDay,
     ...(family?.exists ? { family: {
       ownerUid: usageUid, members: (family.data()?.memberUids as string[] | undefined) ?? [usageUid],
@@ -1505,7 +1505,7 @@ export const browse = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300 }, asyn
     }, { startUrl: startUrl || undefined, maxSteps: Number(data.maxSteps) || undefined, deadlineMs: nowMs + 230_000 });
     const ref = db.collection(`users/${uid}/browse`).doc();
     await ref.set({ goal: goal || startUrl, ...result, atMs: Date.now(), source: str(data.source, 20) || "chat" });
-    return { id: ref.id, ...result, usage: usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs) };
+    return { id: ref.id, ...result, usage: usageSummary(access.limits, reserved.day, reserved.week, access.unlimited, nowMs) };
   } catch (e) {
     await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined); await refundQuota();
     if (e instanceof HttpsError) throw e;
@@ -1553,7 +1553,7 @@ export const judge = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
     return {
       opinions: JUDGE_ROLES.map((role, i) => ({ id: role.id, name: role.name, text: opinions[i], score: scores[i] })),
       verdict, cost: JUDGE_COST,
-      ...(last ? { usage: usageSummary(access.limits, last.day, last.month, access.unlimited, nowMs) } : {})
+      ...(last ? { usage: usageSummary(access.limits, last.day, last.week, access.unlimited, nowMs) } : {})
     };
   } catch (e) {
     await refundAll();
@@ -1860,7 +1860,7 @@ export const model3d = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, asy
       catch (e) { console.warn("model3d segundo intento", (e as Error).message); }
     }
     if (!code) throw new HttpsError("failed-precondition", "Mon 3D no pudo terminar este modelo. Vuelve a intentarlo o descríbelo con menos detalles. No se gastó tu mensaje.");
-    return { code, usage: usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) };
+    return { code, usage: usageSummary(access.limits, r.day, r.week, access.unlimited, nowMs) };
   } catch (e) {
     await refundUserMessage(uid, nowMs, usageUid).catch(() => undefined);
     if (e instanceof HttpsError) throw e;
@@ -2006,7 +2006,7 @@ export const studioCompose = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 
   });
   const r = freeRepair ? null : await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
   if (r && !r.ok) throw new HttpsError("resource-exhausted", "Ya no te quedan mensajes por ahora.", { kind: "user_limit", retryAtMs: r.retryAtMs ?? null });
-  const usage = () => (r?.ok ? usageSummary(access.limits, r.day, r.month, access.unlimited, nowMs) : undefined);
+  const usage = () => (r?.ok ? usageSummary(access.limits, r.day, r.week, access.unlimited, nowMs) : undefined);
   // Adjuntos: fotos (la IA las ve; en Mon Videos el navegador las dibuja en la escena) y texto de archivos (letra, guion…).
   const images = cleanStudioImages(request.data?.images);
   const keptImages = images.length ? images.length : Math.min(MAX_STUDIO_IMAGES, Math.max(0, Math.floor(Number(request.data?.imageCount) || 0)));
@@ -2128,7 +2128,7 @@ export const research = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, as
       const sources = (c?.groundingMetadata?.groundingChunks ?? []).map(g => ({ url: String(g.web?.uri ?? ""), title: str(g.web?.title, 140) }))
         .filter(s => /^https:\/\//.test(s.url) && !seenUrl.has(s.url) && seenUrl.add(s.url)).slice(0, 12);
       return { answer, sources, queries: (c?.groundingMetadata?.webSearchQueries ?? []).slice(0, 8).map(q => str(q, 160)), cost: RESEARCH_COST,
-        ...(last ? { usage: usageSummary(access.limits, last.day, last.month, access.unlimited, nowMs) } : {}) };
+        ...(last ? { usage: usageSummary(access.limits, last.day, last.week, access.unlimited, nowMs) } : {}) };
     }
     console.error("research", lastErr);
     throw new HttpsError("unavailable", "No pude buscar en internet ahora. No se gastaron tus mensajes; inténtalo de nuevo.");
@@ -2665,7 +2665,7 @@ Este proyecto todavía no tiene modelo de IA elegido: si te piden IA, escríbela
 
   const usageUid = familyUsageUid(uid, u, nowMs);
   const reserved = demo ? await reserveDemoMessage(uid, demo, access.limits, nowMs) : await reserveUserMessage(uid, access.limits, nowMs, access.unlimited, usageUid);
-  const usage = usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs);
+  const usage = usageSummary(access.limits, reserved.day, reserved.week, access.unlimited, nowMs);
   if (!reserved.ok && demo) throw demoLimitError((reserved as { global?: boolean }).global, usage);
   if (!reserved.ok) throw new HttpsError("resource-exhausted", "Alcanzaste el límite de mensajes de tu plan.", { kind: "user_limit", retryAtMs: reserved.retryAtMs ?? null, usage });
   const projectText = files.length
@@ -3617,7 +3617,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
       model, maxTokens, messages: buildAppMessages(appName, system, messages),
       fallbackModels: planModels.filter(m => isAppAiModel(m, planModels)), onDelta: delta => response?.sendChunk({ delta })
     });
-    return { text: r.answer, model: r.monModel, ...(appId ? {} : { usage: usageSummary(access.limits, reserved.day, reserved.month, access.unlimited, nowMs) }) };
+    return { text: r.answer, model: r.monModel, ...(appId ? {} : { usage: usageSummary(access.limits, reserved.day, reserved.week, access.unlimited, nowMs) }) };
   } catch (e) {
     await refundUserMessage(payer, nowMs, usageUid).catch(() => undefined);
     if (appId) await refundAppAi(appId, request.ip ?? "", nowMs).catch(() => undefined);
