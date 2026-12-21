@@ -277,7 +277,7 @@ async function reserveOther(id: string, cap: number): Promise<void> {
   let used = 0;
   try { used = Number((await ref.get()).data()?.requests ?? 0); } catch (e) { console.warn("Conteo de Otros Modelos no disponible", id, (e as Error).message); }
   used = Math.max(used, localCounts.get(key, minuteKey(nowMs), day).day);
-  if (used >= cap) throw new HttpsError("resource-exhausted", `${id} ya se usó mucho hoy en Mon IA.`, { kind: "other_limit", model: id, retryAtMs: nextUtcMidnightMs(nowMs) });
+  if (used >= cap) throw new HttpsError("resource-exhausted", `${id} ya se usó mucho hoy en Mon IA.`, { kind: "other_limit", model: id, label: id, retryAtMs: nextUtcMidnightMs(nowMs) });
   localCounts.add(key, minuteKey(nowMs), day);
   await ref.set({ otherModel: id, day, requests: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(e => console.warn("No se guardó el conteo de Otros Modelos", (e as Error).message));
 }
@@ -531,7 +531,7 @@ async function runRoutes(opts: RunOpts): Promise<RunResult> {
     const kind = e instanceof HttpsError ? (e.details as { kind?: string } | undefined)?.kind : undefined;
     if (e instanceof HttpsError && (kind === "providers" || kind === "providers_unconfigured" || kind === "model_unconfigured")) {
       const d = e.details as { retryAtMs?: number | null; skipped?: string[] };
-      throw new HttpsError("resource-exhausted", `${opts.model} no pudo responder ahora.`, { kind: "other_busy", model: opts.model, retryAtMs: d.retryAtMs ?? null, skipped: d.skipped ?? [] });
+      throw new HttpsError("resource-exhausted", `${opts.model} no pudo responder ahora.`, { kind: "other_busy", model: opts.model, label: opts.model, retryAtMs: d.retryAtMs ?? null, skipped: d.skipped ?? [] });
     }
     throw e;
   }
@@ -676,7 +676,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     };
     let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const it = streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, signal: ac.signal, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: opts.quick ? (skipped.length ? QUICK_NEXT_MS : QUICK_FIRST_MS) : skipped.length ? 12_000 : undefined, thinkingGraceMs: opts.quick ? QUICK_THINKING_MS : undefined })[Symbol.asyncIterator]();
+      const it = streamChat({ baseUrl: cfg.baseUrl ?? "", apiKey, model: route.modelId, messages: routeMessages, maxTokens: opts.maxTokens, signal: ac.signal, temperature: opts.temperature ?? CHAT_TEMPERATURE, firstTokenMs: other ? 45_000 : opts.quick ? (skipped.length ? QUICK_NEXT_MS : QUICK_FIRST_MS) : skipped.length ? 12_000 : undefined, thinkingGraceMs: opts.quick ? QUICK_THINKING_MS : undefined })[Symbol.asyncIterator]();
       const hedgeFire = canHedge ? new Promise<"hedge">(r => { hedgeTimer = setTimeout(() => r("hedge"), HEDGE_MS); }) : null;
       let pending = it.next();
       for (;;) {
@@ -1014,7 +1014,7 @@ export const chat = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 300, memory: 
     const oRef = db.doc(`otherUsage/${usageUid}__${dayKey(nowMs)}`);
     const k = otherKey(model);
     const used = Number((await oRef.get().catch(() => null))?.data()?.[k] ?? 0);
-    if (used >= OTHER_USER_DAILY) throw new HttpsError("resource-exhausted", `Ya usaste ${model} muchas veces hoy.`, { kind: "other_user_limit", model, retryAtMs: nextUtcMidnightMs(nowMs) });
+    if (used >= OTHER_USER_DAILY) throw new HttpsError("resource-exhausted", `Ya usaste ${model} muchas veces hoy.`, { kind: "other_user_limit", model, label: model, retryAtMs: nextUtcMidnightMs(nowMs) });
     await oRef.set({ [k]: FieldValue.increment(1), day: dayKey(nowMs) }, { merge: true }).catch(() => undefined);
   }
   const limits = limitedGuest ? { ...access.limits, maxInputChars: Math.min(access.limits.maxInputChars, 4000) } : access.limits;
