@@ -1,6 +1,6 @@
 // Service worker mínimo: guarda en caché SOLO los archivos estáticos propios para abrir la app sin conexión.
 // Nunca cachea Firebase, funciones, autenticación ni ninguna respuesta de IA.
-const CACHE = "mon-ia-shell-v8";
+const CACHE = "mon-ia-shell-v9";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/brand/mon-ia-mark.webp", "/fonts/pixelify-latin.woff2", "/fonts/archivo-latin.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
