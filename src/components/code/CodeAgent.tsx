@@ -47,6 +47,7 @@ const HIST_MAX = 350_000; // caracteres guardados como mucho (sin capturas ni co
 function slimTurn(t: Turn): Turn | null {
   if (t.role === "shots") return null; // las capturas pesan mucho: se vuelven a tomar en la próxima prueba
   const { undo: _u, files: _f, project: _p, shots: _s, ...rest } = t;
+  if (t.role === "assistant" && !t.text.trim() && !t.summary && !t.run) return null; // solo llevaba el botón de deshacer (no se guarda)
   const out: Turn = { ...rest, text: t.text.slice(0, 8000) };
   if (t.summary) { const keep = (o: Record<string, string>) => Object.fromEntries(t.summary!.changes.map(c => [c.path, o[c.path] ?? ""]).filter(([, v]) => v.length < 60_000)); out.summary = { ...t.summary, before: keep(t.summary.before), after: keep(t.summary.after) }; }
   if (t.run) out.run = { ...t.run, ...(typeof (t.run as { output?: string }).output === "string" ? { output: (t.run as { output?: string }).output!.slice(-4000) } : {}) } as RunView;
@@ -487,7 +488,7 @@ export default function CodeAgent({ plan, files, logs, mobile, lang, stdin, onLa
         : t.role === "summary" && t.summary ? <div key={i} className={`code-turn assistant mc-summary${t.summary.ok ? "" : " bad"}`}><b>Resumen del trabajo</b><p className="tiny">{t.text}</p>
             <div className="mc-sum-files">{t.summary.changes.map(c => <button key={c.path} className="mc-sum-file" onClick={() => setDiff({ path: c.path, before: t.summary!.before[c.path] ?? "", after: t.summary!.after[c.path] ?? "" })} title="Ver qué cambió">
               <span className={`mc-kind ${c.kind}`}>{c.kind}</span> <code>{c.path}</code> <small><span className="add">+{c.added}</span> <span className="del">−{c.removed}</span></small> <FileDiff size={13}/></button>)}</div>
-            {t.summary.tryIt.length > 0 && <><b className="tiny">Pruébalo así</b><ul className="tiny">{t.summary.tryIt.map(x => <li key={x}>{x}</li>)}</ul></>}</div>
+            {t.summary.tryIt.length > 0 && <><b className="tiny">Pruébalo así</b><ul className="tiny">{t.summary.tryIt.map(x => <li key={x}>{x.replace(/\*\*|__|`/g, "")}</li>)}</ul></>}</div>
         : t.role === "shots" ? <div key={i} className="mc-shots"><div className="tiny"><Camera size={12}/> <b>{t.text}</b>{t.problems ? <span className="bad"> · {t.problems} error(es)</span> : <span className="ok"> · sin errores</span>}</div>
             <div className="mc-shots-row">{t.shots!.map((s, k) => <button key={k} onClick={() => setZoom(s)} title="Ver grande"><img src={s.src} alt={`Captura: ${s.caption}`}/><small>{s.caption}</small></button>)}</div></div>
         : t.undo ? <div key={i} className="mc-undo"><button className="ghost small" disabled={busy} onClick={() => { if (confirm("¿Volver el proyecto a como estaba antes de este trabajo? La versión actual se guarda en el historial.")) onApply(t.undo!, "Antes de deshacer el trabajo del agente", true); }}><RotateCcw size={13}/> Deshacer todo este trabajo</button></div>
