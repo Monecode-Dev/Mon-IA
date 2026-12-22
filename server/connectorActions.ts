@@ -219,9 +219,24 @@ export async function runAction(def: ConnectorDef, actionId: string, p: Record<s
       return `Proyecto ${p.app}: ${Number(r.users) || 0} jugadores, ${Number(r.docs) || 0} documentos, ${Number(r.files) || 0} archivos.\nColecciones: ${cols || "ninguna"}.\nRankings: ${arr(r.boards).map(b => s(b, 60)).join(", ") || "ninguno"}.`;
     }
     case "monbase.docs": {
-      const r = await monbase(f.key, { action: "adminDocs", app: p.app, collection: p.collection, query: { limit: 20 } });
+      const r = await monbase(f.key, { action: "adminDocs", app: p.app, collection: p.collection, query: { limit: 20, orderBy: [["updated", "desc"]] } });
       const v = arr(r.docs);
       return v.length ? clip(`${v.map(d => `• ${s(d.id, 60)} — ${mbJson(d.data)} (cambiado ${mbDate(d.updated)})`).join("\n")}${r.more ? "\n(hay más documentos)" : ""}`) : `La colección «${p.collection}» está vacía.`;
+    }
+    case "monbase.doc": {
+      const d = arr((await monbase(f.key, { action: "adminDocs", app: p.app, collection: p.collection, query: { where: [["id", "==", p.id]], limit: 1 } })).docs)[0];
+      return d ? clip(`Documento «${s(d.id, 60)}» en ${p.app} / ${p.collection} (creado ${mbDate(d.created)}, cambiado ${mbDate(d.updated)}):\n${s(JSON.stringify(d.data ?? null, null, 1), 5000)}`) : `No hay un documento «${p.id}» en ${p.app} / ${p.collection}.`;
+    }
+    case "monbase.delete_doc": {
+      if (!p.id) throw new ConnectorError("Falta el id del documento.");
+      await monbase(f.key, { action: "adminDeleteDoc", app: p.app, collection: p.collection, id: p.id });
+      return `Documento «${p.id}» borrado de ${p.app} / ${p.collection}.`;
+    }
+    case "monbase.create_project": {
+      const id = p.id.trim().toLowerCase();
+      if (!/^[a-z0-9-]{3,30}$/.test(id)) throw new ConnectorError("El nombre corto debe tener de 3 a 30 letras minúsculas, números o guiones.");
+      await monbase(f.key, { action: "createApp", app: id, name: p.name || id, domains: p.domain ? [p.domain] : [] });
+      return `Proyecto «${p.name || id}» (id: ${id}) creado en MonBase. Ábrelo en MonBase → «Cómo usarlo» para conectarlo a tu juego.`;
     }
     case "monbase.users": {
       const v = arr((await monbase(f.key, { action: "adminUsers", app: p.app, search: p.search ?? "", limit: 25 })).users);
@@ -410,6 +425,8 @@ export function describeWrite(def: ConnectorDef, actionId: string, p: Record<str
     case "gmail.send": return `Enviar a ${p.to} el correo «${p.subject}»: ${p.body.slice(0, 300)}`;
     case "gcalendar.create": return `Crear «${p.title}» el ${p.start.replace("T", " a las ")}${p.end ? ` hasta ${p.end.split("T")[1] ?? p.end}` : ""}`;
     case "github.create_issue": return `Abrir en ${p.repo} el issue «${p.title}»`;
+    case "monbase.delete_doc": return `Borrar de MonBase ${p.app} / ${p.collection} el documento «${p.id}»`;
+    case "monbase.create_project": return `Crear en MonBase el proyecto «${p.name || p.id}» (id: ${p.id})${p.domain ? ` para ${p.domain}` : ""}`;
     case "monbase.set_doc": return `Guardar en MonBase ${p.app} / ${p.collection}${p.id ? ` el documento «${p.id}»` : " un documento nuevo"}: ${p.data.slice(0, 300)}`;
     case "todoist.add": return `Agregar la tarea «${p.content}»${p.due ? ` para ${p.due}` : ""}`;
     case "discord.post": case "slack.post": case "telegram.send": return `Publicar: «${p.text.slice(0, 300)}»`;

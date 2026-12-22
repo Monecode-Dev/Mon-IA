@@ -68,17 +68,20 @@ export const CONNECTORS: ConnectorDef[] = [
       { id: "issues", label: "Issues", params: [P("repo", "Repositorio (dueño/nombre)", false, 140)], hint: "Issues abiertos (de un repositorio o los asignados a la persona)." },
       { id: "create_issue", label: "Crear issue", write: true, params: [P("repo", "Repositorio (dueño/nombre)", true, 140), P("title", "Título", true, 200), P("body", "Descripción", false, 5000)], hint: "Abre un issue nuevo." }
     ] },
-  { id: "monbase", name: "MonBase", category: "Programación", auth: "token", description: "La base de datos de tus juegos: ve tus proyectos, documentos, jugadores y rankings, y guarda datos cuando lo confirmas.",
+  { id: "monbase", name: "MonBase", category: "Programación", auth: "token", description: "La base de datos de tus juegos: ve tus proyectos, documentos, jugadores y rankings; crea proyectos y guarda o borra datos cuando lo confirmas.",
     keywords: /\b(mon ?base|base de datos de mi juego|mis proyectos de juego|jugadores|rankings?|colecci[oó]n(es)?)\b/i, tokenUrl: "https://monbase-livid.vercel.app",
-    tokenSteps: ["Abre MonBase y entra con tu cuenta.", "Elige un proyecto → Ajustes → «Conectar con Mon IA» → «Crear llave».", "Copia la llave (empieza con «mbk_») y pégala aquí."],
+    tokenSteps: ["Abre MonBase y entra con tu cuenta.", "En «Tus proyectos», baja a «Conectar con Mon IA» y pulsa «Crear llave».", "Copia la llave (empieza con «mbk_») y pégala aquí."],
     fields: [{ key: "key", label: "Llave para Mon IA", placeholder: "mbk_…", secret: true, pattern: /^mbk_[A-Za-z0-9_-]{40,60}$/ }],
     actions: [
       { id: "projects", label: "Mis proyectos", params: [], hint: "Proyectos de MonBase con su nombre y dominios." },
       { id: "stats", label: "Resumen de un proyecto", params: [P("app", "Proyecto (id)", true, 30)], hint: "Jugadores, documentos por colección, rankings y archivos." },
-      { id: "docs", label: "Ver documentos", params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60)], hint: "Primeros documentos de una colección, con sus datos." },
+      { id: "docs", label: "Ver documentos", params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60)], hint: "Los 20 documentos cambiados más recientemente de una colección, con sus datos." },
+      { id: "doc", label: "Ver un documento", params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento", true, 60)], hint: "Un documento completo por su id." },
       { id: "users", label: "Jugadores", params: [P("app", "Proyecto (id)", true, 30), P("search", "Buscar por nombre o correo", false, 100)], hint: "Jugadores recientes del proyecto." },
       { id: "top", label: "Ranking", params: [P("app", "Proyecto (id)", true, 30), P("board", "Nombre del ranking", true, 60)], hint: "Mejores puntajes de un ranking." },
-      { id: "set_doc", label: "Guardar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento (vacío = nuevo)", false, 60), P("data", "Datos en JSON", true, 20000)], hint: "Crea o reemplaza un documento (data es un objeto JSON)." }
+      { id: "set_doc", label: "Guardar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento (vacío = nuevo)", false, 60), P("data", "Datos en JSON", true, 20000)], hint: "Crea o reemplaza un documento (data es un objeto JSON)." },
+      { id: "delete_doc", label: "Borrar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento", true, 60)], hint: "Borra un documento por su id." },
+      { id: "create_project", label: "Crear proyecto", write: true, params: [P("id", "Nombre corto (3–30 minúsculas, números o guiones)", true, 30), P("name", "Nombre visible", false, 60), P("domain", "Dirección del juego (opcional)", false, 200)], hint: "Crea un proyecto nuevo de MonBase para un juego." }
     ] },
   { id: "firebase", name: "Firebase", category: "Programación", auth: "token", description: "Tu proyecto de Firebase: Mon Code escribe tus apps con su base de datos y cuentas, y Mon IA lee tus colecciones (según tus reglas).",
     keywords: /\bfire ?base\b|\bfirestore\b/i, tokenUrl: "https://console.firebase.google.com",

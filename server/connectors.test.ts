@@ -164,6 +164,17 @@ describe("MonBase", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "x" }, { status: 401 })));
     await expect(runAction(def, "stats", { app: "juego" }, { fields: { key } })).rejects.toMatchObject({ auth: true });
     expect(describeWrite(def, "set_doc", { app: "juego", collection: "c", data: "{}" })).toContain("documento nuevo");
+    for (const a of ["set_doc", "delete_doc", "create_project"]) expect(def.actions.find(x => x.id === a)?.write).toBe(true);
+    await expect(runAction(def, "create_project", { id: "No Vale!" }, { fields: { key } })).rejects.toThrow(/nombre corto/);
+  });
+  it("busca un documento por id y crea proyectos con los datos correctos", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => { const b = JSON.parse(String(init.body)); bodies.push(b);
+      return Response.json(b.action === "adminDocs" ? { docs: [{ id: "ana", data: { nivel: 3 }, created: 0, updated: 0 }] } : { apps: [] }); }));
+    expect(await runAction(def, "doc", { app: "juego", collection: "jugadores", id: "ana" }, { fields: { key } })).toContain("\"nivel\": 3");
+    expect(bodies[0].query).toEqual({ where: [["id", "==", "ana"]], limit: 1 });
+    expect(await runAction(def, "create_project", { id: "Slime-Lab", name: "Slime Lab" }, { fields: { key } })).toContain("slime-lab");
+    expect(bodies[1]).toMatchObject({ action: "createApp", app: "slime-lab", name: "Slime Lab", domains: [] });
   });
 });
 
