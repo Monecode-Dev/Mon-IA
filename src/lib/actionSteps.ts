@@ -18,3 +18,11 @@ export function extractSteps(md: string, max = 8, nextOnly = false): string[] {
   (numbered.length >= 2 ? numbered : bullets).forEach(push);
   return out.slice(0, max);
 }
+
+/** Mensaje de commit a partir del pedido («haz un juego de… y súbelo a GitHub» → «Haz un juego de…»). */
+export function commitFrom(text?: string): string {
+  const t = (text ?? "").replace(/\s+/g, " ").replace(/([,.;:]\s*|\s+y\s+)(s[uú]be(lo|los)?|subir|publ[ií]ca(lo)?|gu[aá]rda(lo)?|m[aá]nda(lo)?|env[ií]a(lo)?|actual[ií]za(lo)?|haz (un )?commit|git ?push)\b.*$/i, "").trim();
+  if (!t || /^(s[uú]be|subir|publ[ií]ca|gu[aá]rda|m[aá]nda|env[ií]a|actual[ií]za|haz (un )?commit|git ?push)\S*\b.*\b(git ?hub|repo|cambios|commit)/i.test(t) || /^git ?push$/i.test(t)) return "";
+  const m = t.charAt(0).toUpperCase() + t.slice(1);
+  return m.length > 72 ? `${m.slice(0, 71).trimEnd()}…` : m;
+}

@@ -1,6 +1,6 @@
 // Mon Pics: cadenas de modelos (normal + respaldos) con Cloudflare simulado.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChainError, DEFAULT_IMAGE_CHAINS, EDIT_BACKUP_MODEL, EDIT_MODEL, IMAGE_MODEL, INPAINT_MODEL, RETIRED_IMAGE_MODELS, flux2Form, imageSize, normalizeImageSettings, requestBody, runImageChain, sniffMime, transformImage, generateImage } from "./images.js";
+import { ChainError, DEFAULT_IMAGE_CHAINS, EDIT_BACKUP_MODEL, EDIT_MODEL, IMAGE_MODEL, INPAINT_MODEL, KLEIN_4B, KLEIN_9B, RETIRED_IMAGE_MODELS, changeWords, flux2Form, imageSize, normalizeImageSettings, outputSize, requestBody, runImageChain, shrinkIfHuge, sniffMime, transformImage, generateImage } from "./images.js";
 
 const CF = { accountId: "acc", token: "tok", base: "https://cf.test/client/v4" };
 const JPEG_B64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200, 7)]).toString("base64");
@@ -35,7 +35,8 @@ function fakeCloudflare(plan: Record<string, number | [number, number] | "json" 
 describe("normalizeImageSettings", () => {
   it("sin configuración usa los modelos normales", () => {
     const s = normalizeImageSettings(undefined);
-    expect(s.chains).toEqual({ create: [IMAGE_MODEL], edit: [EDIT_MODEL, EDIT_BACKUP_MODEL], inpaint: [EDIT_MODEL, EDIT_BACKUP_MODEL] });
+    // El 4B (barato, ~110 neuronas) va primero; el 9B (~1 400) queda de respaldo.
+    expect(s.chains).toEqual({ create: [KLEIN_4B, IMAGE_MODEL], edit: [KLEIN_4B, KLEIN_9B], inpaint: [KLEIN_4B, KLEIN_9B] });
     expect(s.fluxSteps).toBe(4); expect(s.editSteps).toBe(20);
   });
   it("limpia ids inválidos, repetidos y limita a 6; una lista vacía vuelve al normal", () => {
@@ -48,9 +49,16 @@ describe("normalizeImageSettings", () => {
   it("quita los modelos que Cloudflare retiró, aunque sigan guardados en el panel", () => {
     expect(RETIRED_IMAGE_MODELS.has(OLD_IMG2IMG)).toBe(true);
     const s = normalizeImageSettings({ chains: { create: [IMAGE_MODEL, "@cf/bytedance/stable-diffusion-xl-lightning"], edit: [OLD_IMG2IMG], inpaint: ["@cf/runwayml/stable-diffusion-v1-5-inpainting", EDIT_BACKUP_MODEL] } });
-    expect(s.chains.create).toEqual([IMAGE_MODEL]);
+    // Sin el retirado queda [schnell], que era la cadena predeterminada vieja: pasa a la nueva.
+    expect(s.chains.create).toEqual(DEFAULT_IMAGE_CHAINS.create);
     expect(s.chains.edit).toEqual(DEFAULT_IMAGE_CHAINS.edit);
     expect(s.chains.inpaint).toEqual([EDIT_BACKUP_MODEL]);
+  });
+  it("las cadenas predeterminadas viejas guardadas en el panel pasan a las nuevas; las elegidas a mano se respetan", () => {
+    const old = normalizeImageSettings({ chains: { create: [IMAGE_MODEL], edit: [KLEIN_9B, KLEIN_4B], inpaint: [KLEIN_9B, KLEIN_4B] } });
+    expect(old.chains).toEqual(DEFAULT_IMAGE_CHAINS);
+    const mine = normalizeImageSettings({ chains: { create: [KLEIN_9B], edit: [KLEIN_9B], inpaint: [KLEIN_4B, KLEIN_9B, IMAGE_MODEL] } });
+    expect(mine.chains).toEqual({ create: [KLEIN_9B], edit: [KLEIN_9B], inpaint: [KLEIN_4B, KLEIN_9B, IMAGE_MODEL] });
   });
 });
 
@@ -68,13 +76,17 @@ describe("requestBody", () => {
     expect(imageSize(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 2, 0, 0, 0, 1, 0x2c]), Buffer.alloc(8)]))).toEqual({ width: 512, height: 300 });
     expect(imageSize(new Uint8Array([1, 2, 3]))).toBeNull();
     const create = Object.fromEntries(flux2Form("create", { prompt: "p" }).entries());
-    expect(create).toEqual({ prompt: "p", width: "512", height: "512" });
+    expect(create).toEqual({ prompt: "p", width: "1024", height: "1024" });
+    expect(Object.fromEntries(flux2Form("create", { prompt: "p", aspect: "vertical" }).entries())).toMatchObject({ width: "768", height: "1344" });
+    expect(Object.fromEntries(flux2Form("create", { prompt: "p", aspect: "horizontal" }).entries())).toMatchObject({ width: "1344", height: "768" });
     const edit = flux2Form("edit", { prompt: "ponle sombrero", image: JPEG_384x512 });
-    expect(edit.get("prompt")).toBe("Edit this photo: ponle sombrero");
+    expect(edit.get("prompt")).toBe("Edit this photo: ponle sombrero Keep the same subject, identity, pose, composition, colors, lighting and background; change only what is asked.");
     expect((edit.get("input_image_0") as Blob).type).toBe("image/jpeg");
-    expect([edit.get("width"), edit.get("height")]).toEqual(["384", "512"]);
-    const inpaint = flux2Form("inpaint", { prompt: "gafas", image: JPEG_384x512, mask: new Uint8Array([9]) });
+    // Misma proporción que la foto (3:4), con el lado largo en 1024 px: ya no se aplasta ni sale chica.
+    expect([edit.get("width"), edit.get("height")]).toEqual(["768", "1024"]);
+    const inpaint = flux2Form("inpaint", { prompt: "gafas", image: JPEG_384x512, mask: new Uint8Array([9]), area: "the upper left part of the photo" });
     expect(String(inpaint.get("prompt"))).toMatch(/Keep everything else/);
+    expect(String(inpaint.get("prompt"))).toMatch(/^Edit this photo only in the upper left part of the photo: gafas/);
     expect(inpaint.has("input_image_1")).toBe(false);
     expect(() => flux2Form("edit", { prompt: "p" })).toThrow(/foto/);
   });
@@ -122,7 +134,33 @@ describe("runImageChain", () => {
     expect(r.attempts[1].error).toMatch(/\(código 5028\): error 5028 del modelo/);
     const flux = calls.find(c => c.model === EDIT_MODEL)!;
     expect(flux.multipart).toBe(true); expect(flux.headers["Content-Type"]).toBeUndefined();
-    expect(flux.body).toMatchObject({ prompt: "Edit this photo: x", input_image_0: "archivo:image/jpeg", width: "384", height: "512" });
+    expect(flux.body).toMatchObject({ prompt: "Edit this photo: x Keep the same subject, identity, pose, composition, colors, lighting and background; change only what is asked.", input_image_0: "archivo:image/jpeg", width: "768", height: "1024" });
+  });
+  it("se acabó el cupo gratis del día (4006): no prueba más modelos de Cloudflare y pasa a Gemini", async () => {
+    const calls = fakeCloudflare({ [KLEIN_4B]: [429, 4006], [IMAGE_MODEL]: "json" });
+    const e = await runImageChain([KLEIN_4B, IMAGE_MODEL], "create", { prompt: "x" }, CF).catch(x => x) as ChainError;
+    expect(e).toBeInstanceOf(ChainError); expect(e.quota).toBe(true);
+    expect(calls.map(c => c.model)).toEqual([KLEIN_4B]);
+  });
+  it("con fotos de referencia solo usa modelos FLUX.2 y las manda como input_image_N", async () => {
+    const calls = fakeCloudflare({ [KLEIN_4B]: "json" });
+    const r = await runImageChain([IMAGE_MODEL, KLEIN_4B], "create", { prompt: "the character from the reference image surfing", refs: [JPEG_384x512, JPEG_384x512], aspect: "vertical" }, CF);
+    expect(r.model).toBe(KLEIN_4B); expect(calls.map(c => c.model)).toEqual([KLEIN_4B]);
+    expect(calls[0].body).toMatchObject({ input_image_0: "archivo:image/jpeg", input_image_1: "archivo:image/jpeg", width: "768", height: "1344" });
+    expect(String(calls[0].body.prompt)).toMatch(/^Use the reference images to keep exactly the same character/);
+    // Si la cadena solo tiene modelos que no reciben fotos, se usan los FLUX.2.
+    const c2 = fakeCloudflare({ [KLEIN_4B]: "json" });
+    await runImageChain([IMAGE_MODEL], "create", { prompt: "p", refs: [JPEG_384x512] }, CF);
+    expect(c2.map(c => c.model)).toEqual([KLEIN_4B]);
+  });
+  it("cuánto cambiar la foto se dice con palabras y las medidas de salida conservan la proporción", () => {
+    expect(changeWords(0.3)).toMatch(/subtle/); expect(changeWords(0.85)).toMatch(/bold/); expect(changeWords(0.5)).toBe("");
+    expect(outputSize(288, 512)).toEqual({ width: 576, height: 1024 });
+    expect(outputSize(512, 512)).toEqual({ width: 1024, height: 1024 });
+    expect(outputSize(4000, 100)).toEqual({ width: 1024, height: 256 });
+  });
+  it("una imagen enorme se pasa a JPEG antes de descartarla; si ya cabe, no se toca", async () => {
+    expect(await shrinkIfHuge("data:image/png;base64,AAAA", 100)).toBe("data:image/png;base64,AAAA");
   });
   it("si todos responden 400 se informa como texto rechazado", async () => {
     fakeCloudflare({ [IMAGE_MODEL]: 400, [SDXL]: 400 });

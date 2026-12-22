@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
+import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, readCodeTask } from "./codeAgent.js";
 
 describe("Mon Code por fases", () => {
   it("lee y limita la fase", () => {
@@ -26,5 +26,22 @@ describe("Mon Code por fases", () => {
     expect(t).toContain("Petición original: Un juego"); expect(t).toContain("- vidas"); expect(t).toContain("Informe: ok");
     expect(CODE_REVIEW_PHASE).toContain("SIN CAMBIOS");
     expect(codeMaxTokens({ phase: "review", plan: "", step: 1, total: 1, report: "" }, 8192)).toBe(8192);
+  });
+});
+
+describe("Mon Code: auditores en paralelo", () => {
+  it("lee la fase audit y su enfoque (por defecto «bugs»)", () => {
+    expect(readCodeTask({ phase: "audit", focus: "movil" })).toMatchObject({ phase: "audit", focus: "movil" });
+    expect(readCodeTask({ phase: "audit", focus: "otro" }).focus).toBe("bugs");
+    expect(readCodeTask({ phase: "review", focus: "movil" }).focus).toBeUndefined();
+  });
+  it("el auditor solo informa, es corto y lleva el plan", () => {
+    const t = { phase: "audit" as const, plan: "1. a\nRequisitos:\n- vidas", step: 1, total: 1, report: "Informe", focus: "requisitos" as const };
+    expect(codeTaskText(t, "Un juego")).toContain("- vidas");
+    expect(codeTaskText(t, "Un juego")).toContain("solo informa");
+    expect(codeAuditPhase("requisitos")).toContain("NO escribas código");
+    expect(codeAuditPhase("movil")).toContain("390 px");
+    expect(codeAuditPhase("bugs")).toContain("SIN CAMBIOS");
+    expect(codeMaxTokens(t, 8192)).toBe(1200);
   });
 });

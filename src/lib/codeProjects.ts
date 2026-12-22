@@ -1,8 +1,6 @@
 // Mon Code: proyectos de varios archivos guardados en Firestore (users/{uid}/codeProjects), historial y utilidades del agente.
 import { addDoc, collection, deleteDoc, doc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
 import { db } from "./firebase";
-import { extractFiles, safePath } from "./files";
-import { applyEdits, extractEdits } from "./codeEdits";
 
 /** Repositorio de GitHub enlazado: base = huella de cada archivo tal como está en GitHub (para saber qué cambió). */
 export interface GithubLink { repo: string; branch: string; sha: string; base: Record<string, string> }
@@ -33,9 +31,9 @@ export const STARTER: Record<string, string> = {
 };
 
 const col = (uid: string) => collection(db!, "users", uid, "codeProjects");
-export async function createProject(uid: string, name: string, files: Record<string, string> = STARTER, folders: string[] = [], github?: GithubLink): Promise<string> {
+export async function createProject(uid: string, name: string, files: Record<string, string> = STARTER, folders: string[] = [], github?: GithubLink, kind: CodeProject["kind"] = "web"): Promise<string> {
   const ref = doc(col(uid));
-  await setDoc(ref, { name: name.slice(0, 60) || "Proyecto", files, folders, kind: "web", ...(github ? { github } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  await setDoc(ref, { name: name.slice(0, 60) || "Proyecto", files, folders, kind, ...(github ? { github } : {}), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   return ref.id;
 }
 export async function saveProject(uid: string, p: Pick<CodeProject, "id" | "name" | "files" | "folders" | "kind">) {
@@ -57,41 +55,7 @@ export async function listHistory(uid: string, id: string) {
   return s.docs.map(d => ({ id: d.id, ...(d.data() as { files: Record<string, string>; note: string; at?: Timestamp }) }));
 }
 
-export interface AgentChange { path: string; kind: "nuevo" | "modificado" | "eliminado"; content: string; added: number; removed: number }
-/** Lee la respuesta del agente: plan, archivos completos, ediciones parciales (BUSCAR/REEMPLAZAR) y archivos a borrar. */
-export function parseAgentReply(full: string, current: Record<string, string>): { notes: string; changes: AgentChange[]; failed: string[] } {
-  const changes: AgentChange[] = []; const failed: string[] = [];
-  const { edits, rest: text } = extractEdits(full, safePath);
-  const whole = extractFiles(text);
-  for (const e of edits) {
-    if (whole.some(f => f.path === e.path)) continue; // si también mandó el archivo completo, manda el completo
-    if (!(e.path in current)) { failed.push(`${e.path}: el archivo no existe (hay que crearlo completo)`); continue; }
-    const r = applyEdits(current[e.path], e.pairs);
-    r.failed.forEach(f => failed.push(`${e.path}: no encontré «${f}»`));
-    if (r.content === current[e.path]) continue;
-    changes.push({ path: e.path, kind: "modificado", content: r.content, ...lineDiff(current[e.path], r.content) });
-  }
-  for (const f of whole) {
-    if (current[f.path] === f.content) continue;
-    const d = lineDiff(current[f.path] ?? "", f.content);
-    changes.push({ path: f.path, kind: f.path in current ? "modificado" : "nuevo", content: f.content, ...d });
-  }
-  for (const m of text.matchAll(/^\s*ELIMINAR:\s*(\S+)\s*$/gim)) {
-    const p = safePath(m[1]);
-    if (p && p in current && !changes.some(c => c.path === p)) changes.push({ path: p, kind: "eliminado", content: "", added: 0, removed: current[p].split("\n").length });
-  }
-  const notes = text.replace(/```[\s\S]*?(```|$)/g, "").replace(/^\s*ELIMINAR:.*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
-  return { notes, changes, failed };
-}
-/** Líneas añadidas y quitadas (comparación por líneas, suficiente para revisar cambios). */
-export function lineDiff(a: string, b: string): { added: number; removed: number } {
-  const A = a ? a.split("\n") : [], B = b ? b.split("\n") : [];
-  if (A.length * B.length > 4_000_000) { const sa = new Set(A), sb = new Set(B); return { added: B.filter(l => !sa.has(l)).length, removed: A.filter(l => !sb.has(l)).length }; }
-  const prev = new Uint32Array(B.length + 1); const cur = new Uint32Array(B.length + 1);
-  for (let i = 1; i <= A.length; i++) { for (let j = 1; j <= B.length; j++) cur[j] = A[i - 1] === B[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]); prev.set(cur); }
-  const lcs = prev[B.length];
-  return { added: B.length - lcs, removed: A.length - lcs };
-}
+export { parseAgentReply, lineDiff, type AgentChange } from "./codeReply";
 /** Revisión rápida de sintaxis (sin ejecutar nada): JSON y JavaScript clásico. */
 export function syntaxProblems(path: string, code: string): { line: number; message: string }[] {
   const ext = path.split(".").pop()?.toLowerCase();

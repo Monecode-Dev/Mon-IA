@@ -1,3 +1,4 @@
+import { storageBridge } from "./previewStore";
 // Mon Code: prueba automática del proyecto en un iframe oculto y aislado (como cuando Claude Code ejecuta y mira
 // lo que hizo). Abre la página, la mira, toca/pulsa teclas, la vuelve a mirar y toma capturas de pantalla.
 import type { CheckLog, CheckReport, Probe } from "./codeEdits";
@@ -27,7 +28,7 @@ function key(k,code,up){var o={key:k,code:code,bubbles:true,cancelable:true};var
 function interact(){var b=[].slice.call(document.querySelectorAll("button,[role=button],a,input[type=button],input[type=submit]")).filter(vis);
 var go=b.filter(function(x){return/jugar|empezar|iniciar|comenzar|start|play|continuar|entrar/i.test(x.innerText||x.value||"")})[0];
 var cv=[].slice.call(document.querySelectorAll("canvas")).filter(vis).sort(function(a,c){return c.width*c.height-a.width*a.height})[0];
-var el=go||cv||b[0]||document.body,r=el.getBoundingClientRect();clicked=go?"pulsar «"+(go.innerText||go.value||"").trim().slice(0,30)+"»":cv?"tocar el lienzo":b[0]?"pulsar «"+(b[0].innerText||"").trim().slice(0,30)+"»":"tocar la pantalla";
+var el=go||cv||b[0]||document.body,r=el.getBoundingClientRect();function nm(x){return(x.innerText||x.value||x.getAttribute("aria-label")||x.title||"").trim().slice(0,30)}clicked=go?(nm(go)?"pulsar «"+nm(go)+"»":"pulsar un botón"):cv?"tocar el lienzo":b[0]?(nm(b[0])?"pulsar «"+nm(b[0])+"»":"pulsar un botón"):"tocar la pantalla";
 fire(el,r.left+r.width/2,r.top+r.height/2);
 var seq=[["Enter","Enter"],[" ","Space"],["ArrowRight","ArrowRight"],["ArrowUp","ArrowUp"],["d","KeyD"]],i=0;
 (function next(){if(i>=seq.length)return;var k=seq[i++];key(k[0],k[1]);setTimeout(function(){key(k[0],k[1],true);setTimeout(next,60)},180)})()}
@@ -82,7 +83,7 @@ export function runCheck(html: string, opts: { mobile?: boolean; signal?: AbortS
     opts.signal?.addEventListener("abort", end);
     window.addEventListener("message", on);
     document.body.appendChild(f);
-    f.srcdoc = inject(html, CHECK_BRIDGE);
+    f.srcdoc = inject(html, storageBridge() + CHECK_BRIDGE); // localStorage en memoria: la app se prueba como en la vista previa
     void (async () => {
       await new Promise<void>(ok => { f.onload = () => ok(); setTimeout(ok, 4000); });
       await wait(1400); if (over) return;

@@ -24,7 +24,7 @@ export function isTakeoverActive(v: unknown, nowMs: number): boolean {
 /** Límites del administrador y de los usuarios marcados «sin límite»: sin tope de mensajes propios. */
 export const UNLIMITED_LIMITS: PlanLimits = {
   messagesPerDay: Number.MAX_SAFE_INTEGER,
-  messagesPerMonth: Number.MAX_SAFE_INTEGER,
+  messagesPerWeek: Number.MAX_SAFE_INTEGER,
   maxInputChars: 40000,
   maxOutputTokens: 8192,
   unlimitedMessages: true,
@@ -41,7 +41,7 @@ export function resolveAccess(opts: { isAdmin: boolean; unlimitedFlag: boolean; 
   if (opts.isAdmin) return { plan: "max", limits: UNLIMITED_LIMITS, unlimited: true };
   if (opts.planLimits.unlimitedMessages) {
     // Plan sin tope de mensajes (Max por defecto): conserva sus tamaños de mensaje/respuesta.
-    return { plan: opts.plan, unlimited: true, limits: { ...opts.planLimits, messagesPerDay: UNLIMITED_LIMITS.messagesPerDay, messagesPerMonth: UNLIMITED_LIMITS.messagesPerMonth } };
+    return { plan: opts.plan, unlimited: true, limits: { ...opts.planLimits, messagesPerDay: UNLIMITED_LIMITS.messagesPerDay, messagesPerWeek: UNLIMITED_LIMITS.messagesPerWeek } };
   }
   if (opts.unlimitedFlag) {
     const l = opts.planLimits;

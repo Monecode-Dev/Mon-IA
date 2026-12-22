@@ -1,6 +1,11 @@
-# Mon IA 1.6.7 — Clan Peluche
+# Mon IA 1.9.11 — Clan Peluche
 
-Aplicación web React + TypeScript + Vite con backend Node/Firebase y un componente de escritorio Electron llamado **MonLocal**. Este repositorio parte del ZIP base `Mon-IA-1.6.1-integrada-con-mejoras-1.6.2` y conserva su estructura y funciones existentes.
+**Candidata 1.9.11:** Mon Agent integrado al chat normal mediante tres modos compactos; memoria manual por proyecto y contexto de proyecto aislado por cuenta. Consulta `docs/MON-AGENT-INTEGRADO-1.9.9.md` y `docs/PREPRODUCCION-200-USUARIOS-1.9.9.md`. Incluye endurecimiento de Mon Chrome 1.0.2: el puente solo se registra en el origen vinculado y las URL de pestañas ocultan parámetros sensibles. Sigue siendo candidata: no está certificada para producción hasta completar build, reglas, E2E y pruebas de carga.
+
+
+**Corrección Mon Pulse 1.9.11:** búsqueda migrada a Gemini 3.8 Flash con respaldo Gemini 3.5 Flash-Lite, reembolso de cuota ante fallos del proveedor y mensajes claros cuando falta `GEMINI_API_KEY`. La clave debe configurarse en Proveedores IA o en secretos del servidor; no va en `.env.production`.
+
+Aplicación web React + TypeScript + Vite con backend Node/Firebase y un componente de escritorio Electron llamado **MonLocal**. Esta versión de trabajo se construye sobre el candidato 1.9.7 revisado y se contrasta con tu ZIP original 1.9.5 para conservar la configuración y las funciones existentes.
 
 > Esta entrega es una versión de trabajo ampliada. No se ha desplegado en Vercel ni se ha modificado Firebase de producción. Consulta `docs/INFORME-PRUEBAS.md` antes de instalarla.
 
@@ -12,7 +17,8 @@ Aplicación web React + TypeScript + Vite con backend Node/Firebase y un compone
 - `src/lib/localCanon.ts`: extracto offline de canon confirmado proporcionado por el creador. No sustituye toda la enciclopedia remota.
 - `server/`: funciones/handlers y lógica de IA, conocimiento y canon inicial.
 - `firestore.rules`: reglas de acceso. `config/monLocalCatalog` contiene solo metadatos de modelos locales y es legible por clientes; escritura solo administradores.
-- `monlocal/`: aplicación Electron y puente HTTP loopback para Ollama y Arduino CLI.
+- `monlocal/`: aplicación Electron y puente HTTP loopback para Ollama, Arduino CLI, Mon Dive y Terminal local (PowerShell/bash/zsh con autorización nativa).
+- `monchrome/`: extensión Chrome Manifest V3 para Mon Dive (fase 4); instala y configura siguiendo `docs/MON-CHROME.md`.
 - `android/`: decisión arquitectónica documentada para la futura aplicación nativa; no es todavía un proyecto Android compilable.
 
 ## Requisitos
@@ -24,7 +30,7 @@ Aplicación web React + TypeScript + Vite con backend Node/Firebase y un compone
 
 ## Desarrollo web
 
-1. Copia `.env.example` a `.env.local` y configura únicamente variables necesarias. No pongas secretos de proveedores en variables `VITE_*`.
+1. Para producción se conserva `.env.production`, que contiene únicamente la configuración pública web `VITE_FIREBASE_*` de Firebase y debe viajar con el repositorio para que Vite la lea al compilar. `.gitignore` permite ese archivo. No contiene claves de Gemini ni credenciales de administrador. Para desarrollo puedes copiar `.env.example` a `.env.local`. Nunca pongas secretos de proveedores en variables `VITE_*`. Las credenciales privadas del backend se configuran por separado en el entorno seguro del servidor.
 2. Ejecuta `npm ci`.
 3. Ejecuta `npm run dev`.
 4. Para comprobar producción: `npm run build`.
@@ -32,6 +38,14 @@ Aplicación web React + TypeScript + Vite con backend Node/Firebase y un compone
 6. Pruebas de reglas (requieren Firebase CLI y emulador): `npm run test:rules`.
 
 Las funciones de nube requieren configuración y despliegue de Firebase por separado. Esta entrega no las despliega.
+
+## Mon Terminal (acceso local al equipo)
+
+Desde el botón Terminal de la barra superior o el menú lateral, todos los apartados de Mon IA pueden abrir el mismo espacio de terminal del equipo. MonLocal debe estar instalado y abierto. Selecciona una carpeta, escribe un comando y revisa el aviso nativo de autorización antes de ejecutarlo. Permite hasta 2 procesos activos, salida limitada, máximo 10 minutos por proceso y limpieza de trabajos terminados. El directorio elegido es el punto de inicio, no una caja de arena: los comandos usan los permisos de tu cuenta y pueden acceder a otros archivos. La integración actual ejecuta comandos y conserva procesos; todavía no ofrece una TTY completa ni ejecución autónoma sin aprobación. Consulta `docs/MON-LOCAL-TERMINAL.md` y `docs/INSTALAR-MONLOCAL-0.5.0.md` para actualizar el componente de escritorio.
+
+## Mon Chrome (extensión para Chrome)
+
+Consulta `docs/MON-CHROME.md` para la instalación de pruebas y `docs/DISTRIBUCION-MON-CHROME-MULTIUSUARIO.md` para el plan de distribución multiusuario por Chrome Web Store. La extensión aún no está publicada en la tienda; la instalación manual sirve solo para pruebas internas. Consulta también los permisos y avisos de privacidad antes de abrir una beta amplia.  Carga la carpeta `monchrome/` desde `chrome://extensions` con el modo de desarrollador, configura el origen exacto de Mon IA y selecciona una pestaña desde el botón del globo en el modo voz. La extensión controla solo la pestaña elegida, con aprobación por acción y parada de emergencia `Ctrl+Shift+Y`. El modo autónomo aplica una segunda comprobación al texto real del elemento: si detecta un botón sensible, bloquea el clic y pide que la persona lo revise directamente.
 
 ## MonLocal Windows
 
@@ -108,4 +122,9 @@ La generación dentro del chat requiere iniciar sesión. La creación se ejecuta
 - Se inyecta una referencia esencial del sistema de combate en el prompt de todos los modelos Mon para que los conceptos fundamentales no dependan de una búsqueda exacta.
 - Importación recomendada: `docs/enciclopedia-clan-peluche-1.6.7-delta.json` desde Panel → Enciclopedia, modo **overwrite**. El delta contiene únicamente entradas nuevas o corregidas; no reemplaza personajes o datos ajenos a esta actualización. La versión completa se incluye como respaldo.
 
-**Verificación pendiente:** el build completo y Vitest requieren instalar dependencias (`npm ci`). No se debe considerar esta versión libre de errores hasta ejecutar `npm run build` y `npm run test:server` en el entorno de instalación.
+**Verificación de esta entrega:** en el entorno de preparación, `npm ci` no pudo resolver `registry.npmjs.org` (`EAI_AGAIN`), por lo que aquí no se completaron `npm run build` ni Vitest. La workflow de GitHub Actions ejecutará esas comprobaciones en un runner limpio; no despliegues a producción hasta que finalicen correctamente. Consulta `docs/BUILD-STATUS-1.9.11.md`.
+
+
+## Verificación de GitHub Actions
+
+Al subir cambios, `.github/workflows/verify.yml` ejecuta la instalación limpia, compilación, pruebas del servidor, terminal, extensión y pruebas con emuladores Firebase. Espera a que ambos trabajos terminen correctamente antes de desplegar. Consulta `docs/BUILD-STATUS-1.9.11.md` para conocer las comprobaciones realizadas en el entorno de preparación.

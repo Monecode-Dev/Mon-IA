@@ -1,0 +1,63 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Short</title>
+<style>
+*{box-sizing:border-box;margin:0}html,body{width:1080px;height:1920px;overflow:hidden;font-family:system-ui,"Segoe UI",Roboto,sans-serif;color:#fff}
+body{background:var(--bg)}
+.bg{position:absolute;inset:0;background:radial-gradient(circle at 20% 15%,var(--a) 0,transparent 45%),radial-gradient(circle at 85% 80%,var(--b) 0,transparent 50%),var(--bg);animation:drift 15s linear forwards}
+@keyframes drift{to{transform:scale(1.15) rotate(3deg)}}
+.blob{position:absolute;border-radius:50%;filter:blur(40px);opacity:.5;background:var(--a);animation:float 6s ease-in-out infinite alternate}
+@keyframes float{to{transform:translate(60px,-80px) scale(1.2)}}
+.scene{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:90px;text-align:center;opacity:0}
+.scene.on{animation:in .7s cubic-bezier(.2,.9,.3,1.2) forwards}.scene.off{animation:out .5s ease forwards}
+@keyframes in{from{opacity:0;transform:translateY(80px) scale(.92)}to{opacity:1;transform:none}}
+@keyframes out{from{opacity:1}to{opacity:0;transform:translateY(-60px) scale(1.05)}}
+.logo{font-size:170px;line-height:1;margin-bottom:30px;animation:pop 1.2s ease-in-out infinite alternate}
+@keyframes pop{to{transform:scale(1.08) rotate(-4deg)}}
+h1{font-size:128px;font-weight:900;letter-spacing:-3px;line-height:1}h1 b{color:var(--hl)}
+h2{font-size:84px;font-weight:850;line-height:1.08;letter-spacing:-1px}h2 b{color:var(--hl)}
+p{font-size:48px;opacity:.85;margin-top:28px;line-height:1.3}
+.card{width:100%;background:rgba(255,255,255,.1);border:2px solid rgba(255,255,255,.18);border-radius:44px;padding:56px 50px;margin:20px 0;display:flex;align-items:center;gap:36px;text-align:left;opacity:0;backdrop-filter:blur(10px)}
+.on .card{animation:in .6s cubic-bezier(.2,.9,.3,1.2) forwards}.on .card:nth-child(2){animation-delay:.35s}.on .card:nth-child(3){animation-delay:.7s}
+.card i{font-style:normal;font-size:96px}.card div{font-size:54px;font-weight:800;line-height:1.15}.card small{display:block;font-size:38px;font-weight:500;opacity:.75;margin-top:8px}
+.cta{margin-top:60px;background:var(--hl);color:var(--bg);font-weight:900;font-size:58px;padding:38px 70px;border-radius:100px;animation:pulse 1s ease-in-out infinite alternate}
+@keyframes pulse{to{transform:scale(1.07);box-shadow:0 0 80px var(--hl)}}
+.url{margin-top:40px;font-size:46px;font-weight:700;opacity:.9}
+.tag{position:absolute;bottom:70px;left:0;right:0;text-align:center;font-size:36px;opacity:.6;font-weight:600}
+.bar{position:absolute;top:0;left:0;height:12px;background:var(--hl);animation:bar 15s linear forwards}@keyframes bar{from{width:0}to{width:100%}}
+.chat{width:100%;text-align:left;font-size:46px;line-height:1.3}.chat div{padding:30px 40px;border-radius:40px;margin:18px 0;max-width:85%;opacity:0}
+.on .chat div{animation:in .5s ease forwards}.chat .u{background:var(--hl);color:var(--bg);margin-left:auto;font-weight:700}.chat .a{background:rgba(255,255,255,.14)}
+.on .chat div:nth-child(2){animation-delay:.9s}.on .chat div:nth-child(3){animation-delay:1.8s}
+</style></head><body><div class="bg"></div><div class="blob" style="width:500px;height:500px;left:-120px;top:1200px"></div><div class="blob" style="width:420px;height:420px;right:-100px;top:200px;background:var(--b)"></div>
+<div id="root"></div><div class="bar"></div><div class="tag">Hecho por Monecode</div>
+<script>
+const V={
+ia:{bg:"#120b2e",a:"#6d4aff",b:"#ff4fa3",hl:"#ffd84d",scenes:[
+ `<div class="logo">🧠</div><h1>Mon <b>IA</b></h1><p>Tu IA en español. Gratis.</p>`,
+ `<div class="chat"><div class="u">Hazme un juego de naves 🚀</div><div class="a">¡Listo! Ya lo puedes jugar y publicar ✨</div><div class="u">¿Qué tengo hoy en el calendario?</div></div>`,
+ `<div class="card"><i>💻</i><div>Mon Code<small>Crea apps y juegos completos</small></div></div><div class="card"><i>🎨</i><div>Mon Pics y Videos<small>Imágenes, música y videos</small></div></div><div class="card"><i>🔌</i><div>27 conectores<small>Gmail, GitHub, MonBase…</small></div></div>`,
+ `<h2>Programa, crea y pregunta <b>sin pagar</b></h2>`,
+ `<div class="logo">🧠</div><h2>Pruébala <b>hoy</b></h2><div class="cta">Entra gratis</div><div class="url">mon-ia-system.vercel.app</div>`]},
+base:{bg:"#1b1529",a:"#ff6a2b",b:"#ffb02e",hl:"#ff7a3d",scenes:[
+ `<div class="logo">🐰🔥</div><h1>Mon<b>Base</b></h1><p>La alternativa a Firebase para tus juegos</p>`,
+ `<h2>¿Tu juego necesita <b>cuentas</b>, <b>datos</b> y <b>rankings</b>?</h2>`,
+ `<div class="card"><i>👤</i><div>Cuentas<small>Google o invitado, en 1 línea</small></div></div><div class="card"><i>⚡</i><div>Datos en tiempo real<small>Funciona hasta sin conexión</small></div></div><div class="card"><i>🏆</i><div>Rankings y archivos<small>Listos para usar</small></div></div>`,
+ `<h2>Un solo <b>script</b>:</h2><p style="font-family:monospace;background:rgba(0,0,0,.35);padding:40px;border-radius:30px;font-size:40px;text-align:left">const mb = MonBase('mi-juego');<br>mb.ranking('top').submit(99);</p>`,
+ `<div class="logo">🐰🔥</div><h2>Gratis para <b>tus juegos</b></h2><div class="cta">Crea tu proyecto</div><div class="url">monbase-livid.vercel.app</div>`]},
+com:{bg:"#06202a",a:"#00c2a8",b:"#2f7bff",hl:"#5cf2c8",scenes:[
+ `<div class="logo">🌐</div><h1>Mon<b>com</b></h1><p>Publica tu web gratis</p>`,
+ `<h2>Del <b>móvil</b> o el <b>ordenador</b> a internet en segundos</h2>`,
+ `<div class="card"><i>🔗</i><div>Un enlace por versión<small>Comparte al instante</small></div></div><div class="card"><i>⏪</i><div>Vuelve atrás<small>En un toque</small></div></div><div class="card"><i>🤖</i><div>Con Mon IA<small>Plantillas, sandbox y ayuda</small></div></div>`,
+ `<h2>Sin servidores. Sin tarjeta. <b>Sin líos.</b></h2>`,
+ `<div class="logo">🌐</div><h2>Tu web, <b>en línea hoy</b></h2><div class="cta">Publica gratis</div><div class="url">moncom-lake.vercel.app</div>`]},
+plays:{bg:"#1a0b12",a:"#ff3d6e",b:"#7a3dff",hl:"#ffe14d",scenes:[
+ `<div class="logo">🎮</div><h1>Mon <b>Plays</b></h1><p>Los juegos de Monecode</p>`,
+ `<h2>¿Aburrido? <b>Dale play.</b></h2>`,
+ `<div class="card"><i>🕹️</i><div>Juegos gratis<small>Directo en el navegador</small></div></div><div class="card"><i>🏆</i><div>Rankings<small>Compite con tus amigos</small></div></div><div class="card"><i>🆕</i><div>Siempre hay nuevos<small>Hechos por Monecode</small></div></div>`,
+ `<h2>Sin descargar. <b>Solo juega.</b></h2>`,
+ `<div class="logo">🎮</div><h2>¿Listo para <b>jugar</b>?</h2><div class="cta">Juega gratis</div><div class="url">Mon Plays · Monecode</div>`]}};
+const k=new URLSearchParams(location.search).get("v")||"ia",c=V[k],r=document.documentElement.style;
+for(const x of["bg","a","b","hl"])r.setProperty("--"+x,c[x]);
+const root=document.getElementById("root");
+c.scenes.forEach(h=>{const s=document.createElement("div");s.className="scene";s.innerHTML=h;root.appendChild(s)});
+const ss=[...root.children],T=[0,2.8,5.8,9.2,11.8];
+ss.forEach((s,i)=>{setTimeout(()=>s.classList.add("on"),T[i]*1000);if(i<ss.length-1)setTimeout(()=>{s.classList.remove("on");s.classList.add("off")},T[i+1]*1000-450)});
+</script></body></html>

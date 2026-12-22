@@ -12,6 +12,8 @@
 5. **Clave del servidor:** ⚙️ Configuración del proyecto → **Cuentas de servicio** → **Generar nueva clave privada** → se descarga un archivo `.json`. **No lo compartas con nadie.**
 
 ## 2. Vercel (tu proyecto → Settings → Environment Variables)
+
+**No copies las seis variables `VITE_FIREBASE_*` de `.env.production` a Vercel.** Ese archivo conserva la configuración pública del cliente Firebase y viaja en el repositorio para que Vite la lea durante el build. En Vercel solo van las credenciales privadas que necesita el backend (por ejemplo, `FIREBASE_SERVICE_ACCOUNT` y claves privadas de proveedores); nunca pongas esas claves en `.env.production` ni en variables `VITE_*`.
 Agrega estas variables y luego **Redeploy** (Deployments → ⋯ → Redeploy):
 
 | Variable | Valor |
@@ -86,8 +88,8 @@ Para añadir a una familia, el titular puede pegar el UID o el Gmail asociado a 
 
 ## Plan Familiar y consumo visible
 - En **Planes** el titular puede enviar una solicitud familiar con el plan elegido y hasta 3 UID adicionales (4 cuentas en total). Los UID invitados deben haber iniciado sesión antes y no tener otro plan individual activo.
-- El pago familiar es una sola solicitud por el precio mensual del plan elegido. Al confirmar el pago, mensajes diarios/mensuales e imágenes usan el mismo límite compartido; cada integrante ve el consumo actualizado.
-- El indicador circular de consumo abre directamente el panel **Uso y contexto**. Allí se ven los límites diarios/mensuales, imágenes y una estimación textual del chat; esa estimación no es la ventana real del modelo ni el límite del proveedor.
+- El pago familiar es una sola solicitud por el precio mensual del plan elegido. Al confirmar el pago, mensajes diarios/semanales e imágenes usan el mismo límite compartido; cada integrante ve el consumo actualizado.
+- El indicador circular de consumo abre directamente el panel **Uso y contexto**. Allí se ven los límites diarios/semanales, imágenes y una estimación textual del chat; esa estimación no es la ventana real del modelo ni el límite del proveedor.
 - Para asignar un Plan Familiar a una sola cuenta sin integrantes, abre **Panel → Usuarios**, elige el nivel y los días, busca la cuenta y pulsa **Asignar Plan Familiar**. No reemplaza grupos familiares activos con integrantes; la acción queda auditada.
 - No requiere cambios adicionales en las reglas de Firestore; el backend crea y valida los grupos. La membresía dura lo mismo que el plan confirmado.
 - El indicador circular de uso está en la barra superior y junto al micrófono. La personalización incluye fondos de cuadrícula neón y bordes neón.

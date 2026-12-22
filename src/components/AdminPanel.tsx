@@ -1,3 +1,4 @@
+import AutoConfigBar from "./admin/AutoConfigBar";
 import { useCallback, useEffect, useState } from "react";
 import { collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, Timestamp } from "firebase/firestore";
 import { Gamepad2, X } from "lucide-react";
@@ -19,6 +20,10 @@ import { auth } from "../lib/firebase";
 import { AdsAdmin } from "./Ads";
 import MediaAdmin from "./admin/MediaAdmin";
 import AdminSearch from "./admin/AdminSearch";
+import CustomModelsAdmin from "./admin/CustomModelsAdmin";
+import MonlearnsAdmin from "./admin/MonlearnsAdmin";
+import ModsAdmin from "./admin/ModsAdmin";
+import PlatformAdmin from "./admin/PlatformAdmin";
 import Operator from "./admin/Operator";
 import UsageAdmin from "./admin/Usage";
 import { call, explainError } from "../lib/api";
@@ -26,8 +31,8 @@ import { ALL_MODELS, PLANS } from "../lib/plans";
 import { STATUS_LABEL, safeUrl, splitList, toGame, useGames } from "../lib/games";
 import type { Game, GameStatus, ManualPaymentRequest, ProviderDoc, Route, UserProfile } from "../lib/types";
 
-export type AdminTab = "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "siteai" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
-const TABS: [AdminTab, string][] = [["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"], ["siteai", "IA en páginas web"]];
+export type AdminTab = "platform" | "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "siteai" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlearns" | "mods" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
+const TABS: [AdminTab, string][] = [["platform", "Plataforma"], ["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlearns", "Monlearns"], ["mods", "Mods"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"], ["siteai", "IA en páginas web"]];
 
 export default function AdminPanel({ onClose, initialTab }: { onClose: () => void; initialTab?: AdminTab }) {
   const [tab, setTab] = useState<AdminTab>(initialTab ?? "manual");
@@ -45,7 +50,7 @@ export default function AdminPanel({ onClose, initialTab }: { onClose: () => voi
         {tab === "knowledge" && <Encyclopedia/>}
         {tab === "chats" && <Operator target={target} setTarget={setTarget} chatsOf={chatsOf} setChatsOf={setChatsOf}/>}
         {tab === "usage" && <UsageAdmin onOpenUserChats={openUserChats}/>}
-        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin onGo={setTab}/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
+        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin onGo={setTab}/>}{tab === "monlearns" && <MonlearnsAdmin/>}{tab === "mods" && <ModsAdmin/>}{tab === "platform" && <PlatformAdmin/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
       </div></div></div>;
 }
 
@@ -74,6 +79,7 @@ function Providers() {
     finally { setSeeding(false); }
   }
   return <div>
+    <AutoConfigBar zone="providers"/>
     <div className="notice">Regla de oro: Mon IA solo usa un proveedor si <b>tú</b> confirmas que su nivel es gratuito (sin facturación) y declaras sus límites reales, copiados de la consola del proveedor. Sin eso, el enrutador lo ignora. Para Gemini y Mistral, verifica que la clave no active facturación.</div>
     <div className="row"><button className="secondary small" disabled={seeding} onClick={() => void seed()}>{seeding ? "Actualizando…" : "Actualizar catálogo de proveedores"}</button></div>
     {!items.length && <div className="empty-state tiny-pad"><p>No hay proveedores creados todavía.</p></div>}
@@ -86,7 +92,7 @@ function ProviderCard({ p }: { p: ProviderDoc }) {
   const [f, setF] = useState(p); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => setF(p), [p]);
   const num = (v: string) => (v === "" ? undefined : Math.max(0, Number(v) || 0));
-  const hasLimit = Boolean(f.limits.rpm || f.limits.rpd || f.limits.tpd);
+  const hasLimit = Boolean(f.limits.rpm || f.limits.rpd || f.limits.tpd || f.limits.rpmo);
   const canEnable = f.freeTierConfirmed && !f.requiresBilling && hasLimit && f.status !== "disabled_billing";
 
   async function save() {
@@ -106,17 +112,19 @@ function ProviderCard({ p }: { p: ProviderDoc }) {
   }
   async function verify() {
     setBusy(true); setMsg("");
-    try { const m = await call.verifyProvider(p.id); setMsg(`Clave válida. ${m.length} modelo(s) disponibles.`); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
+    try { const r = await call.verifyProvider(p.id); setMsg(`Clave válida. ${r.models.length} modelo(s) disponibles.${r.billingRecheck ? " Mon IA lo volverá a probar con el siguiente mensaje: si responde, se activa solo." : ""}`); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
   }
   return <div className="panel provider">
     <div className="row between"><h3>{p.name} <span className={`badge ${p.status === "ok" ? "" : "bad"}`}>{p.status === "ok" ? (p.enabled ? "activo" : "inactivo") : "bloqueado por cobro"}</span></h3>
       <small className="muted">Modelos verificados: {p.models.length}{p.lastModelCheckAt ? ` · ${p.lastModelCheckAt.toDate().toLocaleDateString("es-GT")}` : ""}</small></div>
+    {p.status === "disabled_billing" && <div className="notice"><div className="tiny">Este proveedor pidió pago (HTTP 402). Mon IA lo vuelve a probar sola cada 30 minutos y en cuanto guardas una clave nueva; si responde, se activa de nuevo sin que hagas nada. Si nunca quieres usarlo, marca «exige activar facturación».</div></div>}
     {p.lastError && <div className="notice"><div className="tiny">Último error ({new Date(p.lastError.atMs).toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}): {p.lastError.status ? `HTTP ${p.lastError.status}` : "sin conexión"} con <code>{p.lastError.modelId}</code> — {p.lastError.status === 401 || p.lastError.status === 403 ? "la clave no es válida o no tiene permiso." : p.lastError.status === 404 ? "ese modelo ya no existe en el proveedor: vuelve a «Verificar» y cambia la asignación." : p.lastError.status === 429 ? "límite gratuito alcanzado; se reintenta solo." : p.lastError.status >= 500 ? "el proveedor tuvo una falla temporal." : p.lastError.message}</div></div>}
     <label className="field">URL base (https)<input value={f.baseUrl} onChange={e => setF({ ...f, baseUrl: e.target.value })}/></label>
-    <div className="grid3">
-      {(["rpm", "rpd", "tpd"] as const).map(k => <label className="field" key={k}>{k === "rpm" ? "Solicitudes/min" : k === "rpd" ? "Solicitudes/día" : "Tokens/día"}
+    <div className="grid4">
+      {(["rpm", "rpd", "tpd", "rpmo"] as const).map(k => <label className="field" key={k}>{k === "rpm" ? "Solicitudes/min" : k === "rpd" ? "Solicitudes/día" : k === "tpd" ? "Tokens/día" : "Solicitudes/mes"}
         <input type="number" min={0} value={f.limits[k] ?? ""} onChange={e => setF({ ...f, limits: { ...f.limits, [k]: num(e.target.value) } })}/></label>)}
     </div>
+    <small className="muted tiny">Mon IA se detiene al 90 % de cada límite y pasa al respaldo, para no llegar nunca al tope del proveedor.{p.pooledQuota ? " El límite es de toda la cuenta (todos sus modelos juntos)." : " El límite cuenta por cada modelo."}{p.freeModels?.length ? ` Solo usa sus modelos gratis: ${p.freeModels.join(", ")}.` : ""}</small>
     <label className="field">Nota del límite gratuito (de dónde lo sacaste)<textarea rows={2} value={f.freeLimitNote} onChange={e => setF({ ...f, freeLimitNote: e.target.value })}/></label>
     <label className="field">Restricciones (uso comercial, terceros, datos, regiones)<textarea rows={2} value={f.restrictions} onChange={e => setF({ ...f, restrictions: e.target.value })}/></label>
     <label className="check"><input type="checkbox" checked={f.freeTierConfirmed} onChange={e => setF({ ...f, freeTierConfirmed: e.target.checked })}/> Confirmo que este uso es gratuito, sin tarjeta ni facturación, y que sus condiciones permiten ofrecerlo a terceros</label>
@@ -135,6 +143,8 @@ function ModelMap() {
     try { await setDoc(doc(db, "config", "modelMap"), { routes, updatedAt: serverTimestamp() }); setMsg("Asignación guardada."); } catch { setMsg("No se pudo guardar."); }
   }
   return <div>
+    <CustomModelsAdmin/>
+    <AutoConfigBar zone="models" canUndo/>
     <div className="notice">Cada nombre Mon-* es comercial: aquí lo conectas a modelos reales. Solo puedes elegir identificadores que el proveedor devolvió al «Verificar». Marca «Visión probada» únicamente después de comprobar que ese modelo realmente acepta imágenes; las solicitudes con imágenes solo se envían a rutas marcadas. El orden es el de prioridad: la primera fila es el modelo <b>principal</b> y las siguientes son sus <b>respaldos</b>. Si el principal está saturado, llega a su límite o tarda más de 20 s en empezar, Mon IA pasa solo al respaldo sin mostrar error, y ese modelo queda en pausa unos segundos para que las siguientes personas vayan directo al respaldo.</div>
     {ALL_MODELS.map(m => <div className="panel" key={m}><h3>{m}</h3>
       {(routes[m] ?? []).map((r, i) => <div className="row" key={i}>

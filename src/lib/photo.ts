@@ -59,29 +59,36 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number): string[
   for (const w of text.trim().split(/\s+/)) { const t = line ? `${line} ${w}` : w; if (ctx.measureText(t).width > max && line) { out.push(line); line = w; } else line = t; }
   if (line) out.push(line); return out.slice(0, 4);
 }
-/** Para la IA: imagen y máscara a 512×512 (el modelo trabaja a ese tamaño). La máscara es blanca donde se pintó. */
+/** Medidas para el modelo: misma proporción que la foto, con el lado largo en 512 px (lo máximo que acepta). */
+export function modelSize(w: number, h: number, max = 512): { width: number; height: number } {
+  const k = Math.min(1, max / Math.max(w, h));
+  return { width: Math.max(16, Math.round(w * k)), height: Math.max(16, Math.round(h * k)) };
+}
+/** Para la IA: imagen y máscara de hasta 512 px SIN deformarlas (antes se aplastaban a un cuadrado). La máscara es blanca donde se pintó. */
 export function toModelInputs(base: HTMLCanvasElement | HTMLImageElement, mask: HTMLCanvasElement | null): { image: string; mask: string | null } {
-  const S = 512; const a = document.createElement("canvas"); a.width = a.height = S;
-  a.getContext("2d")!.drawImage(base, 0, 0, S, S);
+  const { width: W, height: H } = modelSize(base.width, base.height);
+  const a = document.createElement("canvas"); a.width = W; a.height = H;
+  const ax = a.getContext("2d")!; ax.imageSmoothingQuality = "high"; ax.drawImage(base, 0, 0, W, H);
   let m: string | null = null;
   if (mask) {
-    const b = document.createElement("canvas"); b.width = b.height = S; const x = b.getContext("2d")!;
-    x.fillStyle = "#000"; x.fillRect(0, 0, S, S); x.drawImage(mask, 0, 0, S, S);
-    const d = x.getImageData(0, 0, S, S); for (let i = 0; i < d.data.length; i += 4) { const on = d.data[i + 3] > 0 && (d.data[i] + d.data[i + 1] + d.data[i + 2]) > 30; d.data[i] = d.data[i + 1] = d.data[i + 2] = on ? 255 : 0; d.data[i + 3] = 255; }
+    const b = document.createElement("canvas"); b.width = W; b.height = H; const x = b.getContext("2d")!;
+    x.fillStyle = "#000"; x.fillRect(0, 0, W, H); x.drawImage(mask, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { const on = d.data[i + 3] > 0 && (d.data[i] + d.data[i + 1] + d.data[i + 2]) > 30; d.data[i] = d.data[i + 1] = d.data[i + 2] = on ? 255 : 0; d.data[i + 3] = 255; }
     x.putImageData(d, 0, 0); m = b.toDataURL("image/png");
   }
-  return { image: a.toDataURL("image/jpeg", 0.9), mask: m };
+  return { image: a.toDataURL("image/jpeg", 0.92), mask: m };
 }
 const loadImage = (src: string, error: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error(error)); i.src = src; });
 /**
- * El modelo devuelve 512×512: se vuelve al tamaño original.
+ * El modelo devuelve la foto con la misma proporción (1024 px de lado largo): se vuelve al tamaño original.
  * Con «keep» (la foto original) y «mask» (la máscara blanca de toModelInputs), solo se cambia la zona pintada:
  * el resto de la foto queda exactamente igual, aunque el modelo haya retocado toda la imagen.
  */
 export async function fromModel(dataUrl: string, w: number, h: number, keep?: { original: HTMLCanvasElement | HTMLImageElement; mask: string }): Promise<string> {
   const img = await loadImage(dataUrl, "La IA no devolvió una imagen válida.");
   const c = document.createElement("canvas"); c.width = w; c.height = h; const ctx = c.getContext("2d")!;
-  if (!keep) { ctx.drawImage(img, 0, 0, w, h); return c.toDataURL("image/jpeg", 0.9); }
+  ctx.imageSmoothingQuality = "high";
+  if (!keep) { ctx.drawImage(img, 0, 0, w, h); return c.toDataURL("image/jpeg", 0.92); }
   // Máscara en blanco y negro → transparencia (blanco = zona que cambia), con el borde un poco suavizado.
   const m = await loadImage(keep.mask, "La selección no es válida.");
   const alpha = document.createElement("canvas"); alpha.width = w; alpha.height = h; const ax = alpha.getContext("2d")!;

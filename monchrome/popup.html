@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mon Chrome</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup-page">
+  <main class="panel popup-panel">
+    <div class="brand"><span class="brand-mark">M</span><div><h1>Mon Chrome</h1><p id="origin">Revisando conexión…</p></div></div>
+    <p id="active-site" class="hint">Comprobando la pestaña actual…</p>
+    <button id="pair" class="primary" disabled>Conectar este sitio</button>
+    <p id="message" class="message" role="status"></p>
+    <div id="session" class="session"><span class="dot"></span><span id="session-text">No hay control activo.</span></div>
+    <button id="stop" class="danger" disabled>Detener control</button>
+    <p class="hint">Abre Mon IA, vincula este sitio una vez y recarga la página. Atajo de emergencia: <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Y</kbd>.</p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

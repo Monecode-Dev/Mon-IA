@@ -1,13 +1,14 @@
+import { usePrefill } from "../lib/usePrefill";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, deleteDoc, doc, limit, onSnapshot, orderBy, query, type Timestamp } from "firebase/firestore";
 import { Download, ImagePlus, LogIn, Sparkles, Trash2, Wand2, X } from "lucide-react";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
 import { db } from "../lib/firebase";
-import { call } from "../lib/api";
+import { call, describeError } from "../lib/api";
 import { ANIMS, cutout, drawFrame, exportGif, exportStill, loadImage, outline, type AnimId, type Caption } from "../lib/sticker";
 import VoiceButton from "./VoiceButton";
-import { notify } from "../lib/notify";
+import { startJob, clip } from "../lib/activity";
 
 interface Sticker { id: string; prompt: string; image: string; createdAt?: Timestamp }
 const STYLES: [string, string][] = [["Kawaii", "cute kawaii style"], ["Pixel art", "pixel art style"], ["Caricatura", "cartoon style"], ["Emoji 3D", "3D emoji style, glossy"], ["Anime", "anime chibi style"], ["Graffiti", "street graffiti style"]];
@@ -24,6 +25,8 @@ export default function MonStickys({ uid, onLogin, onPlans }: { uid: string | nu
 function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
   const [prompt, setPrompt] = useState(""); const [style, setStyle] = useState("Kawaii");
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null);
+  const [autoRun, setAutoRun] = useState(false);
+  usePrefill("stickys", p => { setPrompt(p.text); if (p.run && uid) setAutoRun(true); });
   const [items, setItems] = useState<Sticker[]>([]); const [usage, setUsage] = useState<{ perDay: number; used: number; enabled: boolean } | null>(null);
   const [open, setOpen] = useState<{ src: string; name: string; id?: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -35,11 +38,13 @@ function Studio({ uid, onPlans }: { uid: string; onPlans: () => void }) {
       s => setItems(s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<Sticker, "id">) }))), e => setError(e));
   }, [uid]);
   const left = usage ? Math.max(0, usage.perDay - usage.used) : null;
+  useEffect(() => { if (autoRun && prompt.trim() && !busy) { setAutoRun(false); void create(); } }, [autoRun, prompt]); // eslint-disable-line react-hooks/exhaustive-deps
   async function create() {
     const p = prompt.trim(); if (p.length < 3 || busy) return;
     setBusy(true); setError(null);
-    try { const extra = STYLES.find(s => s[0] === style)?.[1]; await call.generatePicture(extra ? `${p}, ${extra}` : p, "sticker"); setPrompt(""); notify({ kind: "stickys", title: "Tu sticker está listo", body: p.slice(0, 100), tab: "stickys" }); }
-    catch (e) { setError(e); } finally { setBusy(false); loadUsage(); }
+    const job = startJob({ kind: "stickys", tab: "stickys", title: `Sticker: ${clip(p, 50)}`, step: "Dibujando tu sticker" });
+    try { const extra = STYLES.find(s => s[0] === style)?.[1]; await call.generatePicture(extra ? `${p}, ${extra}` : p, "sticker"); setPrompt(""); job.done({ title: "Tu sticker está listo", body: p.slice(0, 100) }); }
+    catch (e) { setError(e); job.fail({ title: describeError(e).title, body: describeError(e).message }); } finally { job.cancel(); setBusy(false); loadUsage(); }
   }
   async function fromPhoto(f: File) {
     if (!/^image\//.test(f.type)) { setError("Elige una imagen."); return; }

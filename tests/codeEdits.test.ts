@@ -1,6 +1,6 @@
 // Mon Code: ediciones BUSCAR/REEMPLAZAR, plan por pasos e informe de la prueba automática (piezas puras).
 import { describe, expect, it } from "vitest";
-import { applyEdits, checkFailed, describeCheck, extractEdits, locate, parsePlan, wantsSteps, type CheckReport } from "../src/lib/codeEdits";
+import { applyEdits, checkFailed, describeCheck, extractEdits, locate, parsePlan, wantsSteps, type CheckReport, isSimpleApp } from "../src/lib/codeEdits";
 
 const F = "```";
 describe("bloques de edición", () => {
@@ -56,5 +56,17 @@ describe("informe de la prueba", () => {
     const blank = { ...probe, text: "", canvases: [], blank: true };
     expect(checkFailed({ logs: [], open: blank, after: blank, shots: [], timedOut: false })).toBe(true);
     expect(checkFailed({ logs: [], shots: [], timedOut: true })).toBe(true);
+  });
+});
+
+describe("apps pequeñas en Mon Code", () => {
+  it("una calculadora se hace de una vez", () => {
+    expect(isSimpleApp("Haz una calculadora")).toBe(true);
+    expect(wantsSteps("automatico", "Haz una app de calculadora bonita", {}, {})).toBe(false);
+    expect(wantsSteps("crear", "crea un cronómetro", {}, {})).toBe(false);
+  });
+  it("un juego con niveles sigue planeándose por pasos", () => {
+    expect(isSimpleApp("Haz un juego de plataformas con niveles")).toBe(false);
+    expect(wantsSteps("automatico", "Haz un juego de plataformas con niveles", {}, {})).toBe(true);
   });
 });

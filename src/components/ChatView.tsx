@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCompose } from "../lib/compose";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readTableFile } from "../lib/tabular";
-import { ArrowUp, Check, ChevronDown, Copy, Gauge, ImagePlus, Lock, Pencil, RefreshCw, Square, UserRound, X, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, AtSign, Plus, BookmarkPlus, Brain, Camera, Check, ChevronDown, Copy, Gauge, Globe, EyeOff, ImagePlus, Lock, Smartphone, Pencil, Play, RefreshCw, Share2, Square, UserRound, Volume2, X, WandSparkles } from "lucide-react";
+import { enterSends } from "../lib/device";
+import { mentionAt, useMonlearns } from "../lib/monlearns";
 import Markdown from "./Markdown";
 import { call } from "../lib/api";
-import { DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
+import { ALL_MODELS, DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
+import { OTHER_MODELS, otherModelsForPlan } from "../lib/otherModels";
 import ConnectorLogo from "./ConnectorLogo";
 import ToTasks from "./ToTasks";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
 import { COMMANDS, parseCommand, suggest } from "../lib/commands";
+import { countText, expandModCommand, useMods } from "../lib/mods";
 import LearnCard from "./LearnCard";
 import { ExportMenu, FileCards } from "./FileCards";
 import type { ChatMessage, ConnectorAction, UsageSummary } from "../lib/types";
@@ -19,6 +24,7 @@ import InteractionCard, { findInteractions } from "./InteractionCard";
 import Attachments from "./Attachments";
 import VoiceButton from "./VoiceButton";
 import DuetBoard from "./DuetBoard";
+import { MinimonJobsChip } from "./Minimons";
 import UsageOrb from "./UsageOrb";
 
 /** Pantallas de teléfono: textos de ejemplo más cortos para que no se corten. */
@@ -27,6 +33,13 @@ import JudgePanel from "./JudgePanel";
 import ResearchPanel from "./ResearchPanel";
 import { AdSlot } from "./Ads";
 import { duetAction, hideDuetTags, setDuetChannel } from "../lib/duetBoard";
+import { ExtensionPanel, MemoryChip, RoutinesChip, SourcesList, StepsTrail, ToolsMenu, WorkModeMenu, WorkingBubble, isWorking, type ToolId } from "./ChatExtras";
+import ProjectMemoryPanel from "./ProjectMemoryPanel";
+import { setBrowseNext, useBrowser } from "../lib/monBrowser";
+import type { ActiveProjectContext, WorkMode } from "../lib/workMode";
+import { featureOn, sys, type Extension, type Features } from "../lib/systems";
+import { useExtensions } from "../lib/extensions";
+import type { ChatMeta } from "../lib/types";
 
 const SUGGESTIONS: [string, string][] = [
   ["🎮 Recomiéndame un juego del clan", "Recomiéndame un juego del clan. Pregúntame lo que necesites para acertar."],
@@ -69,11 +82,27 @@ interface Props {
   /** Comando secreto //adminMon//: devuelve true si se encargó (solo administradores). */
   onAdminMon: () => boolean;
   onSend: (t: string, forceNew?: boolean, image?: string) => Promise<boolean>; onRegenerate: () => void; onEdit: (id: string, t: string) => void; onStop: () => void;
+  /** Seguir una respuesta que se cortó, y corregir un mensaje sin reenviarlo. */
+  onContinue?: () => void; onFix?: (id: string, t: string) => void;
+  /** Monlearns activos en esta conversación (se activan escribiendo @nombre). */
+  chatLearns?: string[];
   /** Una persona del equipo está atendiendo esta conversación (modo operador). */
   humanActive: boolean;
   /** Conversación abierta (para que el soporte la vea si la persona pide ayuda). */
   chatId?: string | null;
   onLogin: () => void; onUpgrade: () => void; initial: string;
+  /** Cuenta donde se guardan los mods (null = en este dispositivo). */
+  modsUid?: string | null;
+  /** Grandes sistemas: permisos, trabajo en segundo plano, búsqueda con fuentes, Mon Ligero y abrir otros apartados. */
+  features?: Features; working?: ChatMeta["working"]; onStopBackground?: () => void;
+  sourcesOn?: boolean; setSourcesOn?: (on: boolean) => void; lite?: boolean; onOpenTab?: (tab: string) => void;
+  /** Chat temporal: no se guarda en el historial ni en la memoria; se borra al salir. */ tempOn?: boolean; setTempOn?: (on: boolean) => void;
+  /** Abre el modo voz (hablar con Mon IA por micrófono). */
+  onVoice?: () => void;
+  /** Muestra el código QR para seguir esta conversación en otro dispositivo. */
+  onHandoff?: () => void;
+  /** Agente central integrado al chat: solo app, herramientas o selección automática. */
+  workMode: WorkMode; setWorkMode: (mode: WorkMode) => void; projectContext: ActiveProjectContext | null;
 }
 
 export function GeneratedPic({ uid, picId }: { uid: string | null; picId: string }) {
@@ -92,11 +121,56 @@ export function GeneratedPic({ uid, picId }: { uid: string | null; picId: string
 
 export default function ChatView(p: Props) {
   const [text, setText] = useState("");
+  const browser = useBrowser();
+  // «Llevar al chat» desde la ventana de Mon Navegador.
+  useEffect(() => { const f = (e: Event) => { const d = String((e as CustomEvent).detail ?? ""); if (d) { setText(t => (t ? `${t}\n\n` : "") + d); setTimeout(() => inputRef.current?.focus(), 0); } }; window.addEventListener("mon-chat-prefill", f); return () => window.removeEventListener("mon-chat-prefill", f); }, []);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [copied, setCopied] = useState("");
   const [image, setImage] = useState(""); const [imgErr, setImgErr] = useState(""); const [generatingImage, setGeneratingImage] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [mediaName, setMediaName] = useState("");
+  const can = (id: Parameters<typeof featureOn>[1]) => !!p.features && !p.localMode && featureOn(p.features, id, p.guest ? "free" : p.plan, p.isAdmin);
+  const ext = useExtensions(p.signedIn ? p.uid : null, can("extensions"));
+  const [panelExt, setPanelExt] = useState<Extension | null>(null);
+  const [projectMemoryOpen, setProjectMemoryOpen] = useState(false);
+  // Acciones de un toque bajo cada respuesta.
+  const camRef = useRef<HTMLInputElement>(null);
+  const [speaking, setSpeaking] = useState("");
+  useEffect(() => () => { try { window.speechSynthesis?.cancel(); } catch { /* sin voz */ } }, []);
+  const plain = (t: string) => t.replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#*_`>~|]/g, "").replace(/\s+/g, " ").trim();
+  function speak(m: ChatMessage) {
+    const ss = window.speechSynthesis;
+    if (!ss) { setToast({ text: "Tu navegador no puede leer en voz alta.", bad: true }); return; }
+    if (speaking === m.id) { ss.cancel(); setSpeaking(""); return; }
+    ss.cancel();
+    const u = new SpeechSynthesisUtterance(plain(m.content).slice(0, 3000)); u.lang = "es-419";
+    u.onend = u.onerror = () => setSpeaking(s => (s === m.id ? "" : s));
+    setSpeaking(m.id); ss.speak(u);
+  }
+  async function share(m: ChatMessage) {
+    const t = `${plain(m.content).slice(0, 1500)}\n\n— Mon IA`;
+    try { if (navigator.share) await navigator.share({ text: t }); else window.open(`https://wa.me/?text=${encodeURIComponent(t)}`, "_blank", "noopener"); } catch { /* la persona canceló */ }
+  }
+  async function keep(m: ChatMessage) {
+    try { await sys.memory("add", { text: plain(m.content).slice(0, 200) }); setToast({ text: "Guardado en tu memoria." }); }
+    catch { setToast({ text: "No se pudo guardar. Prueba con algo más corto o activa Mon Memoria en Configuración.", bad: true }); }
+  }
+  function verify() {
+    p.setSourcesOn?.(true);
+    setTimeout(() => { void Promise.resolve(p.onSend("Verifica tu respuesta anterior buscando en la web y cita las fuentes.")).finally(() => p.setSourcesOn?.(false)); }, 150);
+  }
+  // Foto a respuesta: se toma la foto y Mon IA la responde sin más pasos.
+  async function photoAnswer(f?: File | null) {
+    if (!f || p.sending) return; setImgErr("");
+    try {
+      const data = await compressImage(f);
+      const q = text.trim() || "Mira esta foto y respóndeme: si es una tarea, resuélvela paso a paso; si es un texto o cartel, tradúcelo o resúmelo; si es un error, un objeto o un producto, explícame qué es y qué hago.";
+      setText("");
+      const ok = await p.onSend(q, false, data); if (!ok) setText(text);
+    } catch (e) { setImgErr((e as Error).message || "No pude leer la foto."); }
+  }
+  // Algo que llegó de otra app o de otro dispositivo: se deja listo en la caja para que lo revises y lo mandes.
+  useCompose(r => { if (r.text) setText(t => t.trim() ? `${t}\n${r.text}` : r.text); if (r.file) void pick(r.file); });
   async function pick(f?: File | null) {
     setImgErr(""); if (!f) return;
     try {
@@ -119,16 +193,42 @@ export default function ChatView(p: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // La caja de texto crece con el contenido (hasta el máximo del CSS).
   useEffect(() => { const el = inputRef.current; if (!el) return; el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; }, [text]);
-  const allowed = useMemo(() => (p.guest ? [DEFAULT_MODEL] : modelsForPlan(p.plan)), [p.plan, p.guest]);
+  const allowed = useMemo(() => (p.guest ? [DEFAULT_MODEL] : [...modelsForPlan(p.plan), ...otherModelsForPlan(p.plan)]), [p.plan, p.guest, ALL_MODELS.length]);
   const allowedEfforts = useMemo(() => effortsForPlan(p.guest ? "free" : p.plan), [p.plan, p.guest]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [p.messages.length, p.streaming]);
+  // Bajar solo si la persona ya estaba al final: si subió a leer mientras Mon escribe, no la jalamos hacia abajo.
+  const logRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [awayFromEnd, setAwayFromEnd] = useState(false);
+  const onLogScroll = useCallback(() => {
+    const el = logRef.current; if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    stick.current = near; setAwayFromEnd(!near);
+  }, []);
+  const toEnd = useCallback((smooth = true) => { const el = logRef.current; if (!el) return; stick.current = true; setAwayFromEnd(false); el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" }); }, []);
+  // Mensaje nuevo (enviado o recibido): siempre al final.
+  useEffect(() => { toEnd(); }, [p.messages.length, toEnd]);
+  // Mientras escribe: seguir el texto sin animación (en teléfonos la animación por cada palabra se ve a saltos).
+  useEffect(() => { if (stick.current) { const el = logRef.current; if (el) el.scrollTop = el.scrollHeight; } }, [p.streaming]);
+  useEffect(() => { stick.current = true; setAwayFromEnd(false); const el = logRef.current; if (el) el.scrollTop = el.scrollHeight; }, [p.chatId]);
 
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const [judgeQ, setJudgeQ] = useState("");
   const [researchQ, setResearchQ] = useState("");
   const [help, setHelp] = useState(false); const [sel, setSel] = useState(0);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4500); return () => clearTimeout(t); }, [toast]);
-  const sugg = useMemo(() => suggest(text, { modelo: allowed }), [text, allowed]);
+  // Monlearns: al escribir @ se sugieren los que tienes encendidos.
+  const learnsHook = useMonlearns(p.signedIn && !p.localMode ? p.uid : null);
+  const at = mentionAt(text);
+  // Mods: comandos con / que añaden (mandan un pedido preparado a la IA) y la barra de estado.
+  const mods = useMods(p.modsUid ?? null);
+  const barOn = mods.active.some(m => m.kind === "barra");
+  const sugg = useMemo(() => {
+    if (at && p.signedIn && !p.localMode) return learnsHook.usable.filter(l => l.handle.startsWith(at.q) || l.name.toLowerCase().includes(at.q)).map(l => ({ insert: `${text.slice(0, at.start)}@${l.handle} `, label: `@${l.handle}`, desc: `${l.name} · ${l.description}` }));
+    const head = /^\/([a-zñ]*)$/i.exec(text)?.[1]?.toLowerCase();
+    const fromMods = head !== undefined ? mods.commands.filter(c => c.name.startsWith(head)).map(c => ({ label: `/${c.name} <texto>`, insert: `/${c.name} `, desc: `${c.desc} (mod: se manda a la IA)` })) : [];
+    const fromExt = head !== undefined && can("extensions") ? ext.commands.filter(c => c.command.startsWith(head)).map(c => ({ label: `/${c.command} <texto>`, insert: `/${c.command} `, desc: `${c.description} (extensión: se manda a la IA)` })) : [];
+    return [...suggest(text, { modelo: allowed }), ...fromMods, ...fromExt];
+  }, [text, allowed, at?.q, at?.start, learnsHook.usable, p.signedIn, p.localMode, mods.commands, ext.commands]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setSel(0), [sugg.length]);
   function download(name: string, content: string, type: string) {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -152,6 +252,19 @@ export default function ChatView(p: Props) {
         if (!p.signedIn) { p.onLogin(); return true; }
         setResearchQ(c.arg.trim()); return true;
       }
+      const modCmd = !c.def ? mods.commands.find(x => x.name === c.name) : undefined;
+      if (modCmd) {
+        const lastReply = [...p.messages].reverse().find(m => m.role === "assistant")?.content ?? "";
+        const prompt = expandModCommand(modCmd, c.arg, lastReply);
+        void p.onSend(prompt).then(ok => { if (!ok) setText(value); });
+        return true;
+      }
+      const extCmd = !c.def && can("extensions") ? ext.commands.find(x => x.command === c.name) : undefined;
+      if (extCmd) {
+        if (!c.arg.trim()) throw new Error(`Escribe el texto después de /${extCmd.command}.`);
+        void sys.extensionFill(extCmd.command, c.arg).then(r => p.onSend(r.text)).then(ok => { if (!ok) setText(value); }).catch(e => { setToast({ text: (e as Error).message, bad: true }); setText(value); });
+        return true;
+      }
       if (!c.def) throw new Error(`«/${c.name}» no es un comando. Escribe /ayuda para ver la lista.`);
       if (c.name === "ayuda") { setHelp(true); return true; }
       if (c.name === "learn") { setText("//learn// "); inputRef.current?.focus(); return true; }
@@ -162,7 +275,7 @@ export default function ChatView(p: Props) {
       }
       if (c.name === "exportar") {
         if (!p.messages.length) throw new Error("No hay mensajes para exportar.");
-        const md = p.messages.map(m => `### ${m.role === "user" ? "Tú" : m.human ? "Equipo Mon" : `Mon IA${m.monModel ? ` (${m.monModel})` : ""}`}\n\n${m.content}`).join("\n\n---\n\n");
+        const md = p.messages.map(m => `### ${m.role === "user" ? "Tú" : m.human ? "Equipo Mon" : "Mon IA"}\n\n${m.content}`).join("\n\n---\n\n");
         download(`mon-ia-conversacion-${new Date().toISOString().slice(0, 10)}.md`, `# Conversación con Mon IA\n\n${md}\n`, "text/markdown"); setToast({ text: "Conversación descargada." }); return true;
       }
       const msg = p.onCommand(c.name, c.arg);
@@ -197,6 +310,21 @@ export default function ChatView(p: Props) {
   // Mensaje del usuario sin respuesta (p. ej. tras devolver el chat a la IA): se puede pedir la respuesta.
   const unanswered = !p.humanActive && !p.sending && last?.role === "user" ? last.id : null;
   const empty = p.messages.length === 0 && !p.streaming;
+  const bgWorking = !p.sending && !p.localMode && isWorking(p.working) ? p.working! : null;
+  function pickTool(id: ToolId) {
+    const needLogin = () => { if (!p.signedIn) { p.onLogin(); return true; } return false; };
+    if (id === "image") { if (needLogin()) return; if (text.trim().length >= 3) void createImage(); else p.onOpenTab?.("pics"); return; }
+    if (id === "artifact") { setText(t => t || "Crea una app de un solo archivo que "); setTimeout(() => inputRef.current?.focus(), 0); return; }
+    if (id === "sources") { if (needLogin()) return; p.setSourcesOn?.(!p.sourcesOn); setToast({ text: p.sourcesOn ? "Búsqueda con fuentes apagada." : "Tu próximo mensaje buscará en la web y citará sus fuentes." }); return; }
+    if (id === "browser") { if (needLogin()) return; setBrowseNext(!browser.next); setToast({ text: browser.next ? "Navegador apagado para tu próximo mensaje." : "Tu próximo mensaje usará el navegador de Mon: abrirá páginas y te contará lo que vio." }); return; }
+    if (id === "temporary") { if (needLogin()) return; p.setTempOn?.(!p.tempOn); setToast({ text: p.tempOn ? "Chat temporal apagado: tus próximas conversaciones se guardan." : "Chat temporal: no se guarda en tu historial ni en tu memoria, y se borra al salir." }); return; }
+    if (id === "research") { setText("/investigar "); setTimeout(() => inputRef.current?.focus(), 0); return; }
+    if (id === "judge") { setText("/judge "); setTimeout(() => inputRef.current?.focus(), 0); return; }
+    const tabs: Partial<Record<ToolId, string>> = { flow: "flow", graph: "flow", spaces: "spaces", pulse: "pulse", lab: "lab", code: "code", store: "store" };
+    if (id === "graph") localStorage.setItem("mon-flow-view", "graph");
+    if (id === "flow") localStorage.setItem("mon-flow-view", "flows");
+    const t = tabs[id]; if (t) p.onOpenTab?.(t);
+  }
 
   const composer = p.canChat ? <div className={`composer${image ? " has-image" : ""}`}>
       {image && <div className="attach-preview">{image.startsWith("data:image/") ? <img src={image} alt="Imagen para enviar"/> : <span className="attach-file">{image.startsWith("data:audio/") ? "🎵" : image.startsWith("data:video/") ? "🎬" : "📄"} {mediaName || "Archivo"}</span>}<button className="ghost small" onClick={() => { setImage(""); setMediaName(""); }} aria-label="Quitar archivo"><X size={14}/></button></div>}
@@ -207,35 +335,65 @@ export default function ChatView(p: Props) {
           if (sugg.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setSel(i => (i + (e.key === "ArrowDown" ? 1 : sugg.length - 1)) % sugg.length); return; }
           if (sugg.length && (e.key === "Tab" || (e.key === "Enter" && !parseCommand(text)?.def))) { e.preventDefault(); setText(sugg[sel].insert); return; }
           if (e.key === "Escape" && help) setHelp(false);
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+          if (enterSends(e)) { e.preventDefault(); void submit(); }
         }}/>
       {sugg.length > 0 && <div className="cmd-pop" role="listbox" aria-label="Comandos">{sugg.slice(0, 8).map((s, i) =>
         <button key={s.insert} role="option" aria-selected={i === sel} className={i === sel ? "on" : ""} onMouseDown={e => { e.preventDefault(); setText(s.insert); inputRef.current?.focus(); }}>
           <code>{s.label}</code><span>{s.desc}</span></button>)}
-        <small className="cmd-hint">↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA</small></div>}
+        <small className="cmd-hint">{at ? "↑↓ elegir · Tab o Enter para usar este Monlearn en la conversación" : "↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA"}</small></div>}
+      {barOn && (() => { const n = countText(text); return <div className={`mod-bar${text ? "" : " empty"}`} aria-live="off"><span>{n.words} palabra{n.words === 1 ? "" : "s"}</span><span>{n.chars} caracteres</span><span>{p.localMode ? (p.localLabel ?? "Modelo local") : p.model}</span><span>{new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span></div>; })()}
       <div className="composer-bar">
-        {!p.localMode && <button className="tool" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
-        {!p.localMode && <button className="tool" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
+        <div className="cb-left">
+        {!p.localMode && <AddMenu disabled={p.sending || p.humanActive} items={[
+          { icon: <Camera size={17}/>, label: "Foto a respuesta", desc: "Toma una foto y Mon IA la responde", run: () => camRef.current?.click() },
+          { icon: <ImagePlus size={17}/>, label: "Adjuntar archivo", desc: "Imagen, PDF, audio, Excel o CSV", run: () => fileRef.current?.click() },
+          { icon: <WandSparkles size={17}/>, label: "Crear imagen con Mon Pics", desc: p.signedIn ? (text.trim().length >= 3 ? "Usa lo que escribiste" : "Escribe primero qué imagen quieres") : "Inicia sesión para crear imágenes", run: () => { if (!p.signedIn) p.onLogin(); else if (text.trim().length >= 3) void createImage(); else inputRef.current?.focus(); }, off: generatingImage }
+        ]}/>}
+        {!p.localMode && <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={e => { void photoAnswer(e.target.files?.[0]); e.target.value = ""; }}/>}
+        {!p.localMode && <button className="tool desk-only" onClick={() => camRef.current?.click()} disabled={p.sending || p.humanActive} aria-label="Foto a respuesta: toma una foto y Mon IA la responde" title="Foto a respuesta"><Camera size={18}/></button>}
+        {!p.localMode && <button className="tool desk-only" onClick={() => fileRef.current?.click()} disabled={p.sending} aria-label="Adjuntar imagen o archivo (Excel, CSV)" title="Adjuntar imagen"><ImagePlus size={18}/></button>}
+        {!p.localMode && <button className="tool desk-only" onClick={() => void createImage()} disabled={!p.signedIn || p.sending || p.humanActive || generatingImage || text.trim().length < 3} aria-label="Crear imagen con Mon Pics" title={p.signedIn ? "Crear imagen con Mon Pics usando el texto escrito" : "Inicia sesión para crear imágenes"}><WandSparkles size={18}/></button>}
+        {!p.localMode && <WorkModeMenu value={p.workMode} onChange={p.setWorkMode}/>}
+        {!p.localMode && p.projectContext && p.signedIn && <button className="tool project-memory-trigger" onClick={() => setProjectMemoryOpen(true)} aria-label={`Memoria del proyecto ${p.projectContext.name}`} title={`Memoria de ${p.projectContext.name}`}><Brain size={17}/></button>}
+        {!p.localMode && can("multiverse") && <ToolsMenu sourcesOn={!!p.sourcesOn} browseOn={browser.next} tempOn={!!p.tempOn} canTemp={!!p.setTempOn && !p.agent} extensions={can("extensions") ? ext.mine : []}
+          available={{ artifact: can("artifacts"), sources: can("sources"), browser: p.signedIn && !p.guest, flow: can("flow"), graph: can("graph"), spaces: can("spaces"), pulse: can("pulse"), lab: can("openLab"), store: can("extensions") }}
+          onPick={pickTool} onExtension={e => { if (e.kind === "panel") setPanelExt(e); else { setText(`/${e.command} `); setTimeout(() => inputRef.current?.focus(), 0); } }}/>}
+        {p.tempOn && !p.localMode && <span className="sources-on temp-on" title="No se guarda en tu historial ni en tu memoria; se borra al salir"><EyeOff size={11}/> Temporal <button className="ghost small" onClick={() => p.setTempOn?.(false)} aria-label="Salir del chat temporal"><X size={11}/></button></span>}
+        {p.sourcesOn && !p.localMode && <span className="sources-on" title="Tu próximo mensaje buscará en la web con fuentes">Con fuentes <button className="ghost small" onClick={() => p.setSourcesOn?.(false)} aria-label="Quitar búsqueda con fuentes"><X size={11}/></button></span>}
+        {browser.next && !p.localMode && <span className="sources-on" title="Tu próximo mensaje usará el navegador de Mon">Con navegador <button className="ghost small" onClick={() => setBrowseNext(false)} aria-label="Quitar el navegador"><X size={11}/></button></span>}
         {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         {!p.localMode && <EffortMenu effort={p.effort} allowed={allowedEfforts} onPick={e => { if (allowedEfforts.includes(e)) p.setEffort(e); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
-        <span className="spacer"/>
+        </div>
+        <div className="cb-right">
         {!p.localMode && p.signedIn && <UsageOrb usage={p.usage} imageUsage={p.imageUsage} onClick={p.onOpenUsage} compact/>}
         {generatingImage ? <span className="tiny muted">Mon Pics…</span> : null}
         {!p.sending && <VoiceButton value={text} onChange={setText}/>}
-        {p.sending ? <button className="send" onClick={p.onStop} aria-label="Detener"><Square size={15}/></button>
+        {!p.sending && p.onVoice && !text.trim() && <button className="tool voice-mode-btn" onClick={p.onVoice} aria-label="Modo voz: hablar con Mon IA" title="Modo voz: hablar con Mon IA"><AudioLines size={18}/></button>}
+        {p.sending || bgWorking ? <button className="send" onClick={() => { if (p.sending) p.onStop(); else p.onStopBackground?.(); }} aria-label="Detener"><Square size={15}/></button>
           : <button className="send" onClick={() => void submit()} disabled={(!text.trim() && !image) || (!p.localMode && p.usage?.level === "out")} aria-label="Enviar"><ArrowUp size={18}/></button>}
+        </div>
       </div>
     </div> : <div className="composer locked"><Lock size={16}/> El servicio no está disponible en este momento.</div>;
 
   const agentBar = p.agent ? <div className="agent-bar"><span>{isDuet ? <Mascot kind="duet" size={18} still/> : p.agent.emoji} Hablando con <b>{p.agent.name}</b>{p.duetChannel ? <> en <b>#{p.duetChannel}</b></> : null}</span>
     <button className="ghost small" onClick={p.onClearAgent} title="Volver a Mon IA normal"><X size={13}/> Salir</button></div> : null;
-  const notices = <>{agentBar}
+  const activeLearns = (p.chatLearns ?? []).map(id => learnsHook.all.find(l => l.id === id)).filter((l): l is NonNullable<typeof l> => !!l);
+  const learnsBar = activeLearns.length && p.chatId ? <div className="learns-bar"><AtSign size={13}/> {activeLearns.map(l => <span key={l.id} className="learn-chip" title={l.description}>@{l.handle}
+    <button className="ghost small" aria-label={`Quitar @${l.handle} de esta conversación`} onClick={() => void call.chatEdit(p.chatId!, "learns", { learns: activeLearns.filter(x => x.id !== l.id).map(x => x.id) }).catch(() => setToast({ text: "No se pudo quitar ahora.", bad: true }))}><X size={11}/></button></span>)}</div> : null;
+  const notices = <>{agentBar}{learnsBar}
+    {projectMemoryOpen && p.projectContext && p.signedIn && <ProjectMemoryPanel projectId={p.projectContext.id} projectName={p.projectContext.name} onClose={() => setProjectMemoryOpen(false)}/> }
     {researchQ && <ResearchPanel question={researchQ} onClose={() => setResearchQ("")}/>}
     {judgeQ && <JudgePanel question={judgeQ} model={p.model} onClose={() => setJudgeQ("")}/>}
     {p.humanActive && <div className="notice human-notice" role="status"><span><UserRound size={14}/> Una persona del equipo de Mon IA está atendiendo esta conversación. Cuando termine, Mon IA seguirá respondiendo.</span></div>}
     <ErrorCard error={p.error} onClose={p.clearError} onLogin={p.onLogin} onPlans={p.onUpgrade}
       support={p.uid && !p.localMode ? { area: p.agent?.id === "monDuet" ? "duet" : "chat", chatId: p.chatId ?? undefined } : undefined}
-      onRetry={() => { p.clearError(); if (unanswered) p.onRegenerate(); else void submit(); }}/>
+      onRetry={() => {
+        p.clearError();
+        // Si tu mensaje ya quedó en la conversación, se pide otra vez la respuesta (antes se volvía a mandar y salía repetido).
+        const lastUser = [...p.messages].reverse().find(m => m.role === "user");
+        const same = !!lastUser && !!text.trim() && lastUser.content.trim() === text.trim();
+        if (unanswered || same) { if (same) { setText(""); setImage(""); } p.onRegenerate(); } else void submit();
+      }}/>
     <ErrorCard error={imgErr} onClose={() => setImgErr("")} compact support={p.uid ? { area: "pics", chatId: p.chatId ?? undefined } : undefined}/>
     {toast && <div className={`cmd-toast${toast.bad ? " bad" : ""}`} role="status" onClick={() => setToast(null)}>{toast.text}</div>}
     {help && <div className="cmd-help" role="dialog" aria-label="Comandos disponibles">
@@ -244,6 +402,9 @@ export default function ChatView(p: Props) {
       {(["Chat", "Ajustes", "Ir a", "Ayuda"] as const).map(g => <div key={g}><div className="model-group-title">{g}</div>
         {COMMANDS.filter(c => c.group === g).map(c => <button key={c.name} className="cmd-row" onClick={() => { setHelp(false); setText(`/${c.name}${c.args || c.argHint ? " " : ""}`); inputRef.current?.focus(); }}>
           <code>/{c.name}{c.args ? ` ${c.args.join("|")}` : c.argHint ? ` <${c.argHint}>` : ""}</code><span>{c.desc}</span></button>)}</div>)}
+      {mods.commands.length > 0 && <div><div className="model-group-title">De tus mods (estos sí se mandan a Mon IA)</div>
+        {mods.commands.map(c => <button key={c.name} className="cmd-row" onClick={() => { setHelp(false); setText(`/${c.name} `); inputRef.current?.focus(); }}>
+          <code>/{c.name} &lt;texto&gt;</code><span>{c.desc}</span></button>)}</div>}
     </div>}
     {p.usage && p.usage.level !== "ok" && !p.usage.unlimited && !p.error && <UsageNotice usage={p.usage} onPlans={p.onUpgrade}/>}
     {p.canChat && p.guest && !p.humanActive && <div className={`guest-line${p.guestLeft === 0 ? " out" : ""}`}><span>{p.guestLeft === 0 ? "Usaste tus 15 mensajes sin cuenta." : `Te quedan ${p.guestLeft ?? 15} mensajes gratis sin cuenta.`}</span>
@@ -269,19 +430,28 @@ export default function ChatView(p: Props) {
   </section>;
 
   return <section className="chat-view">
-    <div className="messages" role="log" aria-live="polite">
+    {p.onHandoff && !p.tempOn && <button className="handoff-chip" onClick={p.onHandoff} title="Abrir esta conversación en otro teléfono o computadora"><Smartphone size={13}/> Seguir en otro dispositivo</button>}
+    <div className="messages" role="log" aria-live="polite" ref={logRef} onScroll={onLogScroll}>
       {p.messages.map(m => <div key={m.id} className={`message ${m.role}`}>
         {m.role === "assistant" && <div className="avatar">{m.human ? <UserRound size={17}/> : <img src="/brand/mon-ia-mark.webp" alt="" width={30} height={30}/>}</div>}
         <div className="msg-col"><div className="bubble">
           {editing?.id === m.id ? <div className="edit-box">
             <textarea value={editing.text} onChange={e => setEditing({ id: m.id, text: e.target.value })} rows={3} autoFocus/>
-            <div className="row"><button className="primary small" onClick={() => { p.onEdit(m.id, editing.text); setEditing(null); }}>Guardar y reenviar</button>
+            <div className="row">{m.role === "user" && <button className="primary small" onClick={() => { p.onEdit(m.id, editing.text); setEditing(null); }}>Guardar y reenviar</button>}
+              {p.onFix && <button className={m.role === "user" ? "secondary small" : "primary small"} disabled={!editing.text.trim()} title="Cambia el texto sin volver a pedir respuesta" onClick={() => { p.onFix!(m.id, editing.text.trim()); setEditing(null); }}>Solo guardar</button>}
               <button className="ghost small" onClick={() => setEditing(null)}>Cancelar</button></div>
-          </div> : m.role === "assistant" ? <>{m.images?.map((src, i) => <img key={`${m.id}-img-${i}`} className="msg-img" src={src} alt={`Imagen de la enciclopedia ${i + 1}`} loading="lazy"/>)}{m.generatedPicId && <GeneratedPic uid={p.uid} picId={m.generatedPicId}/>}<Attachments items={m.attachments}/><Markdown text={m.content} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/>{m.kbImages?.filter(k => /^\/api\/knowledgeImage\?id=[A-Za-z0-9_-]+$/.test(k.url)).map(k => <figure key={`${m.id}-${k.url}`} className="kb-figure"><img className="md-image" src={k.url} alt={k.name} loading="lazy"/><figcaption>{k.name}{k.caption ? ` — ${k.caption}` : ""}</figcaption></figure>)}{!m.partial && <FileCards content={m.content} autoOpen={m.id === lastAssistant} title={(p.messages.find(x => x.role === "user")?.content ?? "Mi app").replace(/[`#*_]/g, "").split("\n")[0].slice(0, 40)}
-            actions={{ signedIn: p.signedIn, onLogin: p.onLogin, onOpenInCode: p.onOpenInCode, onPlans: p.onUpgrade }}/>}{m.kind === "learn" && m.proposalId && <LearnCard proposalId={m.proposalId} canDecide={p.isAdmin}/>}</> : <>{m.image && m.image.startsWith("data:image") && <img className="msg-img" src={m.image} alt="Imagen enviada"/>}{m.content && <p className="plain">{m.content}</p>}</>}
-          {m.partial && <small className="warn">La respuesta se cortó. Puedes regenerarla.</small>}
+          </div> : m.role === "assistant" ? <>{m.images?.map((src, i) => <img key={`${m.id}-img-${i}`} className="msg-img" src={src} alt={`Imagen de la enciclopedia ${i + 1}`} loading="lazy"/>)}{m.generatedPicId && <GeneratedPic uid={p.uid} picId={m.generatedPicId}/>}<Attachments items={m.attachments}/><Markdown text={m.content} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/>{m.kbImages?.filter(k => /^\/api\/knowledgeImage\?id=[A-Za-z0-9_-]+$/.test(k.url)).map(k => <figure key={`${m.id}-${k.url}`} className="kb-figure"><img className="md-image" src={k.url} alt={k.name} loading="lazy"/><figcaption>{k.name}{k.caption ? ` — ${k.caption}` : ""}</figcaption></figure>)}{!m.partial && <FileCards content={m.content} autoOpen={m.id === lastAssistant && !p.lite} title={(p.messages.find(x => x.role === "user")?.content ?? "Mi app").replace(/[`#*_]/g, "").split("\n")[0].slice(0, 40)}
+            actions={{ signedIn: p.signedIn, onLogin: p.onLogin, onOpenInCode: p.onOpenInCode, onPlans: p.onUpgrade }}
+            edit={p.chatId && can("artifacts") && !p.sending ? { chatId: p.chatId, messageId: m.id, versions: m.artifactVersions ?? [], onAsk: t => void p.onSend(t) } : undefined}/>}{m.kind === "learn" && m.proposalId && <LearnCard proposalId={m.proposalId} canDecide={p.isAdmin}/>}</> : <>{m.image && m.image.startsWith("data:image") && <img className="msg-img" src={m.image} alt="Imagen enviada"/>}{m.content && <p className="plain">{m.content}</p>}</>}
+          {m.partial && <div className="cut-note"><small className="warn">La respuesta se cortó aquí. Lo que alcanzó a escribir quedó guardado.</small>
+            {m.id === lastAssistant && p.onContinue && !p.sending && <button className="secondary small" onClick={p.onContinue}><Play size={13}/> Continuar</button>}</div>}
           </div>
           {m.role === "assistant" && m.duetChanges && <DuetChanges c={m.duetChanges}/>}
+          {m.role === "assistant" && m.memoryChanges && <MemoryChip changes={m.memoryChanges} onUndo={async id => { await sys.memory("delete", { id }); }}/>}
+          {m.role === "assistant" && m.routinesAdded?.length ? <RoutinesChip items={m.routinesAdded}/> : null}
+          {m.role === "assistant" && isDuet && m.minimonJobs?.length ? <MinimonJobsChip uid={p.uid} items={m.minimonJobs}/> : null}
+          {m.role === "assistant" && m.sources?.length ? <SourcesList sources={m.sources}/> : null}
+          {m.role === "assistant" && m.steps?.length ? <StepsTrail steps={m.steps}/> : null}
           {m.role === "assistant" && m.connectorActions?.length && p.chatId ? <ConnectorCards chatId={p.chatId} messageId={m.id} actions={m.connectorActions}/> : null}
           {m.role === "assistant" && isDuet && m.duetProposeChannel && <DuetChannelOffer ch={m.duetProposeChannel} onOpen={p.onOpenDuet}/>}
           {m.role === "assistant" && m.id === lastAssistant && isDuet && !!m.duetNext?.length && !p.sending && !p.humanActive && <div className="chips duet-next">{m.duetNext.map(s =>
@@ -291,22 +461,29 @@ export default function ChatView(p: Props) {
           {editing?.id !== m.id && <div className="msg-actions">
             <button className="ghost small" title="Copiar" aria-label="Copiar" onClick={() => { void navigator.clipboard.writeText(m.content); setCopied(m.id); setTimeout(() => setCopied(""), 1200); }}>
               {copied === m.id ? <Check size={14}/> : <Copy size={14}/>}</button>
-            {m.role === "user" && !p.sending && !p.humanActive && <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={14}/></button>}
+            {(m.role === "user" || (p.onFix && !m.human && !m.partial && m.kind !== "learn")) && !p.sending && !p.humanActive && <button className="ghost small" title="Editar" aria-label="Editar" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={14}/></button>}
+            {m.edited && <span className="via">editado</span>}
+            {m.role === "assistant" && m.learns?.length ? <span className="via learn-tag" >{m.learns.map(l => `@${l}`).join(" ")}</span> : null}
             {(m.id === lastAssistant && !m.human || m.id === unanswered) && !p.sending && !p.humanActive && <button className="ghost small" title={m.id === unanswered ? "Obtener respuesta" : "Regenerar"} aria-label="Regenerar" onClick={p.onRegenerate}><RefreshCw size={14}/></button>}
             {m.human && <span className="via human-tag" title="Este mensaje lo escribió una persona del equipo de Mon IA, no la IA">👤 Equipo Mon</span>}
+            {m.role === "assistant" && !m.human && m.content.length > 20 && <button className={`ghost small${speaking === m.id ? " on" : ""}`} title={speaking === m.id ? "Detener lectura" : "Leer en voz alta"} aria-label="Leer en voz alta" onClick={() => speak(m)}>{speaking === m.id ? <Square size={14}/> : <Volume2 size={14}/>}</button>}
+            {m.role === "assistant" && !m.human && m.content.length > 20 && <button className="ghost small" title="Compartir" aria-label="Compartir" onClick={() => void share(m)}><Share2 size={14}/></button>}
+            {m.role === "assistant" && !m.human && p.signedIn && !p.localMode && m.content.length > 20 && <button className="ghost small" title="Guardar en mi memoria" aria-label="Guardar en mi memoria" onClick={() => void keep(m)}><BookmarkPlus size={14}/></button>}
             {m.role === "assistant" && p.signedIn && !p.sending && m.content.length > 80 && <ToTasks text={m.content}/>}
             {m.role === "assistant" && m.content.length > 40 && <ExportMenu content={m.content} title={(p.messages.find(x => x.role === "user")?.content ?? "Respuesta de Mon IA").slice(0, 60)}/>}
-            {m.role === "assistant" && !m.human && m.monModel && <span className="via" title={m.fallbackFrom ? `${m.fallbackFrom} estaba saturado; respondió ${m.monModel} automáticamente.` : undefined}>{m.monModel}{m.fallbackFrom ? ` · respaldo de ${m.fallbackFrom}` : ""}</span>}
+            {m.id === lastAssistant && m.role === "assistant" && !m.human && !m.partial && !m.sources?.length && m.content.length > 120 && !p.sending && !p.localMode && can("sources") && p.setSourcesOn && <button className="via honest" title="Esta respuesta viene de lo que Mon IA sabe, sin búsqueda en la web. Toca para verificarla con fuentes." onClick={verify}><Globe size={11}/> Sin fuentes · verificar</button>}
           </div>}
         </div>
       </div>)}
       {p.sending && <div className="message assistant"><div className="avatar"><img src="/brand/mon-ia-mark.webp" alt="" width={30} height={30}/></div>
         <div className="bubble">{p.streaming ? <Markdown text={isDuet ? hideDuetTags(p.streaming) : p.streaming} onAction={prompt => void p.onSend(prompt)} onGenerateImage={generatingImage || p.sending || p.humanActive || p.localMode ? undefined : prompt => p.onGenerateImage(prompt)}/> : <span className="work-status"><Mascot kind={isDuet ? "duet" : "chat"} size={34} busy/>{p.status || "Analizando solicitud"}…</span>}</div></div>}
+      {bgWorking && <WorkingBubble working={bgWorking} onStop={() => p.onStopBackground?.()}/>}
       {waitingHuman && <div className="message assistant"><div className="avatar"><UserRound size={17}/></div>
         <div className="bubble"><span className="typing"><i/><i/><i/></span></div></div>}
       <div ref={endRef}/>
     </div>
-    <div className="dock">{notices}{composer}
+    {panelExt && <ExtensionPanel ext={panelExt} onClose={() => setPanelExt(null)}/>}
+    <div className="dock">{awayFromEnd && p.messages.length > 0 && <button className="to-end" onClick={() => toEnd()} aria-label="Ir al último mensaje" title="Ir al último mensaje"><ArrowDown size={17}/>{p.sending ? <span>Mon está escribiendo</span> : null}</button>}{notices}{composer}
       <small className="disclaimer">Mon IA puede cometer errores. Verifica la información importante.<span className="hide-sm"> El equipo de Mon IA puede revisar y atender conversaciones.</span></small></div>
   </section>;
 }
@@ -321,10 +498,20 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
     document.addEventListener("mousedown", close); document.addEventListener("keydown", close);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
   }, [open]);
+  // Que la ventana nunca se salga de la pantalla (en el teléfono se cortaba abajo): se ajusta su alto al espacio que hay.
+  const popRef = useRef<HTMLDivElement>(null);
+  const [fitH, setFitH] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!open) { setFitH(null); return; }
+    const el = popRef.current; if (!el) return;
+    const r = el.getBoundingClientRect(); const vh = window.innerHeight;
+    const room = r.bottom > vh - 8 ? vh - 8 - r.top : r.top < 8 ? r.bottom - 8 : null;
+    if (room !== null) setFitH(Math.max(180, Math.floor(room)));
+  }, [open]);
   return <div className="model-menu" ref={ref}>
     <button className="model-btn" onClick={() => setOpen(o => !o)} aria-haspopup="listbox" aria-expanded={open} title="Elegir modelo">
       <span>{model}</span><ChevronDown size={14}/></button>
-    {open && <div className="model-pop" role="listbox" aria-label="Modelos">
+    {open && <div ref={popRef} className="model-pop model-select-pop" role="listbox" aria-label="Modelos" style={fitH ? { maxHeight: fitH } : undefined}>
       {PLANS.map(plan => <div key={plan.id} className="model-group">
         <div className="model-group-title">{plan.id === "free" ? "Gratis" : `Plan ${plan.name}`}</div>
         {plan.models.map(m => {
@@ -335,10 +522,40 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
           </button>;
         })}
       </div>)}
+      <div className="model-group other-models">
+        <div className="model-group-title">Otros Modelos</div>
+        {OTHER_MODELS.map(o => {
+          const ok = allowed.includes(o.id);
+          const planName = PLANS.find(pl => pl.id === o.plan)?.name ?? "";
+          return <button key={o.id} role="option" aria-selected={o.id === model} className={`model-opt${o.id === model ? " on" : ""}${ok ? "" : " locked"}`} onClick={() => { onPick(o.id); setOpen(false); }}>
+            <span className="mo-text"><b>{o.id}</b><small>{o.info}</small></span>
+            {o.id === model ? <Check size={15}/> : !ok ? <span className="mo-lock"><Lock size={12}/> {guest && o.plan === "free" ? "Con cuenta" : planName}</span> : null}
+          </button>;
+        })}
+      </div>
     </div>}
   </div>;
 }
 
+
+/** En el teléfono, la foto, el archivo y Mon Pics van juntos en un botón «+» para que la barra quepa en una línea. */
+function AddMenu({ items, disabled }: { items: { icon: React.ReactNode; label: string; desc: string; run: () => void; off?: boolean }[]; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent | TouchEvent) => { if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("touchstart", close); document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("touchstart", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  return <div className="model-menu add-menu mobile-only" ref={ref}>
+    <button className={`tool add-btn${open ? " on" : ""}`} onClick={() => setOpen(o => !o)} disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label="Agregar foto, archivo o imagen" title="Agregar"><Plus size={19}/></button>
+    {open && <div className="model-pop add-pop" role="menu" aria-label="Agregar">
+      {items.map(it => <button key={it.label} role="menuitem" className="model-opt" disabled={it.off} onClick={() => { setOpen(false); it.run(); }}>
+        <span className="add-ic" aria-hidden>{it.icon}</span><span className="mo-text"><b>{it.label}</b><small>{it.desc}</small></span></button>)}
+    </div>}
+  </div>;
+}
 
 /** Selector de esfuerzo (como en Claude): cuánto piensa la IA antes de responder. */
 function EffortMenu({ effort, allowed, onPick }: { effort: EffortId; allowed: EffortId[]; onPick: (e: EffortId) => void }) {
@@ -377,10 +594,10 @@ const when = (ms: number) => {
 function UsageNotice({ usage, onPlans }: { usage: UsageSummary; onPlans: () => void }) {
   const [hidden, setHidden] = useState(false);
   if (hidden && usage.level !== "out") return null;
-  const monthly = usage.month >= usage.perMonth;
+  const weekly = usage.week >= usage.perWeek;
   const text = usage.level === "out"
-    ? `Usaste todos tus mensajes ${monthly ? "de este mes" : "de hoy"}. Se renuevan ${when(usage.resetAtMs)}.`
-    : `Te ${usage.left === 1 ? "queda 1 mensaje" : `quedan ${usage.left} mensajes`} ${monthly || usage.perMonth - usage.month < usage.perDay - usage.day ? "este mes" : "hoy"}. Se renuevan ${when(usage.resetAtMs)}.`;
+    ? `Usaste todos tus mensajes ${weekly ? "de esta semana" : "de hoy"}. Se renuevan ${when(usage.resetAtMs)}.`
+    : `Te ${usage.left === 1 ? "queda 1 mensaje" : `quedan ${usage.left} mensajes`} ${weekly || usage.perWeek - usage.week < usage.perDay - usage.day ? "esta semana" : "hoy"}. Se renuevan ${when(usage.resetAtMs)}.`;
   return <div className={`usage-notice lvl-${usage.level}`} role="status">
     <span>{text} <span className="muted">Con un plan mayor tienes muchos más.</span></span>
     <button className="linkish" onClick={onPlans}>Ver planes</button>

@@ -53,6 +53,51 @@ export async function refreshCredential(def: ConnectorDef, clientId: string, cli
   return { access: t.access_token, refresh: typeof t.refresh_token === "string" ? t.refresh_token : cred.refresh, expiresAt: Date.now() + Number(t.expires_in ?? 3600) * 1000 };
 }
 
+// ───────── MonBase (la base de datos de juegos de Monecode) ─────────
+/** Dirección fija de MonBase; solo el dueño del servidor la cambia (MONBASE_URL). */
+const monbaseUrl = () => { const u = (process.env.MONBASE_URL ?? "").trim(); return /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(u) ? u : "https://monbase-livid.vercel.app"; };
+async function monbase(key: string | undefined, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  let r: Response;
+  try { r = await fetch(`${monbaseUrl()}/api/monbase`, { method: "POST", headers: { "User-Agent": UA, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, token: key }), signal: AbortSignal.timeout(15_000), redirect: "error" }); }
+  catch { throw new ConnectorError("MonBase no respondió. Inténtalo de nuevo en un momento."); }
+  let j: Record<string, unknown> = {};
+  try { j = obj(await r.json()); } catch { /* sin cuerpo */ }
+  if (r.status === 401) throw new ConnectorError("MonBase rechazó la llave. Crea otra en MonBase y vuelve a conectar.", true);
+  if (!r.ok) throw new ConnectorError(`MonBase: ${s(j.error, 200) || `error ${r.status}`}`);
+  return j;
+}
+/** Proyectos de MonBase de la persona (para que Mon Code use el id correcto). */
+export async function monbaseProjects(key: string | undefined): Promise<{ id: string; name: string; domains: string[] }[]> {
+  return arr((await monbase(key, { action: "apps" })).apps).slice(0, 20).map(a => ({ id: s(a.id, 30), name: s(a.name, 80), domains: arr(a.domains as unknown[]).map(d => s(d, 80)).slice(0, 5) })).filter(a => /^[A-Za-z0-9_-]{1,30}$/.test(a.id));
+}
+const mbJson = (v: unknown, n = 400) => s(JSON.stringify(v ?? null), n);
+const mbDate = (t: unknown) => (Number(t) ? new Date(Number(t)).toISOString().slice(0, 10) : "—");
+
+// ───────── Firebase (configuración web pública del proyecto de la persona) ─────────
+/** Configuración web completa a partir de lo que pegó la persona (lo demás se deduce de esos datos). */
+export function firebaseWebConfig(f: Record<string, string>): Record<string, string> {
+  return { apiKey: f.apiKey, authDomain: `${f.projectId}.firebaseapp.com`, projectId: f.projectId, storageBucket: `${f.projectId}.firebasestorage.app`, messagingSenderId: (f.appId.split(":")[1] ?? ""), appId: f.appId };
+}
+/** Valor de Firestore (REST) a algo legible. */
+function fsValue(v: unknown, depth = 0): unknown {
+  const o = obj(v); if (depth > 4) return "…";
+  if ("stringValue" in o) return o.stringValue; if ("integerValue" in o) return Number(o.integerValue); if ("doubleValue" in o) return o.doubleValue;
+  if ("booleanValue" in o) return o.booleanValue; if ("nullValue" in o) return null; if ("timestampValue" in o) return o.timestampValue;
+  if ("referenceValue" in o) return s(o.referenceValue, 200).split("/documents/")[1] ?? o.referenceValue;
+  if ("geoPointValue" in o) return o.geoPointValue;
+  if ("arrayValue" in o) return arr(obj(o.arrayValue).values).map(x => fsValue(x, depth + 1));
+  if ("mapValue" in o) return Object.fromEntries(Object.entries(obj(obj(o.mapValue).fields)).map(([k, x]) => [k, fsValue(x, depth + 1)]));
+  return null;
+}
+async function firestoreGet(f: Record<string, string>, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  let r: Response;
+  try { r = await fetch(`https://firestore.googleapis.com/v1/projects/${enc(f.projectId)}/databases/(default)/documents/${path}${path.includes("?") ? "&" : "?"}key=${enc(f.apiKey)}`, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(15_000), redirect: "error" }); }
+  catch { throw new ConnectorError("Firebase no respondió. Inténtalo de nuevo en un momento."); }
+  let body: Record<string, unknown> = {}; try { body = obj(await r.json()); } catch { /* sin cuerpo */ }
+  return { status: r.status, body };
+}
+const fsError = (body: Record<string, unknown>) => s(obj(body.error).message, 300);
+
 /** Comprueba la conexión y devuelve un nombre para mostrar (correo, usuario…). */
 export async function whoami(def: ConnectorDef, c: Credential): Promise<string> {
   const f = c.fields ?? {};
@@ -63,6 +108,15 @@ export async function whoami(def: ConnectorDef, c: Credential): Promise<string> 
     case "spotify": return s(obj(await http("https://api.spotify.com/v1/me", { headers: bearer(c.access) })).display_name, 120);
     case "github": return s(obj(await http("https://api.github.com/user", { headers: { ...bearer(f.token), "X-GitHub-Api-Version": "2022-11-28" } })).login, 80);
     case "moncom": return await moncom(() => whoamiMoncom(f.token ?? ""));
+    case "monbase": { const n = arr((await monbase(f.key, { action: "apps" })).apps).length; return `MonBase (${n} ${n === 1 ? "proyecto" : "proyectos"})`; }
+    case "firebase": {
+      // Comprueba que la apiKey sea de ese proyecto: una lectura cualquiera responde 404/403 si todo está bien.
+      const r = await firestoreGet(f, "mon_ia_check/conexion");
+      const m = fsError(r.body);
+      if (/api key not valid|API_KEY_INVALID/i.test(m)) throw new ConnectorError("Firebase dice que esa apiKey no es válida. Cópiala otra vez desde la consola.", true);
+      if (r.status === 404 && /project|database/i.test(m) && !/document/i.test(m)) throw new ConnectorError(`Firebase no encontró el proyecto «${f.projectId}» o no tiene Firestore activado. Revisa el projectId (en la consola: Firestore Database → Crear base de datos).`);
+      return `Firebase · ${f.projectId}`;
+    }
     case "gitlab": return s(obj(await http("https://gitlab.com/api/v4/user", { headers: { "PRIVATE-TOKEN": f.token } })).username, 80);
     case "linear": return s(obj(obj(obj(await http("https://api.linear.app/graphql", { headers: { Authorization: f.token }, body: JSON.stringify({ query: "{ viewer { name email } }" }) })).data).viewer).email, 120);
     case "figma": return s(obj(await http("https://api.figma.com/v1/me", { headers: { "X-Figma-Token": f.token } })).email, 120);
@@ -167,6 +221,63 @@ export async function runAction(def: ConnectorDef, actionId: string, p: Record<s
     case "moncom.publish": {
       const r = await moncom(() => publishFiles(f.token ?? "", (p.project ?? "").toLowerCase(), { "index.html": p.html ?? "" }, { message: "Publicado desde el chat de Mon IA" }));
       return `Publicado en Moncom: ${r.projectUrl} (despliegue ${r.id}).`;
+    }
+    case "monbase.projects": {
+      const v = arr((await monbase(f.key, { action: "apps" })).apps);
+      return v.length ? clip(v.map(a => `• ${s(a.name, 80)} (id: ${s(a.id, 30)}) — dominios: ${arr(a.domains as unknown[]).map(d => s(d, 80)).join(", ") || "ninguno"} — creado ${mbDate(a.created)}`).join("\n")) : "Todavía no tienes proyectos en MonBase.";
+    }
+    case "monbase.stats": {
+      const r = await monbase(f.key, { action: "adminStats", app: p.app });
+      const cols = Object.entries(obj(r.collections)).map(([k, n]) => `${s(k, 60)} (${Number(n)})`).join(", ");
+      return `Proyecto ${p.app}: ${Number(r.users) || 0} jugadores, ${Number(r.docs) || 0} documentos, ${Number(r.files) || 0} archivos.\nColecciones: ${cols || "ninguna"}.\nRankings: ${arr(r.boards).map(b => s(b, 60)).join(", ") || "ninguno"}.`;
+    }
+    case "monbase.docs": {
+      const r = await monbase(f.key, { action: "adminDocs", app: p.app, collection: p.collection, query: { limit: 20, orderBy: [["updated", "desc"]] } });
+      const v = arr(r.docs);
+      return v.length ? clip(`${v.map(d => `• ${s(d.id, 60)} — ${mbJson(d.data)} (cambiado ${mbDate(d.updated)})`).join("\n")}${r.more ? "\n(hay más documentos)" : ""}`) : `La colección «${p.collection}» está vacía.`;
+    }
+    case "monbase.doc": {
+      const d = arr((await monbase(f.key, { action: "adminDocs", app: p.app, collection: p.collection, query: { where: [["id", "==", p.id]], limit: 1 } })).docs)[0];
+      return d ? clip(`Documento «${s(d.id, 60)}» en ${p.app} / ${p.collection} (creado ${mbDate(d.created)}, cambiado ${mbDate(d.updated)}):\n${s(JSON.stringify(d.data ?? null, null, 1), 5000)}`) : `No hay un documento «${p.id}» en ${p.app} / ${p.collection}.`;
+    }
+    case "monbase.delete_doc": {
+      if (!p.id) throw new ConnectorError("Falta el id del documento.");
+      await monbase(f.key, { action: "adminDeleteDoc", app: p.app, collection: p.collection, id: p.id });
+      return `Documento «${p.id}» borrado de ${p.app} / ${p.collection}.`;
+    }
+    case "monbase.create_project": {
+      const id = p.id.trim().toLowerCase();
+      if (!/^[a-z0-9-]{3,30}$/.test(id)) throw new ConnectorError("El nombre corto debe tener de 3 a 30 letras minúsculas, números o guiones.");
+      await monbase(f.key, { action: "createApp", app: id, name: p.name || id, domains: p.domain ? [p.domain] : [] });
+      return `Proyecto «${p.name || id}» (id: ${id}) creado en MonBase. Ábrelo en MonBase → «Cómo usarlo» para conectarlo a tu juego.`;
+    }
+    case "monbase.users": {
+      const v = arr((await monbase(f.key, { action: "adminUsers", app: p.app, search: p.search ?? "", limit: 25 })).users);
+      return v.length ? clip(v.map(u => `• ${s(u.name, 60)}${u.email ? ` <${s(u.email, 100)}>` : ""} — ${s(u.provider, 20)} — visto ${mbDate(u.lastSeen)}${u.banned ? " (bloqueado)" : ""}`).join("\n")) : "No hay jugadores que coincidan.";
+    }
+    case "monbase.top": {
+      const v = arr((await monbase(f.key, { action: "adminTop", app: p.app, board: p.board, limit: 20 })).top);
+      return v.length ? clip(v.map(x => `${Number(x.rank)}. ${s(x.name, 60)} — ${Number(x.score)}`).join("\n")) : `El ranking «${p.board}» está vacío.`;
+    }
+    case "monbase.set_doc": {
+      let data: unknown;
+      try { data = JSON.parse(p.data); } catch { throw new ConnectorError("Los datos deben ser un objeto JSON válido."); }
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new ConnectorError("Los datos deben ser un objeto JSON, como {\"nivel\": 3}.");
+      const r = obj((await monbase(f.key, { action: "adminSetDoc", app: p.app, collection: p.collection, id: p.id || undefined, data })).doc);
+      return `Documento «${s(r.id, 60)}» guardado en ${p.app} / ${p.collection}.`;
+    }
+    case "firebase.config": {
+      const c = firebaseWebConfig(f);
+      return `Proyecto de Firebase «${c.projectId}». Configuración web (pública, va en el código de la app):\n${JSON.stringify(c, null, 2)}\nConsola: https://console.firebase.google.com/project/${c.projectId}`;
+    }
+    case "firebase.docs": {
+      const col = p.collection.replace(/^\/+|\/+$/g, "");
+      if (!/^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+\/[A-Za-z0-9_\-]+)*$/.test(col)) throw new ConnectorError("Escribe el nombre de la colección (letras, números, _ o -).");
+      const r = await firestoreGet(f, `${col.split("/").map(enc).join("/")}?pageSize=20`);
+      if (r.status === 403) throw new ConnectorError(`Las reglas de seguridad de Firebase no dejan leer «${col}» sin iniciar sesión, así que Mon IA no puede verla. Es lo normal y es más seguro.`);
+      if (r.status >= 400) throw new ConnectorError(`Firebase: ${fsError(r.body) || `error ${r.status}`}`);
+      const v = arr(r.body.documents);
+      return v.length ? clip(v.map(d => `• ${s(d.name, 300).split("/").pop()} — ${s(JSON.stringify(Object.fromEntries(Object.entries(obj(d.fields)).map(([k, x]) => [k, fsValue(x)]))), 400)}`).join("\n") + (r.body.nextPageToken ? "\n(hay más documentos)" : "")) : `La colección «${col}» está vacía (o no existe).`;
     }
     case "gitlab.projects": {
       const v = arr(await http("https://gitlab.com/api/v4/projects?membership=true&order_by=last_activity_at&per_page=12", { headers: { "PRIVATE-TOKEN": f.token } }));
@@ -328,6 +439,9 @@ export function describeWrite(def: ConnectorDef, actionId: string, p: Record<str
     case "gcalendar.create": return `Crear «${p.title}» el ${p.start.replace("T", " a las ")}${p.end ? ` hasta ${p.end.split("T")[1] ?? p.end}` : ""}`;
     case "moncom.publish": return `Publicar en Moncom el proyecto «${p.project}» (index.html de ${Math.max(1, Math.round((p.html ?? "").length / 1024))} KB): quedará en moncom-lake.vercel.app/s/${p.project}/`;
     case "github.create_issue": return `Abrir en ${p.repo} el issue «${p.title}»`;
+    case "monbase.delete_doc": return `Borrar de MonBase ${p.app} / ${p.collection} el documento «${p.id}»`;
+    case "monbase.create_project": return `Crear en MonBase el proyecto «${p.name || p.id}» (id: ${p.id})${p.domain ? ` para ${p.domain}` : ""}`;
+    case "monbase.set_doc": return `Guardar en MonBase ${p.app} / ${p.collection}${p.id ? ` el documento «${p.id}»` : " un documento nuevo"}: ${p.data.slice(0, 300)}`;
     case "todoist.add": return `Agregar la tarea «${p.content}»${p.due ? ` para ${p.due}` : ""}`;
     case "discord.post": case "slack.post": case "telegram.send": return `Publicar: «${p.text.slice(0, 300)}»`;
     default: return Object.entries(p).map(([k, v]) => `${k}: ${v.slice(0, 120)}`).join(" · ");

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configurar Mon Chrome</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="options-page">
+  <main class="panel">
+    <div class="brand"><span class="brand-mark">M</span><div><h1>Mon Chrome</h1><p>Conecta la extensión con tu Mon IA.</p></div></div>
+    <label for="app-origin">Dirección exacta de Mon IA</label>
+    <input id="app-origin" type="url" placeholder="https://tu-proyecto.vercel.app" autocomplete="url" spellcheck="false">
+    <p class="hint">Pega la dirección que utilizas para abrir Mon IA. Se guardará solo en esta extensión. No escribas una URL de una página que quieras controlar.</p>
+    <button id="save" class="primary">Guardar dirección</button>
+    <p id="message" class="message" role="status"></p>
+    <section class="notice">
+      <strong>Privacidad y permisos</strong>
+      <p>Chrome solicitará permiso para leer y cambiar páginas web. Mon Chrome necesita ese acceso para observar y realizar acciones dentro de la pestaña que elijas. La extensión solo acepta órdenes desde la dirección exacta que guardes aquí.</p>
+      <p>La sesión se apaga después de 10 minutos, al cerrar una de las pestañas implicadas o al pulsar <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Y</kbd>.</p>
+    </section>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

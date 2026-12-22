@@ -3,7 +3,7 @@ import { collection, doc, getDoc, limit, onSnapshot, orderBy, query, serverTimes
 import { db } from "../../lib/firebase";
 import { dayKey, minuteKey, pct, useModelMap, useProfiles, useProviders } from "../../lib/adminData";
 import { useNow } from "../../lib/operator";
-import { ALL_MODELS, DEFAULT_PLAN_LIMITS, ORDER, PLANS, type PlanLimits } from "../../lib/plans";
+import { ALL_MODELS, DEFAULT_PLAN_LIMITS, ORDER, PLANS, mergePlanLimits, type PlanLimits } from "../../lib/plans";
 
 interface ModelUsage { key: string; providerId: string; modelId: string; requests: number; tokens: number }
 interface UserRow { id: string; uid: string; messages: number }
@@ -58,13 +58,16 @@ export default function UsageAdmin({ onOpenUserChats }: { onOpenUserChats: (uid:
       {!pairs.size && <p className="muted tiny">Todavía no hay modelos asignados ni consumo registrado.</p>}
       {[...pairs.values()].map(({ providerId, modelId }) => {
         const p = providers.find(x => x.id === providerId); const u = usageOf(providerId, modelId);
-        const modelPause = p?.modelCooldowns?.[modelId.replace(/[^a-zA-Z0-9-]/g, "_").slice(0, 120)] ?? 0;
+        const ck = modelId.replace(/[^a-zA-Z0-9-]/g, "_").slice(0, 120);
+        const modelPause = p?.modelCooldowns?.[ck] ?? 0;
+        const fails = p?.modelFails?.[ck]; const failsN = fails && now - (fails.atMs ?? 0) < 2 * 3600_000 ? fails.n ?? 0 : 0;
         const cooldown = Math.max(p?.cooldownUntilMs ?? 0, modelPause) || null;
         const monNames = ALL_MODELS.filter(m => (routes[m] ?? []).some(r => r.providerId === providerId && r.modelId === modelId));
         return <div key={`${providerId}|${modelId}`} className="search-hit">
           <div><b>{p?.name ?? providerId}</b> · <code>{modelId}</code>
             {p && !p.enabled && <span className="badge bad">inactivo</span>}{p?.status === "disabled_billing" && <span className="badge bad">bloqueado por cobro</span>}
-            {cooldown && cooldown > now ? <span className="badge bad" title="Estaba saturado: mientras tanto responde su respaldo.">en pausa hasta {new Date(cooldown).toLocaleTimeString("es-GT", { timeStyle: "medium" })}</span> : null}</div>
+            {cooldown && cooldown > now ? <span className="badge bad" title="Estaba saturado: mientras tanto responde su respaldo.">en pausa hasta {new Date(cooldown).toLocaleTimeString("es-GT", { timeStyle: "medium" })}</span> : null}
+            {failsN >= 2 && <span className="badge bad" title="Falló varias veces seguidas sin responder bien: cada vez se pausa más tiempo (hasta 6 horas) para no hacer esperar a la gente. Vuelve solo cuando responda bien.">falló {failsN} veces seguidas</span>}</div>
           <div className="muted tiny">{monNames.length ? `Usado por: ${monNames.join(", ")}` : "No asignado a ningún Mon-*"}</div>
           <div className="row">
             <Meter label="Solicitudes hoy" used={u?.requests ?? 0} max={p?.limits.rpd}/>
@@ -95,10 +98,10 @@ function PlanLimitsEditor() {
     if (!db) return;
     void getDoc(doc(db, "config", "planLimits")).then(s => {
       const over = (s.data() ?? {}) as Record<string, Partial<PlanLimits>>;
-      setLimits(Object.fromEntries(ORDER.map(p => [p, { ...DEFAULT_PLAN_LIMITS[p], ...(over[p] ?? {}) }])));
+      setLimits(Object.fromEntries(ORDER.map(p => [p, mergePlanLimits(DEFAULT_PLAN_LIMITS[p], over[p])])));
     }).catch(() => undefined);
   }, []);
-  const fields: [Exclude<keyof PlanLimits, "unlimitedMessages">, string][] = [["messagesPerDay", "Mensajes/día"], ["messagesPerMonth", "Mensajes/mes"], ["maxInputChars", "Caracteres por mensaje"], ["maxOutputTokens", "Tokens por respuesta"], ["imagesPerDay", "Imágenes/día (Mon Pics)"]];
+  const fields: [Exclude<keyof PlanLimits, "unlimitedMessages">, string][] = [["messagesPerDay", "Mensajes/día"], ["messagesPerWeek", "Mensajes/semana"], ["maxInputChars", "Caracteres por mensaje"], ["maxOutputTokens", "Tokens por respuesta"], ["imagesPerDay", "Imágenes/día (Mon Pics)"]];
   async function save() {
     if (!db) return;
     try { await setDoc(doc(db, "config", "planLimits"), { ...limits, updatedAt: serverTimestamp() }); setMsg("Límites guardados. Se aplican en el siguiente mensaje."); }
@@ -110,7 +113,7 @@ function PlanLimitsEditor() {
       <label className="check" style={{ margin: 0 }}><input type="checkbox" checked={limits[p].unlimitedMessages === true}
         onChange={e => setLimits(o => ({ ...o, [p]: { ...o[p], unlimitedMessages: e.target.checked } }))}/> Mensajes ilimitados</label></div><div className="grid3">
       {fields.map(([k, l]) => <label className="field" key={k}>{l}<input type="number" min={1} value={limits[p][k]}
-        disabled={limits[p].unlimitedMessages === true && (k === "messagesPerDay" || k === "messagesPerMonth")}
+        disabled={limits[p].unlimitedMessages === true && (k === "messagesPerDay" || k === "messagesPerWeek")}
         onChange={e => setLimits(o => ({ ...o, [p]: { ...o[p], [k]: Math.max(1, Number(e.target.value) || 1) } }))}/></label>)}
     </div></div>)}
     <div className="row"><button className="primary" onClick={() => void save()}>Guardar límites</button></div>

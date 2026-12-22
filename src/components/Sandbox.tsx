@@ -3,7 +3,7 @@ import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { FlaskConical, LogIn, MessageSquare, Plus, Save, Trash2, X } from "lucide-react";
 import { db } from "../lib/firebase";
 import { call, describeError } from "../lib/api";
-import { EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan } from "../lib/plans";
+import { ALL_MODELS, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan } from "../lib/plans";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
 
@@ -26,7 +26,7 @@ export default function Sandbox({ uid, plan, onLogin, onUse }: { uid: string | n
 }
 
 function Lab({ uid, plan, onUse }: { uid: string; plan: string; onUse: (a: AgentDoc) => void }) {
-  const models = useMemo(() => modelsForPlan(plan), [plan]);
+  const models = useMemo(() => modelsForPlan(plan), [plan, ALL_MODELS.length]);
   const efforts = useMemo(() => effortsForPlan(plan), [plan]);
   const [agents, setAgents] = useState<AgentDoc[]>([]); const [edit, setEdit] = useState<(Omit<AgentDoc, "id"> & { id?: string }) | null>(null);
   const [busy, setBusy] = useState(false); const [error, setError] = useState<unknown>(null); const [msg, setMsg] = useState("");

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Maximize, QrCode, X } from "lucide-react";
 import { qrMatrix, qrSvg } from "../lib/qr";
 import { qrTarget, type Presentation } from "../lib/presentation";
@@ -19,7 +19,13 @@ export function qrPng(value: string, px = 1024): string {
   return c.toDataURL("image/png");
 }
 
-const Logo = ({ src, big }: { src: string; big?: boolean }) => src ? <span className={big ? "pres-logo big" : "pres-logo"}><img src={src} alt="Logo"/></span> : null;
+/** Logo de la presentación; si la imagen no carga, no deja un ícono roto. */
+function Logo({ src, big }: { src: string; big?: boolean }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [src]);
+  if (!src || broken) return null;
+  return <span className={big ? "pres-logo big" : "pres-logo"}><img src={src} alt="Logo" onError={() => setBroken(true)}/></span>;
+}
 const credits = (p: Presentation) => [p.madeBy.trim() && `Elaborado por ${p.madeBy.trim()}`, p.presentedTo.trim() && `Presentado a ${p.presentedTo.trim()}`].filter(Boolean) as string[];
 
 /** Franja arriba de la app con los dos logos y los créditos. */

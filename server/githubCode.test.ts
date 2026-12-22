@@ -1,6 +1,6 @@
 // Mon Code ↔ GitHub con la API de GitHub simulada.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BRANCH_RE, GithubError, commitFiles, createRepo, diffFiles, isTextPath, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
+import { BRANCH_RE, GithubError, blobToContent, commitFiles, createRepo, diffFiles, emptyRepoNamed, isTextPath, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
 
 afterEach(() => vi.unstubAllGlobals());
 type Call = { method: string; path: string; body?: Record<string, unknown>; auth: string };
@@ -46,7 +46,7 @@ describe("abrir y listar", () => {
     expect(await listRepos("tok")).toEqual([expect.objectContaining({ full: "ana/app", private: true, canPush: true })]);
     expect(calls[0].auth).toBe("Bearer tok");
   });
-  it("trae los archivos de texto y deja fuera binarios y enormes", async () => {
+  it("trae los textos y también los binarios pequeños tal cual; deja fuera los enormes", async () => {
     fakeGithub({
       "GET /repos/ana/app": { default_branch: "main", size: 10 },
       "GET /repos/ana/app/commits/main": { sha: "c1" },
@@ -55,11 +55,15 @@ describe("abrir y listar", () => {
         { path: "big.txt", type: "blob", sha: "b3", size: 900_000 }, { path: "src", type: "tree", sha: "t1" }, { path: "raro.txt", type: "blob", sha: "b4", size: 10 }
       ] },
       "GET /repos/ana/app/git/blobs/b1": { content: b64("<h1>Hola</h1>") },
+      "GET /repos/ana/app/git/blobs/b2": { content: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]).toString("base64") },
       "GET /repos/ana/app/git/blobs/b4": { content: Buffer.from([0, 1, 2]).toString("base64") }
     });
     const r = await openRepo("tok", "ana/app");
-    expect(r).toMatchObject({ repo: "ana/app", branch: "main", sha: "c1", files: { "index.html": "<h1>Hola</h1>" } });
-    expect(r.skipped.sort()).toEqual(["big.txt", "img/logo.png", "raro.txt"]);
+    expect(r).toMatchObject({ repo: "ana/app", branch: "main", sha: "c1" });
+    expect(r.files["index.html"]).toBe("<h1>Hola</h1>");
+    expect(r.files["img/logo.png"]).toBe(`data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]).toString("base64")}`);
+    expect(r.files["raro.txt"]).toBe(`data:application/octet-stream;base64,${Buffer.from([0, 1, 2]).toString("base64")}`);
+    expect(r.skipped).toEqual(["big.txt"]);
   });
   it("un repositorio vacío se abre sin archivos", async () => {
     fakeGithub({ "GET /repos/ana/nuevo": { default_branch: "main", size: 0 }, "GET /repos/ana/nuevo/commits/main": new Response("{}", { status: 409 }) });
@@ -83,6 +87,18 @@ describe("guardar (commit)", () => {
     expect(tree.base_tree).toBe("t1");
     expect(tree.tree).toEqual([{ path: "index.html", mode: "100644", type: "blob", content: "<h1>Nuevo</h1>" }, { path: "viejo.js", mode: "100644", type: "blob", sha: null }]);
     expect(calls.find(c => c.method === "PATCH")!.body).toEqual({ sha: "c2", force: false });
+  });
+  it("los binarios se suben con sus bytes originales y los textos con CRLF y acentos intactos", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255]);
+    const calls = fakeGithub({ ...base, "POST /repos/ana/app/git/blobs": { sha: "blob-png" } });
+    await commitFiles("tok", "ana/app", "main", "Imagen", { "img/a.png": `data:image/png;base64,${png.toString("base64")}`, "léeme.txt": "Hola\r\nNiño\r\n" }, [], "c1");
+    expect(calls.find(c => c.path === "/repos/ana/app/git/blobs")!.body).toEqual({ content: png.toString("base64"), encoding: "base64" });
+    const tree = calls.find(c => c.path === "/repos/ana/app/git/trees")!.body!.tree as Record<string, unknown>[];
+    expect(tree).toEqual([{ path: "img/a.png", mode: "100644", type: "blob", sha: "blob-png" }, { path: "léeme.txt", mode: "100644", type: "blob", content: "Hola\r\nNiño\r\n" }]);
+  });
+  it("lee textos en Windows-1252 sin romper los acentos", () => {
+    expect(blobToContent("a.txt", Buffer.from([0x61, 0xf1, 0x6f]))).toBe("año");
+    expect(blobToContent("b.txt", Buffer.from("\uFEFFhola\r\n", "utf8"))).toBe("\uFEFFhola\r\n");
   });
   it("si la rama cambió en GitHub no pisa el trabajo de otro", async () => {
     const calls = fakeGithub(base);
@@ -116,5 +132,43 @@ describe("crear repositorio", () => {
     await expect(createRepo("tok", "mi app", true, "")).rejects.toThrow("Nombre inválido");
     fakeGithub({ "POST /user/repos": new Response(JSON.stringify({ message: "Repository creation failed.", errors: [{ message: "name already exists on this account" }] }), { status: 422 }) });
     await expect(createRepo("tok", "mi-app", true, "")).rejects.toThrow("Ya tienes un repositorio con ese nombre");
+  });
+});
+
+describe("repositorio recién creado (vacío)", () => {
+  const empty = new Response(JSON.stringify({ message: "Git Repository is empty." }), { status: 409 });
+  it("sube el proyecto aunque GitHub diga que el repositorio está vacío (409)", async () => {
+    let created = false;
+    const calls = fakeGithub({
+      "GET /repos/ana/nuevo/git/ref/heads/main": () => created ? { object: { sha: "c1" } } : empty.clone(),
+      "GET /repos/ana/nuevo": { default_branch: "main", size: 0 },
+      "PUT /repos/ana/nuevo/contents/index.html": () => { created = true; return { commit: { sha: "c1" } }; },
+      "GET /repos/ana/nuevo/git/commits/c1": { tree: { sha: "t1" } },
+      "POST /repos/ana/nuevo/git/trees": { sha: "t2" },
+      "POST /repos/ana/nuevo/git/commits": { sha: "c2" },
+      "PATCH /repos/ana/nuevo/git/refs/heads/main": { object: { sha: "c2" } }
+    });
+    const r = await commitFiles("tok", "ana/nuevo", "main", "Primer commit", { "index.html": "<h1>Hola</h1>", "app.js": "1" }, []);
+    expect(r.sha).toBe("c2");
+    expect(calls.find(c => c.method === "PUT")!.body).toMatchObject({ branch: "main", content: b64("<h1>Hola</h1>") });
+  });
+  it("con un solo archivo devuelve el commit inicial", async () => {
+    let created = false;
+    fakeGithub({
+      "GET /repos/ana/uno/git/ref/heads/main": () => created ? { object: { sha: "c9" } } : empty.clone(),
+      "GET /repos/ana/uno": { default_branch: "main", size: 0 },
+      "PUT /repos/ana/uno/contents/index.html": () => { created = true; return {}; }
+    });
+    expect(await commitFiles("tok", "ana/uno", "main", "x", { "index.html": "a" }, [])).toMatchObject({ sha: "c9", branch: "main" });
+  });
+  it("reconoce un repositorio vacío con ese nombre para reutilizarlo", async () => {
+    fakeGithub({ "GET /user": { login: "ana" }, "GET /repos/ana/nuevo": { full_name: "ana/nuevo", default_branch: "main", private: true }, "GET /repos/ana/nuevo/git/ref/heads/main": empty.clone() });
+    expect(await emptyRepoNamed("tok", "nuevo")).toMatchObject({ full: "ana/nuevo", branch: "main" });
+    fakeGithub({ "GET /user": { login: "ana" }, "GET /repos/ana/app": { full_name: "ana/app", default_branch: "main" }, "GET /repos/ana/app/git/ref/heads/main": { object: { sha: "c1" } } });
+    expect(await emptyRepoNamed("tok", "app")).toBeNull();
+  });
+  it("explica el permiso que falta y cita a GitHub", async () => {
+    fakeGithub({ "GET /user/repos": new Response(JSON.stringify({ message: "Resource not accessible by personal access token" }), { status: 403 }) });
+    await expect(listRepos("tok")).rejects.toThrow("Resource not accessible");
   });
 });

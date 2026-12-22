@@ -1,0 +1,27 @@
+/* Actividad y avisos (indicador «Trabajando», campana por tipo, preferencias) */
+.act-pill{max-width:min(260px,38vw)}
+.act-pill .bg-chip-long{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.act-panel{width:min(340px,calc(100vw - 24px))}
+.job-row{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;padding:8px 10px;border-radius:12px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);background:color-mix(in srgb,var(--accent) 6%,transparent);color:var(--text);cursor:pointer;font:inherit}
+.job-row:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.job-row .spin-dot{margin-top:5px}
+.bell-badge.needs{background:#f59e0b;color:#1b1200}
+.bell-item.needs{border-color:color-mix(in srgb,#f59e0b 55%,transparent);background:color-mix(in srgb,#f59e0b 10%,transparent)}
+.bell-item.needs .bell-ic{color:#d97706}
+.bell-item.err .bell-ic{color:#ef4444}
+.needs-section{padding-bottom:2px}
+.notif-prefs{border-bottom:1px solid var(--line)}
+.pref-row{display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer;padding:3px 0}
+.pref-row input{margin-top:3px;flex:none;width:16px;height:16px;accent-color:var(--accent)}
+.pref-row span{display:flex;flex-direction:column;gap:1px;min-width:0}
+.pref-row small{font-size:11.5px}
+.notif-prefs .row.wrap{display:flex;flex-wrap:wrap;align-items:center}
+.notif-prefs button svg{vertical-align:-2px}
+.quiet-note{display:flex;align-items:center;gap:6px;margin:8px 12px 0}
+.toast.cat-needs{border-color:color-mix(in srgb,#f59e0b 65%,var(--line2));background:color-mix(in srgb,#f59e0b 9%,var(--panel))}
+.toast.cat-needs .bell-ic{color:#d97706}
+.toast.cat-error{border-color:color-mix(in srgb,#ef4444 55%,var(--line2))}
+.toast.cat-error .bell-ic{color:#ef4444}
+.toast-cta{font-size:11.5px;font-weight:600;color:#d97706;margin-top:2px}
+/* En el teléfono los paneles de la campana y de «Trabajando» ocupan el ancho de la pantalla (antes se salían por la izquierda). */
+@media (max-width:600px){.act-pill{max-width:none}.bell-wrap .bell-panel{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 56px);width:auto;max-height:calc(100dvh - env(safe-area-inset-top,0px) - 72px)}}

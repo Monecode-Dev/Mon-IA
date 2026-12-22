@@ -1,4 +1,109 @@
-# Estado del proyecto Mon IA (v1.6.11)
+# Estado del proyecto Mon IA (v1.9.11 — candidata con endurecimiento de Mon Chrome)
+
+## Mon Navegador y modos locales con respaldos (dic 2026)
+- ✅ **Mon Navegador**: Mon IA y Mon Code tienen su propio navegador (Chromium sin ventana en `api/browse.ts`, gratis dentro de Vercel). Abre páginas, busca, hace clic, escribe en buscadores y muestra en vivo la dirección, la captura y los pasos en una ventana flotante. Se activa con «Herramientas → Usar el navegador» (el próximo mensaje navega antes de responder y cita las páginas), con `/navegador` o con la brújula de Mon Code.
+- ✅ Seguridad: solo direcciones públicas (bloquea redes internas también por DNS y en cada petición de la página), nunca inicia sesión, compra, publica ni escribe contraseñas o tarjetas; lo que dicen las páginas se trata como datos. Cupo diario por plan (Gratis 5, Pro 30, Coding 60, Max 120; ajustable en `config/browser` con `enabled` y `perDay`) y gasta 1 mensaje.
+- ✅ Probado: arranque de Chromium en una vista previa de Vercel (3,3 s con example.com), Chromium local (clic, escribir, bloqueo de contraseña, captura) y 30 pruebas en `tests/browser.test.ts`.
+- ✅ **Local Computadora con respaldos**: MonLocal → Ollama directo (cualquier sistema, con `OLLAMA_ORIGINS`) → LM Studio → modelo dentro del navegador (sin instalar nada). Si uno no responde, pasa al siguiente solo. «Configurar todo» ya no se detiene si falta MonLocal.
+- ✅ **Local Teléfono**: si falta memoria, reintenta sin aceleración gráfica, con menos memoria de conversación y con el modelo más ligero descargado.
+- ✅ **Respaldo en la nube** (apagado por defecto): si nada local puede responder, contesta un modelo Mon en la nube.
+- ⚠️ Sin probar todavía: el recorrido completo con un modelo real eligiendo los pasos (las vistas previas no tienen las credenciales de Firebase), teléfonos reales, Ollama y LM Studio reales.
+
+## Cambios v1.9.11 — Mon Pulse y búsqueda de actualidad
+- ✅ Migración automática de Gemini 2.0/2.5 a `gemini-3.8-flash`, con respaldo `gemini-3.5-flash-lite` para Google Search grounding.
+- ✅ Se devuelve la cuota global cuando Google no acepta la solicitud.
+- ✅ Diagnóstico claro de clave ausente, permisos, límites de proveedor, cuotas y resultados vacíos; Mon Pulse puede reintentar errores recuperables.
+- ✅ Pruebas nuevas de selección de modelo, fallback, redacción de claves y fuentes.
+- ⚠️ Para que Pulse funcione en producción sigue siendo necesaria una `GEMINI_API_KEY` válida en Proveedores IA o secretos del servidor.
+
+## Base v1.9.9 — Mon Agent en el chat
+
+## Cambios v1.9.11 — endurecimiento de Mon Chrome
+- ✅ Selector compacto dentro del chat: Solo aplicación, Aplicación + herramientas y Automático.
+- ✅ El modo se envía al servidor; el modo `auto` reutiliza Smart Router de Monlearns.
+- ✅ Memoria manual por proyecto, aislada por usuario, con 40 recuerdos máximos y 280 caracteres por recuerdo.
+- ✅ El chat consulta solo el nombre del proyecto y la memoria; evita cargar todo el mapa `files` en cada mensaje.
+- ✅ Se conserva el historial de Mon Code (hasta 20 snapshots) y se reutilizan Monlearns, Espacios y Mon Co-op.
+- ✅ Se refuerzan las pruebas de seguridad de comandos de MonLocal.
+- ⚠️ No es aún un runtime universal de herramientas: el chat no puede ejecutar directamente cualquier acción de Mon Code, MonLocal, Mon Chrome o Mon Flow.
+- ⚠️ La compilación integral, emuladores Firebase, dispositivos móviles y pruebas de carga de 200 usuarios siguen pendientes.
+- ⚠️ Mon Chrome aún no está publicado en Chrome Web Store; `android/README.md` describe una PWA, no una app nativa.
+
+
+
+## Cambios v1.9.8 — Mon Terminal y configuración Firebase preservada
+- ✅ Recuperado `.env.production` del proyecto original 1.9.5. Contiene únicamente `VITE_FIREBASE_*` públicas del cliente Firebase; `.gitignore` ahora lo incluye expresamente. No se trasladaron esas seis variables a Vercel.
+- ✅ Nuevo apartado Terminal local, accesible desde la barra superior y el menú lateral en todas las secciones. Comparte el mismo espacio de trabajo local.
+- ✅ MonLocal 0.5 ejecuta procesos mediante PowerShell (Windows), zsh (macOS) o bash (Linux), con confirmación en ventana nativa por comando.
+- ✅ Límites: 2 procesos activos, 10 minutos por proceso, 180 000 caracteres por salida, máximo 20 trabajos recientes y caducidad de 5 minutos para trabajos finalizados.
+- ✅ Bloqueo básico de comandos de apagado/formateo y borrados masivos de raíz; botón para detener procesos.
+- ✅ Pruebas Node integradas para validación de comandos, operaciones bloqueadas, recorte de salida e identificadores de trabajos.
+- 🟡 Build completo, prueba real en Windows, instalador NSIS, TTY completa, bucle autónomo del agente, emuladores Firebase y carga de 200 usuarios siguen pendientes.
+
+
+## Cambios v1.9.7 — Auditoría previa al lanzamiento
+- ↩️ La decisión de retirar `.env.production` se revirtió en 1.9.8 tras contrastar con el ZIP original 1.9.5: ese archivo contiene solo configuración pública `VITE_FIREBASE_*` y se conserva en 1.9.8.
+- ✅ Mon Chrome comprueba el texto real del elemento antes de hacer clic en modo autónomo y bloquea acciones sensibles sin aprobación humana.
+- ✅ Cachés dinámicas de cuentas administradoras y sitios públicos limitadas por caducidad y tamaño.
+- ✅ Mon Memoria ya no borra recuerdos manuales cuando está llena; se añadieron pruebas unitarias específicas.
+- 🟡 Build completo, pruebas Vitest, emuladores Firebase, Chrome real y carga de 200 usuarios siguen pendientes por falta de instalación completa de dependencias y entorno de ensayo.
+
+## Cambios v1.9.6 — Mon Chrome (fase 4)
+- ✅ Nueva extensión Chrome Manifest V3 en `monchrome/`: puente seguro con origen exacto de Mon IA, lista de pestañas de la misma ventana, lectura de página/captura, clic, escritura en campos normales, teclas seguras y scroll.
+- ✅ Integración en el modo voz: botón Mon Chrome, selector de pestaña, permiso expreso para iniciar, aprobación por acción y modo autónomo opcional con confirmaciones, pausas y límite de 30 pasos.
+- ✅ Sesión de hasta 10 minutos; parada desde la app, botón de la extensión o `Ctrl+Shift+Y`. Bloqueos para campos de contraseña/pago y selectores de archivos.
+- ✅ Pruebas nuevas para las marcas, validación de coordenadas y acciones sensibles.
+- 🟡 Falta probar la extensión en Chrome real, con el dominio de Vercel de la persona y con páginas de distintos sitios. No se declara todavía una prueba de navegador real.
+- ⏳ Fase 5 (Android): el servicio de accesibilidad y el control limitado del teléfono siguen sin implementarse en este ZIP.
+
+
+## Cambios v1.9.5 — Mon Dive Fase 3 (modo autónomo)
+- ✅ Casilla «Modo autónomo» en el control: encadena pasos solo; pide permiso si Mon marca [[confirmar]], si `riskOf` (en `divePointer.ts`) detecta algo delicado, si repite lo mismo o cada 8 pasos. Tope 30 pasos; avisa a Mon si la pantalla no cambió.
+- ✅ Pruebas nuevas de `parseConfirm`/`riskOf`. ⚠️ Sin probar con el modelo en vivo ni en Windows real.
+- ⏳ Fase 4 (Mon Chrome), Fase 5 (teléfono).
+
+## Cambios v1.9.4 — Mon Dive Fase 2 (control del ratón y teclado)
+- ✅ MonLocal 0.4: `monlocal/control.cjs` + rutas `/control/status|start|screenshot|act|overlay|stop`. Permiso en diálogo nativo, 10 min, atajo Ctrl+Alt+Esc obligatorio, barra roja y marcas sobre la pantalla real, combinaciones peligrosas bloqueadas.
+- ✅ Web: botón del cursor en el modo voz, tarjeta Aprobar/Omitir por acción, captura nueva tras cada paso (`src/lib/monControl.ts`, `divePointer.ts`). Instrucciones de Mon en `server/handlers.ts` (prefijo 🖱️).
+- ✅ Pruebas: validación de teclas/acciones, acciones del chat y smoke test del puente (control apagado por defecto). ⚠️ NO probado en un Windows real (clic, escribir, teclas, overlay, Ctrl+Alt+Esc).
+- ⏳ Fase 3 (modo autónomo con confirmaciones), Fase 4 (Mon Chrome), Fase 5 (teléfono).
+
+## Cambios v1.9.2 — Fase 1
+- ✅ Panel «Uso y contexto»: la tarjeta de contexto muestra solo mensajes, tokens y barra (sin texto explicativo); el pie ya no menciona «proveedor».
+- ✅ Errores que ve el público (búsqueda, transcripción de voz) ya no nombran Gemini, Groq ni Whisper. El panel de administración conserva los nombres porque ahí se configuran las claves.
+- ✅ Mon Dive Fase 1: vista previa de lo que Mon ve con indicador «viendo», botón Parar y marcas [[señalar x=.. y=.. | texto]] que señalan puntos (no se leen ni se ven en el chat). Instrucción de Dive en `server/handlers.ts`.
+- ✅ `tsc` (cliente y servidor) sin errores. ⏳ Fases 2 a 4 (ratón con MonLocal, Mon Chrome) pendientes.
+
+## Novedades v1.9.1 — Mon Dive, voz más rápida y «Configurar todo»
+- ✅ **Mon Dive** (modo voz → botón de pantalla): Mon IA ve tu pantalla y te guía con voz. Solo computadora con Chrome/Edge; sin instalar nada. En celular avisa por qué no. Detalles y límites: `docs/MON-DIVE.md`. Todavía NO mueve el ratón (haría falta MonLocal con permisos de control).
+- ✅ **Dictado más rápido** (`startDictation(..., { fast: true })`): texto en vivo del navegador + Whisper; gana el que llegue primero (espera máx. 1,2 s).
+- ✅ **Voz del chat**: silencio de 0,9 s, primera frase desde la coma, primer bloque de nube corto y siguiente audio precargado.
+- ✅ **Configurar todo por mí** en Local Computadora y Local Teléfono (`src/components/AutoSetup.tsx`, `src/lib/autoSetup.ts`): elige modelo gratis Apache-2.0 según RAM/disco, descarga, deja elegido y guía de instalación de MonLocal/Ollama.
+- ✅ Verificado aquí: `tsc`, `npm run build` y `npm run test:server` sin errores (8 pruebas nuevas en `tests/autoSetup.test.ts`).
+- ⚠️ NO probado con micrófono, pantalla compartida real, MonLocal/Ollama ni un teléfono: pruébalo en tu equipo antes de publicar.
+
+## Novedades v1.9 — Mon Code más fuerte que Codex y Antigravity (en construcción)
+- 🧪 **Auditores en paralelo** (esfuerzo Alto: 2, Máximo: 3). Varios agentes revisan el proyecto a la vez desde ángulos distintos (errores, requisitos, celular y uso); solo informan, no escriben, así no se pisan. Un revisor aplica lo que encontraron; si todos dicen «SIN CAMBIOS» y la prueba pasó, se omite el revisor para ahorrar mensajes. Servidor: fase `audit` en `server/codeAgent.ts`; cliente: `CodeAgent.tsx`.
+- 🧪 **Revisión antes de subir a GitHub** (gratis, sin IA): `src/lib/codePreflight.ts` frena tokens, llaves privadas, `.env` y código que no compila, y avisa de archivos grandes o de sistema. Funciona al guardar cambios y al crear un repositorio subiendo el proyecto; se puede subir de todos modos marcando una casilla.
+- ✅ Corrección: la prueba en navegador (abre la vista previa, la toca, saca capturas y corrige sola) YA existía para proyectos web (`codeCheck.ts`). Lo que falta es ejecutar proyectos que no son web (Node/Python).
+- ⏳ Pendiente: subir el límite de ~750 KB por proyecto (hoy lo marca Firestore; el plan es comprimir el contenido de cada archivo o repartir el proyecto en varios documentos, con migración y pruebas con el emulador).
+- 🧪 Escrito sin compilar: corre `npm run build` y `npm test` antes de publicar.
+
+## Novedades v1.8 — Tienda, Mods y Monlearns
+- ✅ Tienda Mon con tarjetas de acceso (icono, título, descripción) en vez de botones planos.
+- ✅ Tipografías como mods (una a la vez): del dispositivo, serifa, redondeada, súper legible, código, máquina de escribir y manuscrita. Solo fuentes del dispositivo: cero descargas.
+- ✅ 6 temas nuevos (Océano, Negro total, Café, Lavanda, Menta, Sakura), 3 paquetes de comandos (trabajo, programar, diversión), panel «Agua del día» y ajustes: letra grande, sin animaciones y esquinas suaves.
+- ✅ 8 Monlearns nuevos: @mate, @ingles, @creador, @escritor, @viajes, @tecnico, @exposicion, @investigador.
+- 🧪 Sin compilar: corre `npm run build` y `npm test`.
+
+## Novedades v1.7 — Celular cómodo e identidad suave
+- ✅ Barra del chat en celular en dos filas (modelo y esfuerzo arriba); ya no se encima. Sin «respaldo de…» bajo las respuestas.
+- ✅ Personalidad más suave y en español latino; emojis con moderación y botón «Sin emojis» en Configuración → Apariencia (se manda como `emojis:false`).
+- ✅ Acciones de un toque bajo cada respuesta: leer en voz alta, compartir (WhatsApp/hoja de compartir) y guardar en memoria. Foto a respuesta (botón de cámara).
+- ✅ Honestidad visible: la IA marca lo que no sabe y el chip «Sin fuentes · verificar» repite la respuesta con búsqueda y fuentes.
+- ✅ Monlearns nuevos: @colegio, @negocio, @foto, @cocina. Memoria más proactiva.
+- ✅ Velocidad: el streaming se pinta una vez por cuadro, Mon Ligero se activa solo con ahorro de datos/2G y menos efectos en celular.
+- 🧪 Escrito sin compilar: corre `npm run build` y `npm test` antes de publicar.
 
 ## Novedades v1.6.14 — Respaldo de modelos cuando uno se satura
 - ✅ Si el modelo principal de un Mon-* (primera fila en «Modelos») está saturado, llega a su límite o no empieza a responder en 20 s, responde su respaldo (las filas siguientes) sin mostrar error. Antes, un 429 de un modelo pausaba TODO el proveedor, así que un respaldo del mismo proveedor (p. ej. Gemini con otro Gemini) nunca respondía.
@@ -286,3 +391,19 @@ Se pidió que el usuario no pudiera notar que responde una persona. No se implem
 - ✅ **Local Teléfono funciona**: llama.cpp en WebAssembly (wllama 4.0.0) dentro del navegador; modelos Qwen2.5 0.5B/1.5B (Apache-2.0) descargados de Hugging Face y guardados en el navegador; funciona sin Internet; chats solo en el aparato. Probado con descarga y respuestas reales en Chromium (perfil Pixel 7). ⚠️ No probado en un teléfono físico.
 - ✅ MonLocal: cabecera `Access-Control-Allow-Private-Network` para que Chrome deje a la web hablar con 127.0.0.1.
 - Guía: `docs/MODO-LOCAL.md`.
+
+
+## 1.9.8 — Terminal local compartida (candidata)
+- ✅ Acceso común desde el botón superior, el menú lateral y el comando `/terminal` del chat.
+- ✅ MonLocal 0.5.0 ejecuta comandos aprobados en PowerShell, zsh o bash, desde una carpeta escogida mediante diálogo nativo.
+- ✅ Límites: dos procesos activos o esperando aprobación, 10 minutos por proceso, salida acotada y retención temporal de trabajos.
+- ✅ `.env.production` restaurado byte por byte desde el ZIP original 1.9.5; contiene la configuración pública Firebase `VITE_FIREBASE_*` y permanece permitido por `.gitignore`.
+- ✅ El instalador Electron incluye `terminal.cjs`; cada comando muestra el texto completo en el diálogo nativo.
+- 🧪 Pruebas de terminal: 6/6; comprobaciones de sintaxis Node y transpilación sintáctica de los archivos frontend modificados.
+- ⚠️ Pendiente: build completo, pruebas reales en Windows, empaquetado NSIS, E2E, revisión integral Firebase y prueba de carga 200 usuarios. No equivale aún a un agente Claude Code completo ni a una TTY interactiva.
+
+- Mon Chrome 1.0.2 registra dinámicamente el puente solo en el origen exacto vinculado.
+- Las URL de pestañas eliminan parámetros de consulta que pueden contener tokens o credenciales.
+- El estado de sesión comprueba el token recibido.
+- El selector de modos explica con claridad qué herramientas están realmente conectadas al chat.
+- Sigue pendiente el build completo, emuladores Firebase, E2E y carga de 200 usuarios.

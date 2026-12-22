@@ -1,6 +1,6 @@
 // Mon Code: revisión estática del proyecto (errores típicos de los modelos de IA).
 import { describe, expect, it } from "vitest";
-import { lintProject, parseRequirements, resolvePath, reviewClean } from "../src/lib/codeLint";
+import { duplicateGlobals, lintProject, parseRequirements, resolvePath, reviewClean, syntaxProblems } from "../src/lib/codeLint";
 import { checkFailed, describeCheck, type CheckReport } from "../src/lib/codeEdits";
 
 const html = (body: string, head = "") => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`;
@@ -69,5 +69,52 @@ describe("revisión final de Mon Code", () => {
     expect(parseRequirements("## Plan\n1. a")).toEqual([]);
     expect(reviewClean("SIN CAMBIOS. Todo cumple.")).toBe(true);
     expect(reviewClean("Fallo: el botón no reinicia")).toBe(false);
+  });
+});
+
+describe("errores antes de ejecutar", () => {
+  it("encuentra errores de sintaxis en .js y en scripts del HTML, con la zona", () => {
+    const r = syntaxProblems({
+      "index.html": html(`<script>let a = 1;\nfunction f( {\n}</script><script type="application/json">{no es js}</script>`),
+      "juego.js": "const x = 1;\nfunction g() {\n  return x;\n}\nconst y = [1, 2;\nconst z = 3;\n",
+      "datos.json": "{\"a\": 1,}"
+    });
+    expect(r).toHaveLength(3);
+    expect(r.find(l => l.startsWith("juego.js"))).toMatch(/línea 5|líneas 5/);
+    expect(r.some(l => l.startsWith("index.html (script 1"))).toBe(true);
+    expect(r.some(l => l.startsWith("datos.json no es un JSON"))).toBe(true);
+  });
+  it("acepta módulos con import, export y await de primer nivel", () => {
+    const files = {
+      "index.html": html(`<script type="module" src="main.js"></script>`),
+      "main.js": `import { a } from "./a.js";\nimport * as b from './b.js';\nimport {\n  c,\n  d\n} from "./c.js";\nconst r = await fetch("x");\nexport default function inicio() { return a + import.meta.url; }\nexport { r };\n`,
+      "a.js": "export const a = 1;\nexport class B {}\nexport default { a };\n",
+      "b.js": "export * from './a.js';\n",
+      "c.js": "export const c = 1, d = 2;\n"
+    };
+    expect(syntaxProblems(files)).toEqual([]);
+  });
+  it("si el navegador no deja compilar, no inventa errores", () => {
+    expect(syntaxProblems({ "a.js": "const = ;" }, () => null)).toEqual([]);
+  });
+  it("avisa de variables declaradas dos veces en scripts de la misma página", () => {
+    const r = duplicateGlobals({
+      "index.html": html(`<script src="a.js"></script><script src="b.js"></script><script type="module" src="c.js"></script>`),
+      "a.js": "let puntos = 0;\nconst canvas = 1;\n", "b.js": "let puntos = 5;\nfunction f(){\n  let canvas = 2;\n}\n", "c.js": "let puntos = 1;\n"
+    });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatch(/«puntos»/);
+  });
+  it("los errores de sintaxis cuentan como fallo de la prueba", () => {
+    expect(lintProject({ "index.html": html(`<script src="x.js"></script>`), "x.js": "if (a {\n}\n" })[0]).toMatch(/error de sintaxis/);
+  });
+});
+
+describe("informe de la revisión antes de ejecutar", () => {
+  it("dice que no se ejecutó y lista los errores, y cuenta como fallo", () => {
+    const r: CheckReport = { logs: [], shots: [], timedOut: false, lint: ["x.js tiene un error de sintaxis en la línea 2 («Unexpected token»)"], precheck: true };
+    expect(describeCheck(r)).toMatch(/NO ejecutó/);
+    expect(describeCheck(r)).toMatch(/x\.js tiene un error de sintaxis/);
+    expect(checkFailed(r)).toBe(true);
   });
 });

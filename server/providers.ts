@@ -8,7 +8,11 @@ const SECRETS = {
   groq: defineSecret("GROQ_API_KEY"),
   cerebras: defineSecret("CEREBRAS_API_KEY"),
   sambanova: defineSecret("SAMBANOVA_API_KEY"),
-  openrouter: defineSecret("OPENROUTER_API_KEY")
+  openrouter: defineSecret("OPENROUTER_API_KEY"),
+  zai: defineSecret("ZAI_API_KEY"),
+  // Búsqueda web gratis (Mon Sources y Mon Pulse); no son proveedores de chat.
+  tavily: defineSecret("TAVILY_API_KEY"),
+  exa: defineSecret("EXA_API_KEY")
 };
 export const ALL_SECRETS = Object.values(SECRETS);
 
@@ -22,7 +26,8 @@ export const PROVIDER_DEFS: ProviderDef[] = [
   { id: "groq", name: "Groq", baseUrl: "https://api.groq.com/openai/v1", capability: "texto, código" },
   { id: "cerebras", name: "Cerebras", baseUrl: "https://api.cerebras.ai/v1", capability: "texto, código" },
   { id: "sambanova", name: "SambaNova", baseUrl: "https://api.sambanova.ai/v1", capability: "texto, código" },
-  { id: "openrouter", name: "OpenRouter (solo modelos :free)", baseUrl: "https://openrouter.ai/api/v1", capability: "texto, código" }
+  { id: "openrouter", name: "OpenRouter (solo modelos :free)", baseUrl: "https://openrouter.ai/api/v1", capability: "texto, código" },
+  { id: "zai", name: "Z.ai (solo modelos Flash gratis)", baseUrl: "https://api.z.ai/api/paas/v4", capability: "texto, código, visión (GLM-4.6V-Flash)" }
 ];
 
 /** Nombre de la variable de la clave de un proveedor (p. ej. gemini → GEMINI_API_KEY). */

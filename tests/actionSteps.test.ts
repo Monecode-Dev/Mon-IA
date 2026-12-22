@@ -18,3 +18,14 @@ describe("pasos de una respuesta", () => {
     expect(extractSteps("Hola, ¿cómo estás?")).toEqual([]);
   });
 });
+
+describe("commitFrom", () => {
+  it("quita el «súbelo a GitHub» del pedido", async () => {
+    const { commitFrom } = await import("../src/lib/actionSteps");
+    expect(commitFrom("haz un juego de la serpiente y súbelo a GitHub")).toBe("Haz un juego de la serpiente");
+    expect(commitFrom("Agrega modo oscuro, sube los cambios")).toBe("Agrega modo oscuro");
+    expect(commitFrom("súbelo a github")).toBe("");
+    expect(commitFrom("Guarda los puntos en MonBase")).toBe("Guarda los puntos en MonBase");
+    expect(commitFrom("x".repeat(100)).length).toBeLessThanOrEqual(72);
+  });
+});

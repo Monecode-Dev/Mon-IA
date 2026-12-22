@@ -77,6 +77,33 @@ export const CONNECTORS: ConnectorDef[] = [
       { id: "deployments", label: "Despliegues", params: [P("project", "Proyecto (opcional)", false, 40)], hint: "Despliegues recientes (de un proyecto o de todos)." },
       { id: "publish", label: "Publicar página", write: true, params: [P("project", "Proyecto (minúsculas, números y guiones)", true, 40), P("html", "HTML completo de la página", true, 60_000)], hint: "Publica (o actualiza) en producción una página de un solo archivo index.html: escribe el HTML completo, con su CSS y JS dentro. Si el proyecto no existe, se crea." }
     ] },
+  { id: "monbase", name: "MonBase", category: "Programación", auth: "token", description: "La base de datos de tus juegos: ve tus proyectos, documentos, jugadores y rankings; crea proyectos y guarda o borra datos cuando lo confirmas.",
+    keywords: /\b(mon ?base|base de datos de mi juego|mis proyectos de juego|jugadores|rankings?|colecci[oó]n(es)?)\b/i, tokenUrl: "https://monbase-livid.vercel.app",
+    tokenSteps: ["Abre MonBase y entra con tu cuenta.", "En «Tus proyectos», baja a «Conectar con Mon IA» y pulsa «Crear llave».", "Copia la llave (empieza con «mbk_») y pégala aquí."],
+    fields: [{ key: "key", label: "Llave para Mon IA", placeholder: "mbk_…", secret: true, pattern: /^mbk_[A-Za-z0-9_-]{40,60}$/ }],
+    actions: [
+      { id: "projects", label: "Mis proyectos", params: [], hint: "Proyectos de MonBase con su nombre y dominios." },
+      { id: "stats", label: "Resumen de un proyecto", params: [P("app", "Proyecto (id)", true, 30)], hint: "Jugadores, documentos por colección, rankings y archivos." },
+      { id: "docs", label: "Ver documentos", params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60)], hint: "Los 20 documentos cambiados más recientemente de una colección, con sus datos." },
+      { id: "doc", label: "Ver un documento", params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento", true, 60)], hint: "Un documento completo por su id." },
+      { id: "users", label: "Jugadores", params: [P("app", "Proyecto (id)", true, 30), P("search", "Buscar por nombre o correo", false, 100)], hint: "Jugadores recientes del proyecto." },
+      { id: "top", label: "Ranking", params: [P("app", "Proyecto (id)", true, 30), P("board", "Nombre del ranking", true, 60)], hint: "Mejores puntajes de un ranking." },
+      { id: "set_doc", label: "Guardar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento (vacío = nuevo)", false, 60), P("data", "Datos en JSON", true, 20000)], hint: "Crea o reemplaza un documento (data es un objeto JSON)." },
+      { id: "delete_doc", label: "Borrar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento", true, 60)], hint: "Borra un documento por su id." },
+      { id: "create_project", label: "Crear proyecto", write: true, params: [P("id", "Nombre corto (3–30 minúsculas, números o guiones)", true, 30), P("name", "Nombre visible", false, 60), P("domain", "Dirección del juego (opcional)", false, 200)], hint: "Crea un proyecto nuevo de MonBase para un juego." }
+    ] },
+  { id: "firebase", name: "Firebase", category: "Programación", auth: "token", description: "Tu proyecto de Firebase: Mon Code escribe tus apps con su base de datos y cuentas, y Mon IA lee tus colecciones (según tus reglas).",
+    keywords: /\bfire ?base\b|\bfirestore\b/i, tokenUrl: "https://console.firebase.google.com",
+    tokenSteps: ["Abre la consola de Firebase y elige (o crea gratis) tu proyecto.", "Ve a ⚙️ Configuración del proyecto → General → «Tus apps» → agrega una app web (</>) si no tienes.", "En «Configuración del SDK» copia projectId, apiKey y appId y pégalos aquí. Son datos públicos de tu app web: no son contraseñas."],
+    fields: [
+      { key: "projectId", label: "projectId", placeholder: "mi-proyecto-1234", pattern: /^[a-z][a-z0-9-]{4,29}$/ },
+      { key: "apiKey", label: "apiKey", placeholder: "AIza…", pattern: /^AIza[0-9A-Za-z_-]{35}$/ },
+      { key: "appId", label: "appId", placeholder: "1:1234567890:web:abc123…", pattern: /^1:\d{6,20}:web:[0-9a-f]{6,40}$/ }
+    ],
+    actions: [
+      { id: "config", label: "Ver configuración", params: [], hint: "La configuración web del proyecto (projectId, dominios) para usarla en código." },
+      { id: "docs", label: "Ver documentos", params: [P("collection", "Colección", true, 100)], hint: "Primeros documentos de una colección de Firestore (solo si las reglas permiten leerla)." }
+    ] },
   { id: "gitlab", name: "GitLab", category: "Programación", auth: "token", description: "Tus proyectos e issues de GitLab.",
     keywords: /\bgitlab\b/i, tokenUrl: "https://gitlab.com/-/user_settings/personal_access_tokens",
     tokenSteps: ["En GitLab abre tu perfil → Preferences → Access tokens.", "Crea un token con el permiso «read_api».", "Cópialo (empieza con «glpat-») y pégalo aquí."],
@@ -262,16 +289,17 @@ export function likelyConnectors(text: string, connected: string[]): string[] {
 export const ALWAYS_ON: string[] = CONNECTORS.filter(d => d.auth === "none").map(d => d.id);
 const can = (d: ConnectorDef) => d.actions.map(a => a.label.toLowerCase()).join(", ");
 /** Lo que Mon IA debe saber siempre sobre los conectores de la persona (va en el mensaje de sistema del chat). */
-export function connectorsAwareness(state: { id: string; needsReconnect: boolean }[]): string {
+/** `unavailable`: conectores que el administrador aún no configuró (no se ofrecen a la persona). */
+export function connectorsAwareness(state: { id: string; needsReconnect: boolean }[], unavailable: ReadonlySet<string> = new Set()): string {
   const mine = state.map(c => ({ c, d: connectorById(c.id) })).filter((x): x is { c: typeof x.c; d: ConnectorDef } => !!x.d);
   const ok = mine.filter(x => !x.c.needsReconnect).map(x => x.d); const broken = mine.filter(x => x.c.needsReconnect).map(x => x.d);
-  const others = CONNECTORS.filter(d => d.auth !== "none" && !mine.some(x => x.d.id === d.id)).map(d => d.name);
+  const others = CONNECTORS.filter(d => d.auth !== "none" && !unavailable.has(d.id) && !mine.some(x => x.d.id === d.id)).map(d => d.name);
   const always = CONNECTORS.filter(d => d.auth === "none");
   return `## Conectores (cuentas y servicios que Mon IA puede usar)
 Mon IA SÍ puede usar conectores: cuando el mensaje de la persona necesita datos de uno de estos servicios, el sistema los consulta solo y te los da abajo en «Datos de las cuentas conectadas»; las acciones que cambian algo (enviar, crear, publicar) salen como tarjetas para que la persona las confirme.
 ${ok.length ? `Cuentas conectadas: ${ok.map(d => `${d.name} (${can(d)})`).join("; ")}.` : "Todavía no conectó ninguna cuenta."}
 Siempre activos, sin cuenta: ${always.map(d => `${d.name} (${can(d)})`).join("; ")}.
-${broken.length ? `Necesitan reconectarse (su acceso venció): ${broken.map(d => d.name).join(", ")}. Si los pide, dile que los reconecte en Conectores.\n` : ""}Puede conectar también: ${others.join(", ")}. Para eso: sección «Conectores» del menú lateral → «Conectar».
+${broken.length ? `Necesitan reconectarse (su acceso venció): ${broken.map(d => d.name).join(", ")}. Si los pide, dile que los reconecte en Conectores.\n` : ""}${others.length ? `Puede conectar también: ${others.join(", ")}. Para eso: sección «Conectores» del menú lateral → «Conectar».` : ""}
 Reglas: nunca digas que no puedes acceder a sus cuentas o a internet si el servicio está conectado o siempre activo. Si pide algo de un servicio conectado y abajo no hay datos de él, pídele que lo diga de forma más concreta (p. ej. «revisa mis correos de hoy en Gmail»). Si pide algo de un servicio que no conectó, explícale cómo conectarlo. No inventes datos de sus cuentas.`;
 }
 export function plannerPrompt(ids: string[], todayIso: string): string {

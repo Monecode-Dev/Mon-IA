@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, Download, HardDrive, Play, RefreshCw, Trash2, Square } from "lucide-react";
 import { MON_LOCAL_URL, readLocalAlias, readLocalModel, saveLocalModel } from "../lib/monLocal";
 import { doc, onSnapshot } from "firebase/firestore";
+import AutoSetup from "./AutoSetup";
 import { db } from "../lib/firebase";
 
 type Model = { name: string; size: number; modifiedAt?: string; running?: boolean };
@@ -19,6 +20,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 export default function MonLocalManager() {
   const [models, setModels] = useState<Model[]>([]);
+  const [modelsLoaded, setModelsLoaded] = useState(false); // hasta leer la lista real no se toca el modelo guardado
   const [aliases, setAliases] = useState<Record<string, AliasInfo>>(() => readCatalogCache().models);
   const [catalogEnabled, setCatalogEnabled] = useState(() => readCatalogCache().enabled);
   const [catalogLightMode, setCatalogLightMode] = useState(() => readCatalogCache().lightMode);
@@ -37,8 +39,8 @@ export default function MonLocalManager() {
     try {
       const [h, r] = await Promise.all([api<{ engine: string; engineVersion?: string }>('/health'), api<Resources>('/system/resources')]);
       setEngine(h.engine === "Ollama" ? `Ollama ${h.engineVersion || "conectado"}` : "Ollama no está iniciado"); setResources(r);
-      if (h.engine === "Ollama") { const m = await api<{ models: Model[] }>('/models'); setModels(m.models || []); } else setModels([]);
-    } catch (e) { setEngine("MonLocal no detectado"); setMessage(e instanceof Error ? e.message : "No se pudo consultar MonLocal."); }
+      if (h.engine === "Ollama") { const m = await api<{ models: Model[] }>('/models'); setModels(m.models || []); setModelsLoaded(true); } else { setModels([]); setModelsLoaded(false); }
+    } catch (e) { setModelsLoaded(false); setEngine("MonLocal no detectado"); setMessage(e instanceof TypeError ? "MonLocal no está abierto en esta computadora. Ábrelo, o pulsa «Configurar todo»: si no lo tienes, Mon IA busca otro motor o usa un modelo dentro del navegador." : e instanceof Error ? e.message : "No se pudo consultar MonLocal."); }
     finally { setBusy(false); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -53,12 +55,13 @@ export default function MonLocalManager() {
     }, () => { setMessage("No se pudo actualizar el catálogo remoto; se conserva la última copia local disponible."); });
   }, []);
   useEffect(() => {
-    if (!selectedAlias) { setSelectedModel(""); return; }
+    if (!selectedAlias) return; // modelo elegido sin alias (p. ej. por «Configurar todo»): se respeta
+    if (!modelsLoaded) return;   // MonLocal cerrado o aún cargando: no borrar lo que la persona eligió
     const alias = aliases[selectedAlias];
     const installed = alias?.ollamaModel && models.some(m => m.name === alias.ollamaModel);
     if (alias?.enabled && installed) { setSelectedModel(alias.ollamaModel || ""); saveLocalModel(alias.ollamaModel || "", { context: alias.context, temperature: alias.temperature, topP: alias.topP, maxOutputTokens: alias.maxOutputTokens }, selectedAlias); }
     else { setSelectedModel(""); saveLocalModel("", undefined, selectedAlias); }
-  }, [aliases, models, selectedAlias]);
+  }, [aliases, models, modelsLoaded, selectedAlias]);
   const configuredAliases = Object.entries(aliases).filter(([, a]) => a.enabled && a.availabilityVerified === true && Boolean(a.ollamaModel) && supportsText(a) && (a.verificationSource || "").startsWith("https://ollama.com/library/"));
   const compatibleAliases = configuredAliases.filter(([, a]) => (a.minRamGb || 0) > 0 && (a.minStorageGb || 0) > 0 && resources?.freeRamBytes != null && resources.storage?.freeBytes != null && resources.freeRamBytes >= a.minRamGb! * 1024 ** 3 && resources.storage.freeBytes >= a.minStorageGb! * 1024 ** 3);
   const recommendedAlias = [...compatibleAliases].sort((a, b) => catalogLightMode ? (a[1].minRamGb || 1) - (b[1].minRamGb || 1) : (b[1].context || 2048) - (a[1].context || 2048))[0];
@@ -129,6 +132,7 @@ export default function MonLocalManager() {
   return <div className="panel">
     <div className="row between"><h3><Cpu size={18}/> MonLocal · modelos locales</h3><button className="secondary small" onClick={() => void refresh()} disabled={busy}><RefreshCw size={14}/> Actualizar</button></div>
     <p className="tiny muted">La inferencia se ejecuta en este equipo mediante Ollama (software de terceros). Este panel nunca cambia automáticamente a proveedores en la nube.</p>
+    <AutoSetup mode="computer" onDone={() => { setSelectedAlias(readLocalAlias()); setSelectedModel(readLocalModel()); void refresh(); }}/>
     <p className="tiny"><b>Motor:</b> {engine}</p>
     <div className="row wrap"><button className="secondary small" onClick={() => void engineAction("start")} disabled={busy}><Play size={14}/> Iniciar motor</button><button className="secondary small" onClick={() => void engineAction("stop")} disabled={busy}><Square size={14}/> Detener motor iniciado por MonLocal</button><button className="ghost small" onClick={() => void openOllamaDownload()}>Instalar Ollama desde su web oficial</button></div>
     {resources && <div className="grid2"><div className="notice"><b>Memoria RAM</b><p className="tiny">{fmt(resources.totalRamBytes)} total · {fmt(resources.freeRamBytes)} libre</p></div><div className="notice"><b>Procesador</b><p className="tiny">{resources.cpu || "No disponible"} · {resources.cpuCores ?? "?"} núcleos</p></div><div className="notice"><b><HardDrive size={14}/> Almacenamiento de modelos</b><p className="tiny">{fmt(resources.storage?.freeBytes)} libre / {fmt(resources.storage?.totalBytes)} total</p><p className="tiny muted">{resources.storage?.path}</p><button className="secondary small" onClick={() => void chooseDirectory()} disabled={busy}>Cambiar carpeta…</button></div><div className="notice"><b>GPU</b><p className="tiny">{resources.gpu?.note || "Detección no disponible"}</p></div></div>}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CONNECTORS, OAUTH_SECRETS, authorizeUrl, cleanFields, cleanParams, connectorById, connectorContext, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, publicCatalog, readState, signState } from "./connectors.js";
+import { CONNECTORS, OAUTH_SECRETS, authorizeUrl, cleanFields, cleanParams, connectorById, connectorContext, connectorsAwareness, decrypt, deriveKey, encrypt, likelyConnectors, parsePlan, publicCatalog, readState, signState } from "./connectors.js";
 import { ConnectorError, describeWrite, exchangeCode, runAction, whoami } from "./connectorActions.js";
 
 const key = deriveKey("prueba-secreta-1234567890");
@@ -128,5 +128,84 @@ describe("acciones", () => {
   });
   it("describe lo que hará una acción antes de confirmarla", () => {
     expect(describeWrite(connectorById("todoist")!, "add", { content: "Comprar leche", due: "mañana" })).toBe("Agregar la tarea «Comprar leche» para mañana");
+  });
+});
+
+describe("connectorsAwareness", () => {
+  it("no ofrece conectores que el administrador aún no configuró", () => {
+    const text = connectorsAwareness([], new Set(["spotify", "outlook"]));
+    const line = text.split("\n").find(l => l.startsWith("Puede conectar también"))!;
+    expect(line).toContain("GitHub");
+    expect(line).not.toContain("Spotify");
+    expect(line).not.toContain("Outlook");
+  });
+});
+
+describe("MonBase", () => {
+  const def = connectorById("monbase")!;
+  const key = `mbk_${"a".repeat(43)}`;
+  it("pide una llave mbk_ válida", () => {
+    expect(cleanFields(def, { key: "hola" }).ok).toBe(false);
+    expect(cleanFields(def, { key }).ok).toBe(true);
+  });
+  it("llama solo a la dirección fija de MonBase y lee los proyectos", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => { calls.push({ url, body: JSON.parse(String(init.body)) }); return Response.json({ apps: [{ id: "juego", name: "Mi juego", domains: ["https://juego.vercel.app"], created: 0 }] }); }));
+    const out = await runAction(def, "projects", {}, { fields: { key } });
+    expect(out).toContain("Mi juego (id: juego)");
+    expect(calls[0].url).toBe("https://monbase-livid.vercel.app/api/monbase");
+    expect(calls[0].body).toEqual({ action: "apps", token: key });
+  });
+  it("guardar exige JSON de objeto, pide confirmación y muestra el error de MonBase", async () => {
+    expect(def.actions.find(a => a.id === "set_doc")?.write).toBe(true);
+    await expect(runAction(def, "set_doc", { app: "juego", collection: "c", data: "[1]" }, { fields: { key } })).rejects.toThrow(/objeto JSON/);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Ese proyecto no es tuyo" }, { status: 403 })));
+    await expect(runAction(def, "stats", { app: "otro" }, { fields: { key } })).rejects.toThrow("MonBase: Ese proyecto no es tuyo");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "x" }, { status: 401 })));
+    await expect(runAction(def, "stats", { app: "juego" }, { fields: { key } })).rejects.toMatchObject({ auth: true });
+    expect(describeWrite(def, "set_doc", { app: "juego", collection: "c", data: "{}" })).toContain("documento nuevo");
+    for (const a of ["set_doc", "delete_doc", "create_project"]) expect(def.actions.find(x => x.id === a)?.write).toBe(true);
+    await expect(runAction(def, "create_project", { id: "No Vale!" }, { fields: { key } })).rejects.toThrow(/nombre corto/);
+  });
+  it("busca un documento por id y crea proyectos con los datos correctos", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => { const b = JSON.parse(String(init.body)); bodies.push(b);
+      return Response.json(b.action === "adminDocs" ? { docs: [{ id: "ana", data: { nivel: 3 }, created: 0, updated: 0 }] } : { apps: [] }); }));
+    expect(await runAction(def, "doc", { app: "juego", collection: "jugadores", id: "ana" }, { fields: { key } })).toContain("\"nivel\": 3");
+    expect(bodies[0].query).toEqual({ where: [["id", "==", "ana"]], limit: 1 });
+    expect(await runAction(def, "create_project", { id: "Slime-Lab", name: "Slime Lab" }, { fields: { key } })).toContain("slime-lab");
+    expect(bodies[1]).toMatchObject({ action: "createApp", app: "slime-lab", name: "Slime Lab", domains: [] });
+  });
+});
+
+describe("Firebase", () => {
+  const def = connectorById("firebase")!;
+  const f = { projectId: "mi-app-123", apiKey: "AIza" + "B".repeat(35), appId: "1:123456789:web:abcdef123456" };
+  afterEach(() => vi.unstubAllGlobals());
+  it("valida projectId, apiKey y appId", () => {
+    expect(cleanFields(def, f).ok).toBe(true);
+    expect(cleanFields(def, { ...f, apiKey: "clave" }).ok).toBe(false);
+    expect(cleanFields(def, { ...f, appId: "1:12:android:x" }).ok).toBe(false);
+  });
+  it("arma la configuración web completa", async () => {
+    const out = await runAction(def, "config", {}, { fields: f });
+    expect(out).toContain('"authDomain": "mi-app-123.firebaseapp.com"');
+    expect(out).toContain('"messagingSenderId": "123456789"');
+  });
+  it("comprueba la apiKey al conectar", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "API key not valid. Please pass a valid API key." } }, { status: 400 })));
+    await expect(whoami(def, { fields: f })).rejects.toMatchObject({ auth: true });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "Missing or insufficient permissions." } }, { status: 403 })));
+    expect(await whoami(def, { fields: f })).toBe("Firebase · mi-app-123");
+  });
+  it("lee documentos y explica cuando las reglas no dejan", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { calls.push(url); return Response.json({ documents: [{ name: "projects/mi-app-123/databases/(default)/documents/niveles/n1", fields: { nombre: { stringValue: "Bosque" }, monedas: { integerValue: "30" } } }] }); }));
+    const out = await runAction(def, "docs", { collection: "niveles" }, { fields: f });
+    expect(out).toContain('n1 — {"nombre":"Bosque","monedas":30}');
+    expect(calls[0]).toContain("/projects/mi-app-123/databases/(default)/documents/niveles?pageSize=20&key=AIza");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "denied" } }, { status: 403 })));
+    await expect(runAction(def, "docs", { collection: "niveles" }, { fields: f })).rejects.toThrow(/reglas de seguridad/);
+    await expect(runAction(def, "docs", { collection: "../x" }, { fields: f })).rejects.toThrow(/nombre de la colección/);
   });
 });

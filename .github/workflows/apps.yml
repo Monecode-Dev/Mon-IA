@@ -1,0 +1,62 @@
+name: Apps descargables (MonLocal y Mon Dive Android)
+
+on:
+  push:
+    paths: ["monlocal/**", "android-dive/**", ".github/workflows/apps.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monlocal-windows:
+    name: MonLocal para Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Construir el instalador
+        working-directory: monlocal
+        run: |
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - uses: actions/upload-artifact@v4
+        with: { name: monlocal-windows, path: "monlocal/dist/*.exe", retention-days: 30 }
+
+  mon-dive-android:
+    name: Mon Dive para Android (APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+      - name: Construir el APK
+        run: gradle -p android-dive assembleRelease --no-daemon
+      - name: Renombrar
+        run: cp android-dive/app/build/outputs/apk/release/app-release.apk Mon-Dive-Android.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: mon-dive-android, path: Mon-Dive-Android.apk, retention-days: 30 }
+
+  release:
+    name: Publicar las descargas
+    if: github.ref == 'refs/heads/main'
+    needs: [monlocal-windows, mon-dive-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - name: Subir a la página de descargas del repositorio
+        env: { GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}" }
+        run: |
+          cp out/monlocal-windows/*.exe MonLocal-Setup.exe
+          cp out/mon-dive-android/Mon-Dive-Android.apk Mon-Dive-Android.apk
+          gh release view descargas -R "$REPO" >/dev/null 2>&1 || gh release create descargas -R "$REPO" --title "Descargas de Mon IA" --notes "MonLocal para Windows (Mon Dive con control del equipo, terminal y modelos locales) y Mon Dive para Android (compartir la pantalla en vivo)." --latest=false
+          gh release upload descargas MonLocal-Setup.exe Mon-Dive-Android.apk -R "$REPO" --clobber

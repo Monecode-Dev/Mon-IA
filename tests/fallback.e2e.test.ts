@@ -13,7 +13,8 @@ let n = 0; const newChatId = () => `chatResp${Date.now()}${n++}`.slice(0, 30);
 afterEach(async () => {
   vi.unstubAllGlobals();
   // Cada prueba empieza sin pausas de modelos que dejó la anterior.
-  await Promise.all(["groq", "cerebras", "gemini"].map(id => db.doc(`aiProviders/${id}`).update({ modelCooldowns: {} })));
+  await Promise.all(["groq", "cerebras", "gemini"].map(id => db.doc(`aiProviders/${id}`).update({ modelCooldowns: {}, modelFails: {} })));
+  h.resetRouteMemory(); // y sin lo que este servidor recordaba en memoria
 });
 
 beforeAll(async () => {
@@ -102,6 +103,54 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     const r2 = await send("gem2");
     expect(hits2).toEqual([BACKUP]); expect(r2.model).toBe(BACKUP);
   });
+  it("si el mismo modelo vuelve a fallar sin responder bien, su pausa crece; al responder bien se borra la racha", async () => {
+    const r429 = () => new Response('{"error":{"code":429}}', { status: 429, headers: { "retry-after": "40" } });
+    gem(r429); await send("gemx1");
+    const first = (await db.doc("aiProviders/gemini").get()).data()!.modelCooldowns["gemini-3_5-flash-lite"] - Date.now();
+    // Otra persona en otro servidor (sin la memoria local) después de que venció la pausa: vuelve a fallar.
+    await db.doc("aiProviders/gemini").update({ modelCooldowns: {} }); h.resetRouteMemory();
+    gem(r429); await send("gemx2");
+    const g = (await db.doc("aiProviders/gemini").get()).data()!;
+    expect(g.modelFails["gemini-3_5-flash-lite"].n).toBe(2);
+    expect(g.modelCooldowns["gemini-3_5-flash-lite"] - Date.now()).toBeGreaterThan(first + 20_000);
+    // Responde bien: la racha se borra.
+    await db.doc("aiProviders/gemini").update({ modelCooldowns: {} }); h.resetRouteMemory();
+    const hits = gem(() => sse("Hola del principal"));
+    expect((await send("gemx3")).model).toBe(MAIN); expect(hits).toEqual([MAIN]);
+    expect((await db.doc("aiProviders/gemini").get()).data()!.modelFails?.["gemini-3_5-flash-lite"]).toBeUndefined();
+  });
+  it("mucha gente a la vez con el principal saturado: todos reciben respuesta y la segunda ola ya no lo toca", async () => {
+    const hits = gem(() => new Response('{"error":{"code":429}}', { status: 429, headers: { "retry-after": "60" } }));
+    const wave = (tag: string) => Promise.allSettled(Array.from({ length: 30 }, (_, i) => send(`${tag}${i}`)));
+    const first = await wave("ola1_");
+    expect(first.filter(r => r.status === "fulfilled").length).toBe(30);
+    const mainFirst = hits.filter(x => x === MAIN).length;
+    const second = await wave("ola2_");
+    expect(second.filter(r => r.status === "fulfilled").length).toBe(30);
+    // En la segunda ola nadie espera al modelo saturado: todos van directo al respaldo.
+    expect(hits.filter(x => x === MAIN).length).toBe(mainFirst);
+  });
+  it("si todo está en pausa, igual pregunta a los primeros modelos antes de decir que están al límite", async () => {
+    const until = Date.now() + 10 * 60_000;
+    await db.doc("aiProviders/gemini").update({ modelCooldowns: { "gemini-3_5-flash-lite": until, "gemini-2_5-flash": until } });
+    await db.doc("aiProviders/groq").update({ modelCooldowns: { "llama-a": until } });
+    await db.doc("aiProviders/cerebras").update({ modelCooldowns: { "llama-b": until } });
+    h.resetRouteMemory();
+    const hits = gem(() => sse("Hola aunque estaba en pausa"));
+    expect((await send("gemlast")).model).toBe(MAIN);
+    expect(hits).toEqual([MAIN]);
+  });
+  it("si las que se prueban fallan y las demás están en pausa, igual prueba las pausadas antes de decir que están al límite", async () => {
+    // El respaldo quedó en pausa por un fallo de hace un rato; ahora el principal falla con 503.
+    const until = Date.now() + 10 * 60_000;
+    await db.doc("aiProviders/gemini").update({ modelCooldowns: { "gemini-2_5-flash": until } });
+    await db.doc("aiProviders/groq").update({ modelCooldowns: { "llama-a": until } });
+    await db.doc("aiProviders/cerebras").update({ modelCooldowns: { "llama-b": until } });
+    h.resetRouteMemory();
+    const hits = gem(() => new Response("overloaded", { status: 503 }));
+    expect((await send("gem10")).model).toBe(BACKUP);
+    expect(hits).toEqual([MAIN, BACKUP]);
+  });
   it("503 «overloaded» pasa al respaldo", async () => {
     const hits = gem(() => new Response('{"error":{"code":503,"message":"The model is overloaded."}}', { status: 503 }));
     expect((await send("gem3")).model).toBe(BACKUP);
@@ -123,6 +172,37 @@ describe("respaldo configurado del modelo (mismo proveedor)", () => {
     expect((await send("gem6")).model).toBe(BACKUP);
     expect(hits).toEqual([MAIN, BACKUP]);
     expect(Date.now() - t).toBeLessThan(5000);
+  });
+  it("un saludo con el principal lento: responde el respaldo y el principal NO queda en pausa (solo era lento para un saludo)", async () => {
+    const hits = gem(() => new Promise<Response>(() => undefined)); // nunca contesta
+    expect((await send("gem6q")).model).toBe(BACKUP);
+    expect(hits).toEqual([MAIN, BACKUP]);
+    const g = (await db.doc("aiProviders/gemini").get()).data()!;
+    expect(g.modelCooldowns?.["gemini-3_5-flash-lite"] ?? 0).toBeLessThan(Date.now());
+    // El siguiente saludo ya no espera al lento: va directo al respaldo.
+    const hitsQ = gem(() => new Promise<Response>(() => undefined));
+    expect((await send("gem6t")).model).toBe(BACKUP);
+    expect(hitsQ).toEqual([BACKUP]);
+    // Una pregunta normal vuelve a probar primero al principal.
+    const hits2 = gem(() => sse("Respuesta del principal"));
+    const r2 = await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la fotosíntesis", model: "Mon-6.3-smart" }, "gem6r"), sink) as { model: string };
+    expect(hits2).toEqual([MAIN]); expect(r2.model).toBe(MAIN);
+  });
+  it("un saludo va primero al último modelo que respondió bien; una pregunta normal sigue el orden del panel", async () => {
+    gem(() => new Response("bad key", { status: 401 })); // el principal falla sin quedar en pausa
+    await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la lluvia", model: "Mon-6.3-smart" }, "gem8a"), sink);
+    const greet = gem(() => sse("principal"));
+    expect((await send("gem8b")).model).toBe(BACKUP);
+    expect(greet).toEqual([BACKUP]);
+    const normal = gem(() => sse("principal"));
+    await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame la nieve", model: "Mon-6.3-smart" }, "gem8c"), sink);
+    expect(normal).toEqual([MAIN]);
+  });
+  it("una pregunta normal con el principal lento sí lo pausa", async () => {
+    const hits = gem(() => new Promise<Response>(() => undefined));
+    const r = await h.chat(user({ action: "send", chatId: newChatId(), newChat: true, text: "explícame los volcanes", model: "Mon-6.3-smart" }, "gem6s"), sink) as { model: string };
+    expect(r.model).toBe(BACKUP); expect(hits).toEqual([MAIN, BACKUP]);
+    expect((await db.doc("aiProviders/gemini").get()).data()!.modelCooldowns["gemini-3_5-flash-lite"]).toBeGreaterThan(Date.now());
   });
   it("una clave mala (401) no se toma como saturación ni pausa el modelo", async () => {
     gem(() => new Response("bad key", { status: 401 }));

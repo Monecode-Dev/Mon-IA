@@ -3,6 +3,8 @@ import { useState } from "react";
 import { AlarmClock, Brain, Check, CircleAlert, Hash, ListTodo, Pencil, Plus, Repeat, Star, Trash2 } from "lucide-react";
 import { REPEAT_TEXT, dayLoad, duetAction, fmtDue, isToday, setDuetChannel, tomorrowNine, useDuetChannel, useDuetState } from "../lib/duetBoard";
 import type { DuetChannel, DuetRepeat, DuetTask } from "../lib/types";
+import DuetRoutines from "./DuetRoutines";
+import Minimons from "./Minimons";
 
 const LOAD_TEXT = { libre: "Día libre", ligero: "Día ligero", normal: "Día normal", cargado: "Día cargado" } as const;
 const CHANNEL_EMOJIS = ["💬", "📁", "🎯", "📚", "💼", "🏠", "✈️", "🎨", "💡", "🏛️"];
@@ -86,6 +88,7 @@ export default function DuetBoard({ uid, refreshKey, onSend, disabled }: { uid: 
       <CircleAlert size={16}/><span>{hello.text}</span>
       <button className="primary small" disabled={disabled} onClick={() => onSend(hello.prompt)}>Organizar con Duet</button>
     </div>}
+    <Minimons uid={uid} onSend={onSend} disabled={disabled}/>
     <div className="duet-cols">
       <section className="duet-card">
         <header><ListTodo size={16}/><b>Pendientes{ch ? ` de ${ch.name}` : ""}</b><span className={`duet-load ${load.level}`} title="Según tus pendientes de hoy y los vencidos">{LOAD_TEXT[load.level]}</span></header>
@@ -128,6 +131,7 @@ export default function DuetBoard({ uid, refreshKey, onSend, disabled }: { uid: 
             <button className="ghost small" title="Olvidar" onClick={() => run(duetAction({ op: "deleteFact", id: f.id }))}><Trash2 size={13}/></button></li>)}</ul>}
         {!ch && facts.length > 0 && <button className="linkish small" onClick={() => { if (confirm("¿Quieres que Mon Duet olvide todo lo que recuerda de ti?")) run(duetAction({ op: "forgetAll" })); }}>Olvidar todo</button>}
       </section>
+      {!ch && <DuetRoutines refreshKey={refreshKey}/>}
     </div>
     {err && <p className="support-err">{err}</p>}
   </div>;

@@ -1,6 +1,8 @@
 'use strict';
 
-const { app, BrowserWindow, shell, dialog } = require('electron');
+const electron = require('electron');
+const { app, BrowserWindow, shell, dialog } = electron;
+const { createControl } = require('./control.cjs');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
@@ -8,7 +10,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
+const { validateTerminalCommand, appendBoundedOutput, MAX_ACTIVE_JOBS, MAX_OUTPUT_CHARS, MAX_JOB_LIFETIME_MS, JOB_RETENTION_MS, hasTerminalCapacity, isValidJobId } = require('./terminal.cjs');
 const execFileAsync = promisify(execFile);
 
 const HOST = '127.0.0.1';
@@ -18,15 +21,20 @@ const ALLOWED_FQBN = new Set(['arduino:avr:uno','arduino:avr:mega','arduino:avr:
 const ALLOWED_CORES = new Set(['arduino:avr','arduino:renesas_uno']);
 const ALLOWED_BAUD = new Set([300,600,1200,2400,4800,9600,14400,19200,28800,38400,57600,74880,115200,230400]);
 let server;
+let control;
 let ollamaProcess;
 let monitorProcess;
 let monitorBuffer = '';
 let win;
+const terminalJobs = new Map();
+let pendingTerminalApprovals = 0;
+const MAX_RETAINED_TERMINAL_JOBS = 20;
 const configPath = () => path.join(app.getPath('userData'), 'monlocal-settings.json');
 async function readConfig() { try { return JSON.parse(await fs.promises.readFile(configPath(), 'utf8')); } catch { return {}; } }
 async function writeConfig(config) { const target = configPath(); await fs.promises.mkdir(path.dirname(target), { recursive: true }); const temp = `${target}.tmp`; await fs.promises.writeFile(temp, JSON.stringify(config, null, 2), { mode: 0o600 }); await fs.promises.rename(temp, target); }
 async function modelDirectory() { const config = await readConfig(); return process.env.OLLAMA_MODELS || config.modelsDirectory || path.join(os.homedir(), '.ollama', 'models'); }
 
+const OFFICIAL_ORIGINS = ['https://mon-ia-system.vercel.app'];
 async function allowedOrigin(origin) {
   if (!origin) return true; // CLI / procesos locales; los navegadores siempre envían Origin.
   if (origin === 'null') return false;
@@ -34,6 +42,8 @@ async function allowedOrigin(origin) {
     const u = new URL(origin);
     if (!['http:', 'https:'].includes(u.protocol)) return false;
     if (['localhost', '127.0.0.1'].includes(u.hostname) && [5173, 4173, 32145].includes(Number(u.port || (u.protocol === 'https:' ? 443 : 80)))) return true;
+    // La web oficial de Mon IA viene autorizada: no hace falta escribir el dominio a mano (cada acción delicada sigue pidiendo permiso aquí).
+    if (OFFICIAL_ORIGINS.includes(origin)) return true;
     const config = await readConfig();
     const configured = [...(process.env.MONLOCAL_ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean), ...(Array.isArray(config.allowedOrigins) ? config.allowedOrigins : [])];
     return configured.includes(origin);
@@ -104,7 +114,95 @@ function stopMonitor() {
   if (monitorProcess && !monitorProcess.killed) monitorProcess.kill();
   monitorProcess = null;
 }
+async function getTerminalWorkspace() {
+  const config = await readConfig();
+  const candidate = typeof config.terminalWorkspace === 'string' ? config.terminalWorkspace : '';
+  if (!candidate || !path.isAbsolute(candidate)) return null;
+  try {
+    const real = await fs.promises.realpath(candidate);
+    const stat = await fs.promises.stat(real);
+    return stat.isDirectory() ? real : null;
+  } catch { return null; }
+}
+function activeTerminalJobs() { return [...terminalJobs.values()].filter(job => job.status === 'running').length; }
+function appendTerminalOutput(job, chunk) {
+  const result = appendBoundedOutput(job.output, chunk, MAX_OUTPUT_CHARS);
+  job.output = result.output;
+  job.truncated = job.truncated || result.truncated;
+}
+function finishTerminalJob(job, status, exitCode = null, error = '') {
+  if (!job || job.status !== 'running') return;
+  job.status = status;
+  job.exitCode = Number.isInteger(exitCode) ? exitCode : null;
+  if (error) appendTerminalOutput(job, `\n${error}\n`);
+  job.finishedAt = Date.now();
+  clearTimeout(job.timer);
+  job.cleanupTimer = setTimeout(() => terminalJobs.delete(job.id), JOB_RETENTION_MS);
+  job.cleanupTimer.unref?.();
+}
+function stopTerminalJob(job, reason = 'stopped') {
+  if (!job || job.status !== 'running') return false;
+  clearTimeout(job.timer);
+  job.status = reason;
+  job.finishedAt = Date.now();
+  try {
+    if (process.platform === 'win32' && job.proc?.pid) {
+      execFile('taskkill', ['/PID', String(job.proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    } else if (job.proc?.pid) {
+      try { process.kill(-job.proc.pid, 'SIGTERM'); } catch { job.proc.kill('SIGTERM'); }
+      const killTimer = setTimeout(() => { try { process.kill(-job.proc.pid, 'SIGKILL'); } catch { /* terminó */ } }, 1200);
+      killTimer.unref?.();
+    }
+  } catch { try { job.proc?.kill(); } catch { /* terminado */ } }
+  job.cleanupTimer = setTimeout(() => terminalJobs.delete(job.id), JOB_RETENTION_MS);
+  job.cleanupTimer.unref?.();
+  return true;
+}
+function pruneTerminalJobs() {
+  const ended = [...terminalJobs.values()].filter(job => job.status !== 'running').sort((a, b) => (a.finishedAt || a.startedAt) - (b.finishedAt || b.startedAt));
+  while (terminalJobs.size >= MAX_ACTIVE_JOBS + MAX_RETAINED_TERMINAL_JOBS && ended.length) {
+    const oldest = ended.shift();
+    clearTimeout(oldest.cleanupTimer);
+    terminalJobs.delete(oldest.id);
+  }
+}
+function startTerminalJob(command, cwd) {
+  pruneTerminalJobs();
+  let executable; let args;
+  if (process.platform === 'win32') {
+    executable = process.env.MONLOCAL_POWERSHELL || 'powershell.exe';
+    args = ['-NoLogo', '-NoProfile', '-Command', command];
+  } else if (process.platform === 'darwin') {
+    executable = '/bin/zsh';
+    args = ['-lc', command];
+  } else {
+    executable = '/bin/bash';
+    args = ['-lc', command];
+  }
+  const proc = spawn(executable, args, { cwd, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+  const job = { id: randomUUID(), command, cwd, proc, output: '', truncated: false, status: 'running', exitCode: null, startedAt: Date.now(), finishedAt: null, timer: null, cleanupTimer: null };
+  terminalJobs.set(job.id, job);
+  proc.stdout?.on('data', chunk => appendTerminalOutput(job, chunk.toString('utf8')));
+  proc.stderr?.on('data', chunk => appendTerminalOutput(job, chunk.toString('utf8')));
+  proc.once('error', error => finishTerminalJob(job, 'error', null, error.message || 'No se pudo iniciar el comando.'));
+  proc.once('close', (code, signal) => {
+    if (job.status !== 'running') return;
+    if (signal) appendTerminalOutput(job, `\n[Proceso finalizado por señal ${signal}]\n`);
+    finishTerminalJob(job, code === 0 ? 'completed' : 'failed', code);
+  });
+  job.timer = setTimeout(() => {
+    appendTerminalOutput(job, '\n[MonLocal detuvo el proceso al alcanzar el límite de 10 minutos.]\n');
+    stopTerminalJob(job, 'timeout');
+  }, MAX_JOB_LIFETIME_MS);
+  job.timer.unref?.();
+  return job;
+}
+function terminalJobView(job) {
+  return { jobId: job.id, command: job.command, cwd: job.cwd, output: job.output, truncated: job.truncated, status: job.status, exitCode: job.exitCode, startedAt: job.startedAt, finishedAt: job.finishedAt };
+}
+
 function startBridge() {
+  control = createControl(electron);
   server = http.createServer(async (req, res) => {
     const origin = req.headers.origin || '';
     const host = String(req.headers.host || '').toLowerCase();
@@ -121,6 +219,58 @@ function startBridge() {
         return send(res, 200, { ok: true, name: 'MonLocal', version: app.getVersion(), engine: version ? 'Ollama' : 'not-ready', engineVersion: version }, origin);
       }
       if (req.method === 'GET' && url.pathname === '/system/resources') return send(res, 200, { ok: true, ...(await systemResources()) }, origin);
+      if (req.method === 'GET' && url.pathname === '/terminal/status') {
+        const workspace = await getTerminalWorkspace();
+        return send(res, 200, { ok: true, supported: true, platform: process.platform, shell: process.platform === 'win32' ? 'PowerShell' : process.platform === 'darwin' ? 'zsh' : 'bash', workspace, activeJobs: activeTerminalJobs(), maxActiveJobs: MAX_ACTIVE_JOBS, maxJobMinutes: Math.round(MAX_JOB_LIFETIME_MS / 60000) }, origin);
+      }
+      if (req.method === 'POST' && url.pathname === '/terminal/choose-workspace') {
+        if (!win || win.isDestroyed()) return send(res, 503, { ok: false, error: 'La ventana de MonLocal no está disponible.' }, origin);
+        const choice = await dialog.showOpenDialog(win, { title: 'Elige la carpeta de trabajo de Mon IA', properties: ['openDirectory', 'createDirectory'] });
+        if (choice.canceled || !choice.filePaths?.[0]) return send(res, 200, { ok: true, canceled: true, workspace: await getTerminalWorkspace() }, origin);
+        const selected = await fs.promises.realpath(choice.filePaths[0]);
+        const stat = await fs.promises.stat(selected);
+        if (!stat.isDirectory()) return send(res, 400, { ok: false, error: 'Selecciona una carpeta válida.' }, origin);
+        const config = await readConfig(); config.terminalWorkspace = selected; await writeConfig(config);
+        return send(res, 200, { ok: true, canceled: false, workspace: selected }, origin);
+      }
+      if (req.method === 'POST' && url.pathname === '/terminal/run') {
+        const body = await readBody(req, 12 * 1024);
+        const checked = validateTerminalCommand(body.command);
+        if (!checked.ok) return send(res, 400, { ok: false, error: checked.error }, origin);
+        const workspace = await getTerminalWorkspace();
+        if (!workspace) return send(res, 409, { ok: false, error: 'Primero selecciona una carpeta de trabajo.' }, origin);
+        if (!hasTerminalCapacity(activeTerminalJobs(), pendingTerminalApprovals, MAX_ACTIVE_JOBS)) return send(res, 429, { ok: false, error: `Ya hay ${MAX_ACTIVE_JOBS} procesos activos o esperando autorización. Detén uno o espera a que termine una autorización.` }, origin);
+        if (!win || win.isDestroyed()) return send(res, 503, { ok: false, error: 'La ventana de MonLocal no está disponible para pedir autorización.' }, origin);
+        // Reserva un cupo mientras el usuario decide; evita superar el límite con solicitudes simultáneas.
+        pendingTerminalApprovals++;
+        try {
+          const approval = await dialog.showMessageBox(win, {
+            type: 'warning', title: 'MonLocal · Autorizar comando de terminal', noLink: true,
+            buttons: ['Ejecutar comando', 'Cancelar'], defaultId: 1, cancelId: 1,
+            message: 'Mon IA solicita ejecutar un comando en tu computadora.',
+            detail: `Carpeta de trabajo:\n${workspace}\n\nComando completo (sin recortar):\n${checked.command}\n\nLos comandos se ejecutan con los permisos de tu cuenta de usuario y pueden acceder a otros archivos del equipo. Revisa el comando completo antes de autorizarlo. MonLocal bloquea algunas operaciones destructivas conocidas, pero no es una caja de arena del sistema.`
+          });
+          if (approval.response !== 0) return send(res, 403, { ok: false, code: 'denied', error: 'Comando cancelado. No se ejecutó.' }, origin);
+          const job = startTerminalJob(checked.command, workspace);
+          return send(res, 202, { ok: true, ...terminalJobView(job) }, origin);
+        } finally {
+          pendingTerminalApprovals = Math.max(0, pendingTerminalApprovals - 1);
+        }
+      }
+      const terminalJobMatch = /^\/terminal\/jobs\/([a-f0-9-]{36})$/i.exec(url.pathname);
+      if (req.method === 'GET' && terminalJobMatch) {
+        const jobId = terminalJobMatch[1];
+        if (!isValidJobId(jobId) || !terminalJobs.has(jobId)) return send(res, 404, { ok: false, error: 'No se encontró ese proceso. Puede que ya haya caducado.' }, origin);
+        return send(res, 200, { ok: true, ...terminalJobView(terminalJobs.get(jobId)) }, origin);
+      }
+      if (req.method === 'POST' && url.pathname === '/terminal/stop') {
+        const body = await readBody(req, 4096);
+        if (!isValidJobId(body.jobId)) return send(res, 400, { ok: false, error: 'Identificador de proceso no válido.' }, origin);
+        const job = terminalJobs.get(body.jobId);
+        if (!job) return send(res, 404, { ok: false, error: 'No se encontró ese proceso.' }, origin);
+        const stopped = stopTerminalJob(job, 'stopped');
+        return send(res, 200, { ok: true, stopped }, origin);
+      }
       if (req.method === 'POST' && url.pathname === '/settings/allow-origin') {
         const body = await readBody(req, 4096);
         if (body.confirm !== true || typeof body.origin !== 'string') return send(res, 400, { ok: false, error: 'Debes confirmar el dominio.' }, origin);
@@ -305,6 +455,21 @@ SHA-256 verificado.` }, origin);
       }
       if (req.method === 'POST' && url.pathname === '/arduino/monitor/stop') { stopMonitor(); return send(res, 200, { ok: true, stopped: true }, origin); }
       if (req.method === 'POST' && url.pathname === '/open/ollama') { await shell.openExternal('https://ollama.com/download/windows'); return send(res, 200, { ok: true }, origin); }
+      // ───── Control del equipo (Mon Dive Fase 2): solo con permiso nativo, con atajo de emergencia ─────
+      if (url.pathname.startsWith('/control/')) {
+        const fail = (e) => send(res, { unsupported: 501, denied: 403, busy: 409, no_killswitch: 503, stopped: 409, bad_token: 401 }[e.code] || 422, { ok: false, code: e.code || 'error', error: e.message || 'No se pudo completar la acción.' }, origin);
+        try {
+          if (req.method === 'GET' && url.pathname === '/control/status') return send(res, 200, { ok: true, ...control.status() }, origin);
+          if (req.method === 'POST' && url.pathname === '/control/start') {
+            const body = await readBody(req, 4096); if (body.confirm !== true) return send(res, 400, { ok: false, error: 'Falta la confirmación.' }, origin);
+            return send(res, 200, { ok: true, ...(await control.start(origin)) }, origin);
+          }
+          if (req.method === 'GET' && url.pathname === '/control/screenshot') return send(res, 200, { ok: true, ...(await control.screenshot(url.searchParams.get('token') || '')) }, origin);
+          if (req.method === 'POST' && url.pathname === '/control/act') { const body = await readBody(req, 16 * 1024); return send(res, 200, { ok: true, ...(await control.act(body.token, body.action)) }, origin); }
+          if (req.method === 'POST' && url.pathname === '/control/overlay') { const body = await readBody(req, 8 * 1024); return send(res, 200, { ok: true, ...(await control.setMarks(body.token, body.marks)) }, origin); }
+          if (req.method === 'POST' && url.pathname === '/control/stop') { control.stop('web'); return send(res, 200, { ok: true, stopped: true }, origin); }
+        } catch (e) { return fail(e); }
+      }
       return send(res, 404, { ok: false, error: 'Ruta no encontrada.' }, origin);
     } catch (error) {
       return send(res, 503, { ok: false, error: error.message || 'No se pudo completar la operación local.' }, origin);
@@ -323,5 +488,6 @@ if (!app.requestSingleInstanceLock()) { app.quit(); } else {
   app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => { startBridge(); createWindow(); });
 }
+app.on('before-quit', () => { for (const job of terminalJobs.values()) stopTerminalJob(job, 'stopped'); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { stopMonitor(); server?.close(); if (ollamaProcess && !ollamaProcess.killed) ollamaProcess.kill(); });
+app.on('before-quit', () => { try { control?.stop('quit'); } catch { /* sin sesión */ } stopMonitor(); server?.close(); if (ollamaProcess && !ollamaProcess.killed) ollamaProcess.kill(); });

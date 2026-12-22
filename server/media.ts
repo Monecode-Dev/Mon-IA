@@ -6,7 +6,7 @@ export type MediaKind = "video" | "music";
 
 export interface MediaStep { provider: VideoProvider; model: string }
 export interface MediaSettings {
-  video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string };
+  video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string; /** Videos con un modelo de video real (de pago, por ejemplo Veo con la clave de Gemini). Apagado: animación gratis. */ real: boolean };
   music: { enabled: boolean; falModel: string };
   perDay: { guest: number; free: number; paid: number };
   /** Modelo principal y respaldos, en orden: si uno falla o no tiene clave, se usa el siguiente. */
@@ -21,7 +21,7 @@ export interface MediaSettings {
 }
 
 export const DEFAULT_MEDIA: MediaSettings = {
-  video: { enabled: true, provider: "fal", veoModel: "veo-3.1-fast-generate-preview", falModel: "fal-ai/veo3/fast", runwayModel: "gen4.5" },
+  video: { enabled: true, provider: "fal", veoModel: "veo-3.0-fast-generate-001", falModel: "fal-ai/veo3/fast", runwayModel: "gen4.5", real: false },
   music: { enabled: true, falModel: "fal-ai/lyria2" },
   perDay: { guest: 1, free: 2, paid: 10 },
   videoChain: [{ provider: "fal", model: "fal-ai/veo3/fast" }],
@@ -75,7 +75,7 @@ function normalizeMediaBase(raw: unknown): Pick<MediaSettings, "video" | "music"
   const provider = v.provider === "veo" || v.provider === "runway" || v.provider === "fal" ? v.provider : DEFAULT_MEDIA.video.provider;
   return {
     video: {
-      enabled: v.enabled !== false, provider,
+      enabled: v.enabled !== false, provider, real: v.real === true,
       veoModel: model(v.veoModel, DEFAULT_MEDIA.video.veoModel),
       falModel: model(v.falModel, DEFAULT_MEDIA.video.falModel),
       runwayModel: model(v.runwayModel, DEFAULT_MEDIA.video.runwayModel)
@@ -162,4 +162,22 @@ export function safeProviderUrl(u: unknown): string | null {
 /** Veo: nombre de la operación → URL de estado. */
 export function veoOperationUrl(name: unknown): string | null {
   return typeof name === "string" && /^models\/[a-z0-9.-]+\/operations\/[a-z0-9_-]+$/i.test(name) ? `https://generativelanguage.googleapis.com/v1beta/${name}` : null;
+}
+
+export interface GeminiModel { id: string; name: string; methods: string[]; video: boolean; image: boolean; audio: boolean }
+/** Lista de modelos de la clave de Gemini (respuesta de /v1beta/models), con lo que sabe hacer cada uno. */
+export function parseGeminiModels(pages: unknown[]): GeminiModel[] {
+  const out = new Map<string, GeminiModel>();
+  for (const pg of pages) {
+    const list = (pg && typeof pg === "object" ? (pg as { models?: unknown }).models : null);
+    for (const m of Array.isArray(list) ? list : []) {
+      const o = (m && typeof m === "object" ? m : {}) as Record<string, unknown>;
+      const id = String(o.name ?? "").replace(/^models\//, "");
+      if (!MODEL_RE.test(id) || id.includes("..") || out.has(id)) continue;
+      const methods = (Array.isArray(o.supportedGenerationMethods) ? o.supportedGenerationMethods : []).map(String).slice(0, 12);
+      const video = methods.includes("predictLongRunning") && /veo|video/i.test(id);
+      out.set(id, { id, name: String(o.displayName ?? id).slice(0, 80), methods, video, image: /image|imagen|nano-banana/i.test(id), audio: /tts|audio|lyria|live/i.test(id) });
+    }
+  }
+  return [...out.values()].sort((a, b) => Number(b.video) - Number(a.video) || a.id.localeCompare(b.id));
 }

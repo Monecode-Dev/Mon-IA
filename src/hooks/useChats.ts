@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { collection, doc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
+import { collection, doc, getDoc, onSnapshot, orderBy, query, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
-import { call, streamChat } from "../lib/api";
+import { call, describeError, streamChat } from "../lib/api";
 import { notify } from "../lib/notify";
+import { asksSomething, startJob, syncJobs, tagOf } from "../lib/activity";
+/** Abre una conversación en el chat (desde el indicador «Trabajando» o un aviso). */
+const openChatTab = () => window.dispatchEvent(new CustomEvent("mon:open-tab", { detail: "chat" }));
 import type { ChatMessage, ChatMeta, UsageSummary } from "../lib/types";
 import { readLocalAlias, type AiMode } from "../lib/monLocal";
 import { phoneModelById, readPhoneModel } from "../lib/phoneLocal";
+import { sys } from "../lib/systems";
+/** ¿Sigue trabajando el servidor en esa conversación? (Vercel corta a los 5 minutos.) */
+const fresh = (w?: ChatMeta["working"]) => !!w && Date.now() - Number(w.since || 0) < 330_000 && Date.now() - Number(w.atMs || 0) < 200_000;
 
 type LocalChat = { id: string; title: string; model: string; updatedAtMs: number; messages: ChatMessage[] };
 const LOCAL_CHATS_KEY = "mon-ai-local-chats-v1";
@@ -30,7 +36,7 @@ function localAlias(mode: AiMode): string {
   return mode === "phone" ? (phoneModelById(readPhoneModel())?.name ?? "Modelo del teléfono") : (readLocalAlias() || "Modelo local");
 }
 
-export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud") {
+export function useChats(uid: string | undefined, model: string, ensureUser?: () => Promise<void>, effort = "medio", agentId?: string, aiMode: AiMode = "cloud", extra: { lite?: boolean; sources?: boolean; emojis?: boolean; workMode?: "app" | "tools" | "auto"; projectId?: string; temporary?: boolean } = {}) {
   /** Computadora (Ollama) y teléfono (en el navegador) guardan las conversaciones solo en este dispositivo. */
   const isLocal = aiMode === "computer" || aiMode === "phone";
   const [chats, setChats] = useState<ChatMeta[]>([]);
@@ -40,11 +46,32 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   const [streaming, setStreaming] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // El aviso de error es de la conversación donde pasó: al abrir otra (o una nueva) ya no se muestra.
+  const keepError = useRef(false); // un envío nuevo que falló cierra su conversación vacía, pero su aviso se queda
+  useEffect(() => { if (keepError.current) keepError.current = false; else setError(null); }, [activeId]);
   const [guestLeft, setGuestLeft] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const abort = useRef<AbortController | null>(null);
-
+  const extraRef = useRef(extra); extraRef.current = extra;
+  const chatsRef = useRef<ChatMeta[]>([]); chatsRef.current = chats;
+  /** Conversación que este navegador está escribiendo en vivo (para no avisar dos veces). */
+  const liveId = useRef<string | null>(null);
+  // Mon Background: cuando una conversación termina de trabajar en el servidor (sin que este navegador la siguiera en vivo), se avisa.
+  const prevWorking = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const now = new Set(chats.filter(c => fresh(c.working)).map(c => c.id));
+    for (const id of prevWorking.current) if (!now.has(id) && id !== liveId.current) {
+      const c = chats.find(x => x.id === id);
+      if (c) notify({ kind: "reply", cat: "done", title: "Mon terminó en segundo plano", body: c.title, tab: "chat", tag: tagOf(`bg-${id}`) });
+    }
+    prevWorking.current = now;
+    // El indicador «Trabajando» también muestra las respuestas que siguen en el servidor (Mon Background).
+    syncJobs("bg-", chats.filter(c => now.has(c.id) && c.id !== liveId.current).map(c => ({
+      id: `bg-${c.id}`, kind: "reply" as const, title: c.title || "Una conversación", step: "Respondiendo en segundo plano", tab: "chat",
+      startMs: Number(c.working?.since) || undefined, open: () => { setActiveId(c.id); openChatTab(); },
+    })), false);
+  }, [chats]);
   // Al cambiar de cuenta o de modo se cierra la conversación abierta. No cuando alguien sin cuenta
   // envía su primer mensaje y se crea su sesión de invitado: ahí la conversación nueva debe seguir a la vista.
   const lastScope = useRef<{ uid: string | undefined; aiMode: AiMode } | null>(null);
@@ -62,6 +89,15 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     return onSnapshot(q, s => setChats(s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<ChatMeta, "id">) }))), () => setError("No se pudo cargar el historial."));
   }, [uid, aiMode]);
 
+  // Chat temporal: al salir de él (otra conversación, chat nuevo o cerrar Mon IA) se borra. Los que quedaron de antes se borran al abrir.
+  const tempSeen = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (isLocal || !uid) return;
+    for (const c of chats) if (c.temporary && c.id !== activeId && !tempSeen.current.has(c.id) && c.id !== liveId.current) {
+      tempSeen.current.add(c.id); void call.deleteChat(c.id).catch(() => tempSeen.current.delete(c.id));
+    }
+  }, [chats, activeId, uid, isLocal]);
+
   useEffect(() => {
     if (isLocal) {
       setMessages(activeId ? localChats.find(c => c.id === activeId)?.messages ?? [] : []);
@@ -75,22 +111,52 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
   const run = useCallback(async (req: Parameters<typeof streamChat>[0]) => {
     setError(null); setSending(true); setStreaming(""); setStatus("Analizando solicitud");
     abort.current = new AbortController();
+    let raf = 0;
+    // Trabajo visible en el indicador «Trabajando» y en los avisos (como en Claude Duet).
+    const chatTitle = chatsRef.current.find(c => c.id === req.chatId)?.title;
+    const asked = ("text" in req && typeof req.text === "string" ? req.text : "").replace(/\s+/g, " ").trim();
+    const job = startJob({
+      id: `chat-${req.chatId}`, kind: "reply", tab: "chat", step: "Analizando solicitud",
+      title: req.action === "continue" ? "Continuando la respuesta" : req.action === "regenerate" ? "Otra respuesta" : chatTitle || (asked ? `«${asked.slice(0, 48)}${asked.length > 48 ? "…" : ""}»` : "Tu mensaje"),
+      open: () => { setActiveId(req.chatId); openChatTab(); },
+    });
+    let wrote = false;
+    const onStatus = (st: string) => { setStatus(st); if (st) job.step(st); };
+    let finished = false;
     try {
       let text = "";
-      const r = await streamChat(req, d => { text += d; setStatus(""); setStreaming(s => s + d); }, abort.current.signal, setStatus);
-      // Aviso si la persona cambió de pestaña o minimizó mientras la IA respondía.
+      liveId.current = req.chatId;
+      const noEmoji = extraRef.current.emojis === false ? { emojis: false } : {};
+      const cloudExtra = aiMode === "cloud" ? { ...(req.action === "send" || req.action === "edit" ? (extraRef.current.sources ? { sources: true } : {}) : {}), ...(extraRef.current.lite ? { lite: true } : {}), ...noEmoji, workMode: extraRef.current.workMode ?? "app", ...(extraRef.current.projectId ? { projectId: extraRef.current.projectId } : {}) } : {};
+      // Velocidad en celular: se pintan los trozos del streaming una vez por cuadro (no una vez por trozo).
+      let buf = "";
+      const flush = () => { raf = 0; const b = buf; buf = ""; if (b) setStreaming(s => s + b); };
+      const r = await streamChat({ ...req, ...cloudExtra }, d => { text += d; buf += d; setStatus(""); if (!wrote) { wrote = true; job.step("Escribiendo la respuesta"); } if (!raf) raf = requestAnimationFrame(flush); }, abort.current.signal, onStatus);
+      // Aviso si la persona cambió de pestaña, de apartado o minimizó mientras la IA respondía.
       if (r && !("pending" in r && r.pending)) {
-        const body = (text || ("localAnswer" in r ? String(r.localAnswer || "") : "")).replace(/[#*_`>\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
-        notify({ kind: "reply", title: "La IA ya respondió", body, tab: "chat", onlyWhenHidden: true });
+        const full = text || ("localAnswer" in r ? String(r.localAnswer || "") : "");
+        const body = full.replace(/[#*_`>\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
+        if (asksSomething(full)) job.needs({ title: "Mon IA te pregunta algo", body, tab: "chat", onlyWhenAway: true });
+        else job.done({ title: "Mon IA ya respondió", body, tab: "chat", onlyWhenAway: true });
+        finished = true;
       }
       if ("guestLeft" in r && typeof r.guestLeft === "number") setGuestLeft(r.guestLeft);
       if ("usage" in r && r.usage) setUsage(r.usage);
       return r;
     } catch (e) {
-      if ((e as Error).name !== "AbortError") { setError(e); const u = (e as { details?: { usage?: UsageSummary } }).details?.usage; if (u) setUsage(u); }
+      // Si se cortó la conexión pero el servidor sigue trabajando (Mon Background), no es un error: la respuesta llega sola.
+      const kind = (e as { details?: { kind?: string } }).details?.kind;
+      const stillWorking = (kind === "partial" || kind === "network" || kind === "offline") && fresh(chatsRef.current.find(c => c.id === req.chatId)?.working);
+      if ((e as Error).name !== "AbortError" && !stillWorking) {
+        setError(e); const u = (e as { details?: { usage?: UsageSummary } }).details?.usage; if (u) setUsage(u);
+        const info = describeError(e); job.fail({ title: info.title, body: info.message, tab: "chat", onlyWhenAway: true }); finished = true;
+      }
+      if (stillWorking) return { chatId: req.chatId, messageId: "", provider: "", model: "", pending: true };
+      // Si la respuesta se cortó, el mensaje ya quedó guardado: no se vuelve a mandar (la caja de texto se limpia) y se puede «Continuar».
+      if ((e as { details?: { kind?: string } }).details?.kind === "partial" && req.action !== "continue" && !req.messages) return { chatId: req.chatId, messageId: "", provider: "", model: "", cut: true };
       return null;
-    } finally { setSending(false); setStreaming(""); setStatus(""); }
-  }, []);
+    } finally { if (!finished) job.cancel(); if (raf) cancelAnimationFrame(raf); setSending(false); setStreaming(""); setStatus(""); liveId.current = null; }
+  }, [aiMode]);
 
   const saveLocal = useCallback((next: LocalChat[]) => {
     const sorted = [...next].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, 100);
@@ -122,8 +188,13 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     }
     if (activeId && !forceNew) return Boolean(await run({ action: "send", chatId: activeId, text, image, model, effort }));
     const id = newId(); setActiveId(id);
-    const ok = await run({ action: "send", chatId: id, newChat: true, text, image, model, effort, agentId });
-    if (!ok) setActiveId(null);
+    const ok = await run({ action: "send", chatId: id, newChat: true, text, image, model, effort, agentId, ...(extraRef.current.temporary && !agentId ? { temporary: true } : {}) });
+    // Si falló pero el servidor ya guardó la conversación con tu mensaje (p. ej. «muy ocupada»), se queda abierta:
+    // así «Reintentar» pide la respuesta otra vez en vez de crear otra conversación con el mismo mensaje.
+    if (!ok) {
+      const kept = uid && db ? await getDoc(doc(db, "users", uid, "chats", id)).then(d => d.exists()).catch(() => false) : false;
+      if (!kept) { keepError.current = true; setActiveId(null); }
+    }
     return Boolean(ok);
   }, [uid, sending, activeId, model, effort, agentId, run, ensureUser, aiMode, localChats, saveLocal]);
 
@@ -157,7 +228,20 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     if (aiMode === "cloud") await run({ action: "edit", chatId: activeId, messageId, text, model, effort });
   }, [activeId, sending, aiMode, localChats, model, effort, run, saveLocal]);
 
-  const stop = useCallback(() => abort.current?.abort(), []);
+  /** La respuesta se cortó: Mon IA sigue desde donde se quedó en ese mismo mensaje. */
+  const cont = useCallback(async () => {
+    if (!activeId || sending || aiMode !== "cloud") return;
+    await run({ action: "continue", chatId: activeId, model, effort });
+  }, [activeId, sending, aiMode, model, effort, run]);
+  /** Corregir un mensaje sin volver a enviarlo (tuyo o de Mon IA). */
+  const fix = useCallback(async (messageId: string, text: string) => {
+    if (!activeId || isLocal) return;
+    try { await call.chatEdit(activeId, "fix", { messageId, text }); } catch (e) { setError(e); }
+  }, [activeId, isLocal]);
+  /** Detener: corta la respuesta en el servidor también (si no, seguiría en segundo plano). */
+  const stop = useCallback(() => { const id = liveId.current ?? activeId; abort.current?.abort(); if (id && aiMode === "cloud" && uid) void sys.chatStop(id).catch(() => undefined); }, [activeId, aiMode, uid]);
+  const stopBackground = useCallback((id?: string) => { const c = id ?? activeId; if (c && uid) void sys.chatStop(c).catch(() => undefined); }, [activeId, uid]);
+  const working = chats.filter(c => fresh(c.working));
   const rename = useCallback(async (id: string, title: string) => {
     const t = title.trim().slice(0, 80); if (!t) return;
     if (isLocal) { saveLocal(localChats.map(c => c.id === id ? { ...c, title: t, updatedAtMs: Date.now() } : c)); return; }
@@ -169,5 +253,5 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
     try { await call.deleteChat(id); if (activeId === id) setActiveId(null); } catch (e) { setError(e); }
   }, [activeId, aiMode, localChats, saveLocal]);
 
-  return { chats, activeId, setActiveId, messages, streaming, sending, status, error, setError, send, guestLeft, setGuestLeft, usage, setUsage, startNew, regenerate, edit, stop, rename, remove };
+  return { chats, activeId, setActiveId, messages, streaming, sending, status, error, setError, send, guestLeft, setGuestLeft, usage, setUsage, startNew, regenerate, edit, cont, fix, stop, stopBackground, working, rename, remove };
 }

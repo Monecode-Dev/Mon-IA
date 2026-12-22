@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "./firebase";
+import { applyCustomModels, cleanCustomModels, type CustomModel } from "./plans";
 
 export interface SpecialInteraction {
   id: string; enabled: boolean; trigger: string; match: "contains" | "question" | "starts";
@@ -34,10 +35,31 @@ export function mergePublic(d: Partial<PublicConfig> | undefined): PublicConfig 
   return { announcement: { ...D.announcement, ...x.announcement }, maintenance: { ...D.maintenance, ...x.maintenance }, suggestions: Array.isArray(x.suggestions) ? x.suggestions : [], interactions, imageLibrary: Array.isArray(x.imageLibrary) ? x.imageLibrary.filter((v): v is LibraryImage => !!v && typeof v.id === "string" && typeof v.name === "string" && typeof v.url === "string" && /^https:\/\//i.test(v.url)).slice(0, 100) : [],
     images: { ...D.images, ...x.images }, guests: { ...D.guests, ...x.guests }, code: { ...D.code, ...x.code }, apps: { ...D.apps, ...x.apps } };
 }
+const PUBLIC_CACHE = "mon-public-config-cache";
+/** Última configuración pública vista en este dispositivo: la app arranca con ella y no salta cuando llega la de internet. */
+function cachedPublic(): PublicConfig {
+  try {
+    const v = localStorage.getItem(PUBLIC_CACHE); if (!v) return DEFAULT_PUBLIC;
+    const raw = JSON.parse(v) as Partial<PublicConfig> & { customModels?: unknown };
+    applyCustomModels(cleanCustomModels(raw.customModels));
+    return mergePublic(raw);
+  } catch { return DEFAULT_PUBLIC; }
+}
 export function usePublicConfig(): PublicConfig {
-  const [c, setC] = useState(DEFAULT_PUBLIC);
-  useEffect(() => { if (!db) return; return onSnapshot(doc(db, "config", "public"), s => setC(mergePublic(s.data() as Partial<PublicConfig>)), () => undefined); }, []);
+  const [c, setC] = useState(cachedPublic); const [, setModelsVersion] = useState(0);
+  useEffect(() => { if (!db) return; return onSnapshot(doc(db, "config", "public"), s => {
+    // Los modelos Mon del panel se suman a las listas de planes; si cambian, la app se vuelve a dibujar.
+    if (applyCustomModels(cleanCustomModels(s.data()?.customModels))) setModelsVersion(v => v + 1);
+    try { const json = JSON.stringify(s.data() ?? {}); if (json.length < 300_000) localStorage.setItem(PUBLIC_CACHE, json); } catch { /* sin almacenamiento */ }
+    setC(mergePublic(s.data() as Partial<PublicConfig>));
+  }, () => undefined); }, []);
   return c;
+}
+/** Modelos Mon creados en el panel (para editarlos). */
+export function useCustomModels(): CustomModel[] | null {
+  const [list, setList] = useState<CustomModel[] | null>(null);
+  useEffect(() => { if (!db) return; return onSnapshot(doc(db, "config", "public"), s => setList(cleanCustomModels(s.data()?.customModels)), () => undefined); }, []);
+  return list;
 }
 /** El panel recuerda en este dispositivo que ya escribiste la frase (el servidor sigue exigiendo ser administrador). */
 const KEY = (uid: string) => `mon-admin-ok-${uid}`;

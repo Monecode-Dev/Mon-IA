@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { doc, onSnapshot, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from "../../lib/firebase";
+import AutoConfigBar from "./AutoConfigBar";
+import { Smartphone } from "lucide-react";
 
 const ALIASES = [
   ["Mon-5.5", "Rápido y equilibrado"], ["Mon-5.3-flash", "Respuestas rápidas"], ["Mon-6.3-smart", "Explicaciones cuidadosas"],
@@ -48,6 +50,7 @@ export default function MonLocalAdmin() {
     finally { setSaving(false); }
   }
   return <div>
+    <AutoConfigBar zone="monlocal" canUndo/>
     <div className="notice"><b>MonLocal · administración central</b><p className="tiny">Mon-5.5, Mon-5.3-flash, Mon-6.3-smart, Mon-7.5, Mon-2.4-Picture, Mon-7.7, Mon-6.8-Code, Mon-10.2-Thinking y Mon-9.8-code son alias comerciales de Mon IA, no identificadores de modelos reales. El motor local seleccionado es Ollama (tercero). No se ofrece una descarga hasta que el administrador introduzca un identificador real comprobado en el catálogo.</p></div>
     <div className="panel">
       <label className="toggle-row"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)}/><span><b>Habilitar MonLocal</b><small className="muted">Habilita el uso de asignaciones locales verificadas.</small></span></label>
@@ -74,6 +77,8 @@ export default function MonLocalAdmin() {
         <p className="tiny muted">Proveedor/motor: Ollama · Modalidad local: computadora. La disponibilidad e instalación se comprueban en el dispositivo; esta ficha no prueba compatibilidad por sí sola.</p>
       </div>;
     })}
+    <div className="panel"><b><Smartphone size={15}/> Local Teléfono</b>
+      <p className="tiny muted">No hay nada que configurar aquí: el modelo corre dentro del navegador de cada teléfono. En Configuración → Modos de IA → Local Teléfono, el botón «Configurar todo» elige Qwen2.5 0.5B o 1.5B según la memoria del teléfono, lo descarga, lo deja elegido y lo prueba. El botón de arriba revisa que esas descargas funcionen.</p></div>
     <div className="cfg-save"><button className="primary" disabled={saving} onClick={() => void save()}>{saving ? "Guardando…" : "Guardar MonLocal"}</button></div>
     {message && <p className="tiny muted" role="status">{message}</p>}
   </div>;

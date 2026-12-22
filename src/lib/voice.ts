@@ -27,21 +27,25 @@ export function micError(e: unknown): string {
 }
 
 export interface DictationSession { stop(): void; cancel(): void }
+/** fast: además de grabar para Whisper, el navegador va escribiendo en vivo; si Whisper tarda, se usa ese texto (respuesta más rápida). */
+export interface DictationOptions { fast?: boolean }
+/** Cuánto espera el modo rápido a Whisper antes de usar el texto en vivo del navegador. */
+export const FAST_WAIT_MS = 1200;
 export interface DictationHandlers { onLevel?(v: number): void; onPartial?(text: string): void; onTranscribing?(): void; onText(text: string): void; onError(msg: string): void; onEnd(): void }
 
 const blobToDataUrl = (b: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(b); });
 
 /** Empieza a dictar. stop() termina y transcribe; cancel() descarta. */
-export async function startDictation(h: DictationHandlers): Promise<DictationSession> {
+export async function startDictation(h: DictationHandlers, opts: DictationOptions = {}): Promise<DictationSession> {
   if (!serverSttBroken && canRecord()) {
-    try { return await recordAndTranscribe(h); }
+    try { return await recordAndTranscribe(h, opts); }
     catch (e) { if (!canBrowserRecognize()) throw e; if (/NotAllowed|NotFound|Security/i.test((e as Error).name)) throw e; }
   }
   if (canBrowserRecognize()) return browserRecognition(h);
   throw new Error("Tu navegador no permite dictar. Prueba con Chrome, Edge o Safari.");
 }
 
-async function recordAndTranscribe(h: DictationHandlers): Promise<DictationSession> {
+async function recordAndTranscribe(h: DictationHandlers, opts: DictationOptions): Promise<DictationSession> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find(t => MediaRecorder.isTypeSupported?.(t)) ?? "";
   const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32_000 });
@@ -55,17 +59,41 @@ async function recordAndTranscribe(h: DictationHandlers): Promise<DictationSessi
     const tick = () => { an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128)); h.onLevel?.(Math.min(1, peak / 64)); raf = requestAnimationFrame(tick); };
     tick();
   }
-  const cleanup = () => { cancelAnimationFrame(raf); stream.getTracks().forEach(t => t.stop()); void ctx?.close().catch(() => undefined); clearTimeout(limit); };
+  // Modo rápido: el navegador escribe en vivo mientras se graba (sirve de texto inmediato y de respaldo).
+  let liveText = ""; let live: SR | null = null;
+  if (opts.fast && SpeechRec) {
+    try {
+      live = new SpeechRec(); live.lang = navigator.language || "es-ES"; live.continuous = true; live.interimResults = true;
+      let fin = "";
+      live.onresult = e => {
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) { const res = e.results[i]; if (res.isFinal) fin += `${res[0].transcript} `; else interim += res[0].transcript; }
+        liveText = `${fin}${interim}`.trim(); h.onPartial?.(liveText);
+      };
+      live.onerror = () => undefined; live.onend = () => undefined; live.start();
+    } catch { live = null; }
+  }
+  const cleanup = () => { try { live?.abort(); } catch { /* ya cerrado */ } cancelAnimationFrame(raf); stream.getTracks().forEach(t => t.stop()); void ctx?.close().catch(() => undefined); clearTimeout(limit); };
   rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
   rec.onstop = async () => {
+    try { live?.stop(); } catch { /* ya cerrado */ }
     cleanup(); if (finished) return; finished = true;
     if (cancelled || !parts.length) { h.onEnd(); return; }
     h.onTranscribing?.();
     try {
       const blob = new Blob(parts, { type: rec.mimeType || mime || "audio/webm" });
-      const { text } = await call.transcribe(await blobToDataUrl(blob), lang2());
+      const req = call.transcribe(await blobToDataUrl(blob), lang2());
+      let text: string;
+      if (live) {
+        // Gana el que llegue primero: Whisper (más exacto) o, tras una espera corta, el texto en vivo del navegador.
+        const quick = await Promise.race([req.then(r => r.text as string | null), new Promise<null>(ok => setTimeout(() => ok(null), FAST_WAIT_MS))]).catch(() => null);
+        if (quick) text = quick;
+        else if (liveText) { text = liveText; void req.catch(() => undefined); }
+        else text = (await req).text;
+      } else text = (await req).text;
       if (text) h.onText(text); else h.onError("No se entendió nada. Prueba otra vez.");
     } catch (e) {
+      if (liveText) { h.onText(liveText); return; }
       const code = (e as { code?: string; details?: { kind?: string } });
       if (code.details?.kind === "stt-unavailable" || /local-not-ready|failed-precondition|internal|not-found|unavailable/.test(String(code.code))) {
         serverSttBroken = true;

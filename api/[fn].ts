@@ -6,6 +6,7 @@ import { getAuth } from "firebase-admin/auth";
 import * as handlers from "../server/handlers.js";
 import { HttpsError, type CallableRequest, type Handler } from "../server/shim.js";
 import { PUB_CHUNK, parseRange } from "../server/pubs.js";
+import { devicePlain, type DeviceReply } from "../server/deviceai.js";
 
 const table = handlers as unknown as Record<string, Handler>;
 const MAX_BODY = 4400 * 1024; // permite un video, una foto o una canción de referencia (~3 MB) en Mon Videos y Mon Música
@@ -30,6 +31,13 @@ function tooMany(key: string, limit: number): boolean {
   const now = Date.now(); const e = flood.get(key);
   if (!e || now - e.at > 60_000) { if (flood.size > 20_000) flood.clear(); flood.set(key, { at: now, n: 1 }); return false; }
   e.n++; return e.n > limit;
+}
+function sendPlain(res: ServerResponse, status: number, text: string) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Content-Length", String(Buffer.byteLength(text)));
+  res.end(text);
 }
 const errorBody = (e: HttpsError) => ({ error: { code: e.code, message: e.message, details: e.details ?? null } });
 
@@ -81,6 +89,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       res.statusCode = 200; res.setHeader("Content-Type", img.type); res.setHeader("Cache-Control", "public, max-age=31536000, immutable"); res.setHeader("X-Content-Type-Options", "nosniff");
       return res.end(img.body);
     } catch (e) { console.error(name, e); return send(res, 500, { error: "internal" }); }
+  }
+  // Cron diario de Vercel: corre las rutinas de Mon Duet de todas las personas. Solo con el secreto CRON_SECRET.
+  if (req.method === "GET" && name === "cronRoutines") {
+    const secret = process.env.CRON_SECRET ?? "";
+    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return send(res, 401, { error: "unauthorized" });
+    try { return send(res, 200, { ran: await handlers.runAllRoutines(Date.now()) }); }
+    catch (e) { console.error("cronRoutines", e); return send(res, 500, { error: "internal" }); }
   }
   // Vuelta de «Conectar» (OAuth): guarda la conexión y regresa a Conectores.
   if (req.method === "GET" && name === "connectorCallback") {
@@ -137,9 +152,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.statusCode = 204; res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS"); res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept"); res.setHeader("Access-Control-Max-Age", "600");
     return res.end();
   }
+  // «Mon IA en Arduino»: la placa llama sin navegador. Con «Accept: text/plain» recibe texto simple fácil de leer en C++.
+  const device = name === "deviceAI";
+  const plain = device && (req.headers.accept ?? "").includes("text/plain");
   if (req.method !== "POST") return send(res, 405, errorBody(new HttpsError("invalid-argument", "Usa POST.")));
   const fn = Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "connectorCallback" || name === "pubFileMeta" || name === "pubChunk") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
+  if (typeof fn !== "function" || name === "appManifest" || name === "appIcon" || name === "libraryImage" || name === "knowledgeImage" || name === "mediaFile" || name === "connectorCallback" || name === "pubFileMeta" || name === "pubChunk" || name === "runAllRoutines") return send(res, 404, errorBody(new HttpsError("not-found", "Acción desconocida.")));
 
   let request: CallableRequest;
   try {
@@ -153,11 +171,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       } catch { throw new HttpsError("unauthenticated", "Tu sesión venció. Vuelve a iniciar sesión."); }
     }
     const ip = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket?.remoteAddress || "";
-    if (ip && (tooMany(`a:${ip}`, FLOOD_LIMIT) || (crossSite && tooMany(`s:${ip}`, FLOOD_SITE_LIMIT))))
+    if (ip && (tooMany(`a:${ip}`, FLOOD_LIMIT) || ((crossSite || device) && tooMany(`s:${ip}`, FLOOD_SITE_LIMIT))))
       throw new HttpsError("resource-exhausted", "Vas muy rápido. Espera un momento y vuelve a intentarlo.", { kind: "rate_limited" });
-    request = { auth, data: body?.data ?? {}, ip, origin };
+    let data: Record<string, unknown> = (body?.data ?? {}) as Record<string, unknown>;
+    if (device) {
+      // Una placa manda el cuerpo sin «data» y puede poner la clave en la cabecera X-Mon-Key.
+      data = (body?.data && typeof body.data === "object" ? body.data : body ?? {}) as Record<string, unknown>;
+      const headerKey = req.headers["x-mon-key"];
+      if (typeof headerKey === "string" && !data.key) data = { ...data, key: headerKey.trim() };
+    }
+    request = { auth, data, ip, origin };
   } catch (e) {
     const err = e instanceof HttpsError ? e : new HttpsError("invalid-argument", "Solicitud inválida.");
+    if (plain) return sendPlain(res, err.httpStatus, `ERROR: ${err.message}\n`);
     return send(res, err.httpStatus, errorBody(err));
   }
 
@@ -168,12 +194,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
   try {
     const result = await fn(request, streaming ? { sendChunk: chunk => res.write(JSON.stringify({ chunk }) + "\n") } : undefined);
+    if (plain) return sendPlain(res, 200, devicePlain(result as DeviceReply));
     if (streaming) { res.end(JSON.stringify({ result: result ?? null }) + "\n"); return; }
     send(res, 200, { result: result ?? null });
   } catch (e) {
     if (!(e instanceof HttpsError)) console.error(`Error en ${name}`, e);
     const err = publicError(e instanceof HttpsError ? e : new HttpsError("internal", "Ocurrió un error interno. Inténtalo de nuevo."), request.auth?.token.admin === true);
     if (streaming) { res.end(JSON.stringify(errorBody(err)) + "\n"); return; }
+    if (plain) return sendPlain(res, err.httpStatus, `ERROR: ${err.message}\n`);
     send(res, err.httpStatus, errorBody(err));
   }
 }

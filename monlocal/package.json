@@ -1,6 +1,6 @@
 {
   "name": "monlocal-desktop",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Componente local de Mon IA para Windows",
   "main": "main.cjs",
@@ -20,6 +20,8 @@
     },
     "files": [
       "main.cjs",
+      "control.cjs",
+      "terminal.cjs",
       "preload.cjs",
       "README.md"
     ],
@@ -30,8 +32,9 @@
       "artifactName": "MonLocal-Setup-${version}.${ext}"
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
     }

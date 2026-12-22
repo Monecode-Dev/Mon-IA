@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Download, Trash2, Zap } from "lucide-react";
+import AutoSetup from "./AutoSetup";
 import {
   PHONE_MODELS, deletePhoneModel, downloadPhoneModel, downloadedPhoneModels, phoneChat, phoneSupport, readPhoneConfig, readPhoneModel,
   savePhoneConfig, savePhoneModel, type PhoneConfig, type PhoneSupport
 } from "../lib/phoneLocal";
 
 /** Configuración del modo «Local Teléfono»: descargar, elegir, probar y borrar modelos que corren dentro del navegador. */
-export default function PhoneLocalManager() {
+export default function PhoneLocalManager({ computer = false }: { computer?: boolean }) {
   const [support, setSupport] = useState<PhoneSupport | null>(null);
   const [have, setHave] = useState<string[]>([]);
   const [selected, setSelected] = useState(readPhoneModel());
@@ -49,12 +50,17 @@ export default function PhoneLocalManager() {
 
   const ready = !!selected && have.includes(selected);
   return <div className="phone-local">
-    <div className="notice"><div>
+    {!computer && <AutoSetup mode="phone" onDone={() => { void refresh(); setSelected(readPhoneModel()); setCfg(readPhoneConfig()); }}/>}
+    {computer ? <div className="notice"><div>
+      <b>Modelo dentro del navegador (sin instalar nada)</b>
+      <p className="tiny">Respaldo para cuando no tienes MonLocal, Ollama ni LM Studio: el modelo se descarga una vez y corre dentro de este navegador, sin Internet. Es más lento y sabe menos que un modelo instalado.</p>
+    </div></div> : <div className="notice"><div>
       <b>Mon IA sin Internet, dentro de este teléfono</b>
       <p className="tiny">No hay que instalar nada: descargas un modelo una vez (mejor con Wi-Fi) y queda guardado en el navegador. Después funciona en modo avión. Las conversaciones se quedan solo en este teléfono y nunca se envían a la nube.</p>
       <p className="tiny">Es un modelo pequeño: sirve para charlar, explicar y resumir, pero sabe menos que el modo Nube, <b>puede equivocarse o inventar detalles</b> y no ve imágenes ni crea fotos. Solo conoce un resumen del canon de Clan Peluche; para datos exactos usa el modo Nube.</p>
       <p className="tiny">La primera respuesta tarda más (carga el modelo en memoria). En las pruebas, una respuesta con datos del canon tardó entre 30 y 90 segundos; depende mucho del teléfono.</p>
-    </div></div>
+      <p className="tiny">Si al cargar falta memoria, Mon IA reintenta sola sin aceleración gráfica, con menos memoria de conversación y, si lo tienes descargado, con el modelo más ligero.</p>
+    </div></div>}
     {support && <p className="tiny muted">
       Este navegador: {support.wasm ? "✓ puede ejecutar modelos" : "✗ no puede ejecutar modelos (actualiza Chrome)"}
       {" · "}{support.webgpu ? "aceleración gráfica disponible" : "solo procesador"}

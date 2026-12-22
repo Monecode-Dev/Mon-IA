@@ -5,7 +5,7 @@ import { call, type ConnectorInfo, type ConnectorsInfo, type OAuthSetupField } f
 import ErrorCard from "./ErrorCard";
 
 const AUTH_LABEL: Record<ConnectorInfo["auth"], string> = { oauth: "Inicias sesión en el servicio", token: "Pegas una clave del servicio", none: "Sin cuenta" };
-const EXAMPLES = ["¿Qué correos tengo sin leer?", "¿Qué tengo en el calendario esta semana?", "Crea un issue en mi repo con este error", "¿Va a llover mañana en Xela?", "Agrega a Todoist: comprar tortillas mañana"];
+const EXAMPLES = ["¿Qué correos tengo sin leer?", "¿Qué tengo en el calendario esta semana?", "Crea un issue en mi repo con este error", "¿Va a llover mañana en Xela?", "¿Quién va primero en el ranking de mi juego en MonBase?", "Agrega a Todoist: comprar tortillas mañana"];
 const RETURN_MSG: Record<string, string> = { ok: "¡Listo! Tu cuenta quedó conectada.", cancelado: "Cancelaste la conexión. No se guardó nada.", expirado: "El enlace para conectar venció. Inténtalo de nuevo.", error: "No se pudo conectar la cuenta. Inténtalo de nuevo." };
 export default function Connectors({ signedIn, onLogin }: { signedIn: boolean; onLogin: () => void }) {
   const [info, setInfo] = useState<ConnectorsInfo | null>(null); const [error, setError] = useState<unknown>(null);
@@ -27,8 +27,10 @@ export default function Connectors({ signedIn, onLogin }: { signedIn: boolean; o
   const connected = useMemo(() => new Map((info?.connected ?? []).map(c => [c.id, c])), [info]);
   const mineCount = (info?.connected ?? []).filter(c => !c.always).length;
   const setupOf = (id: string) => info?.setup?.[id];
-  const cats = useMemo(() => ["Todos", "Conectados", ...new Set((info?.catalog ?? []).map(c => c.category))], [info]);
-  const shown = (info?.catalog ?? []).filter(c => (cat === "Todos" || (cat === "Conectados" ? connected.has(c.id) : c.category === cat))
+  // Los conectores que el administrador aún no configuró solo los ve él (para configurarlos); al resto no le aparecen.
+  const visible = useMemo(() => (info?.catalog ?? []).filter(c => c.auth !== "oauth" || info?.oauthReady[c.id] || info?.redirectUri || connected.has(c.id)), [info, connected]);
+  const cats = useMemo(() => ["Todos", "Conectados", ...new Set(visible.map(c => c.category))], [visible]);
+  const shown = visible.filter(c => (cat === "Todos" || (cat === "Conectados" ? connected.has(c.id) : c.category === cat))
     && `${c.name} ${c.description} ${c.category}`.toLowerCase().includes(q.trim().toLowerCase()));
 
   if (!signedIn) return <section className="content-view feature-locked"><Plug size={40}/><h1>Conectores</h1>

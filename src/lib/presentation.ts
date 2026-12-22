@@ -59,11 +59,20 @@ export const demoOn = (p: Presentation) => p.active && p.guestFull;
 export const qrTarget = (p: Presentation) => p.qrUrl || (typeof window !== "undefined" ? `${window.location.origin}/` : "");
 
 /** Lee el modo presentación en vivo. `saved` dice si existe en la base de datos. */
+const PRES_CACHE = "mon-presentation-cache";
+/** Lo último que se vio de la presentación: así la franja aparece desde el primer instante y no empuja la pantalla al cargar. */
+function cachedPresentation(): (Presentation & { saved: boolean }) | null {
+  try { const v = localStorage.getItem(PRES_CACHE); if (!v) return null; const raw = JSON.parse(v); return { ...mergePresentation(raw), saved: raw !== undefined }; } catch { return null; }
+}
 export function usePresentation(): Presentation & { saved: boolean } {
-  const [p, setP] = useState<Presentation & { saved: boolean }>({ ...DEFAULT_PRESENTATION, saved: false });
+  const [p, setP] = useState<Presentation & { saved: boolean }>(() => cachedPresentation() ?? { ...DEFAULT_PRESENTATION, saved: false });
   useEffect(() => {
     if (!db) return;
-    return onSnapshot(doc(db, "config", "public"), s => { const raw = s.get("presentation"); setP({ ...mergePresentation(raw), saved: raw !== undefined }); }, () => undefined);
+    return onSnapshot(doc(db, "config", "public"), s => {
+      const raw = s.get("presentation");
+      try { if (raw === undefined) localStorage.removeItem(PRES_CACHE); else localStorage.setItem(PRES_CACHE, JSON.stringify(raw)); } catch { /* sin almacenamiento */ }
+      setP({ ...mergePresentation(raw), saved: raw !== undefined });
+    }, () => undefined);
   }, []);
   return p;
 }

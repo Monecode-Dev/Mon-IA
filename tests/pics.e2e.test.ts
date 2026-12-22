@@ -4,7 +4,7 @@ import { getFirestore } from "firebase-admin/firestore";
 
 process.env.CLOUDFLARE_ACCOUNT_ID = "acc"; process.env.CLOUDFLARE_AI_TOKEN = "tok";
 const h = await import("../server/handlers.js");
-const { IMAGE_MODEL, EDIT_MODEL, EDIT_BACKUP_MODEL } = await import("../server/images.js");
+const { IMAGE_MODEL, EDIT_MODEL, EDIT_BACKUP_MODEL, DEFAULT_IMAGE_CHAINS } = await import("../server/images.js");
 const db = getFirestore();
 // Respaldo de prueba para crear imágenes (en el catálogo, no retirado).
 const SDXL = EDIT_BACKUP_MODEL;
@@ -30,7 +30,8 @@ describe("Mon Pics con respaldos", () => {
   it("el panel muestra los modelos normales cuando no hay configuración", async () => {
     const r = await h.adminImageModels(admin()) as { settings: { chains: Record<string, string[]> }; customized: boolean; catalog: { id: string }[]; configured: boolean };
     expect(r.customized).toBe(false); expect(r.configured).toBe(true);
-    expect(r.settings.chains.create).toEqual([IMAGE_MODEL]); expect(r.settings.chains.edit).toEqual([EDIT_MODEL, EDIT_BACKUP_MODEL]);
+    // Los modelos normales son los de DEFAULT_IMAGE_CHAINS (FLUX.2 klein 4B primero desde el 18 dic).
+    expect(r.settings.chains.create).toEqual(DEFAULT_IMAGE_CHAINS.create); expect(r.settings.chains.edit).toEqual(DEFAULT_IMAGE_CHAINS.edit);
     expect(r.catalog.map(m => m.id)).toContain(SDXL);
     await expect(h.adminImageModels(user({}))).rejects.toThrow();
   });
@@ -68,6 +69,6 @@ describe("Mon Pics con respaldos", () => {
   it("restaurar vuelve a los modelos normales", async () => {
     await h.adminSetImageModels(admin({ reset: true }));
     const r = await h.adminImageModels(admin()) as { customized: boolean; settings: { chains: Record<string, string[]> } };
-    expect(r.customized).toBe(false); expect(r.settings.chains.create).toEqual([IMAGE_MODEL]);
+    expect(r.customized).toBe(false); expect(r.settings.chains.create).toEqual(DEFAULT_IMAGE_CHAINS.create);
   });
 });

@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Cpu, Download, ExternalLink, FilePlus2, FolderOpen, RefreshCw, Usb, Upload, Play, Square, Terminal } from "lucide-react";
-import { MON_LOCAL_URL, type AiMode } from "../lib/monLocal";
+import { Bot, Code2, Copy, Cpu, Download, ExternalLink, FilePlus2, FolderOpen, RefreshCw, Usb, Upload, Play, Square, Terminal, Wrench } from "lucide-react";
+import { ARDUINO_BOARDS, MON_LOCAL_URL, type AiMode } from "../lib/monLocal";
 import { streamChat } from "../lib/api";
 import CodeEditor from "./code/CodeEditor";
 import VoiceButton from "./VoiceButton";
+import ArduinoAgent from "./arduino/ArduinoAgent";
+import ArduinoWorkshop from "./arduino/ArduinoWorkshop";
+
+type Section = "programar" | "agente" | "taller";
+const SECTIONS: { id: Section; label: string; hint: string; icon: typeof Cpu }[] = [
+  { id: "programar", label: "Programar", hint: "Escribe, compila y sube código", icon: Code2 },
+  { id: "agente", label: "Mon IA Agente", hint: "Tu placa habla con Mon IA", icon: Bot },
+  { id: "taller", label: "Taller", hint: "Calculadoras y fallas", icon: Wrench }
+];
+const SECTION_KEY = "mon-arduino-section-v1";
+function readSection(): Section { try { const v = localStorage.getItem(SECTION_KEY); return v === "agente" || v === "taller" ? v : "programar"; } catch { return "programar"; } }
 
 type Board = { label: string; fqbn: string; core: string; coreLabel: string };
 type Port = { address?: string; protocol?: string; protocolLabel?: string; boards?: { name?: string; fqbn?: string }[] };
-const BOARDS: Board[] = [
-  { label: "Arduino UNO R3", fqbn: "arduino:avr:uno", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino Mega 2560", fqbn: "arduino:avr:mega", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino Nano (ATmega328P)", fqbn: "arduino:avr:nano", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino Nano (Old Bootloader)", fqbn: "arduino:avr:nano:cpu=atmega328old", core: "arduino:avr", coreLabel: "Arduino AVR" },
-  { label: "Arduino UNO R4 WiFi", fqbn: "arduino:renesas_uno:unor4wifi", core: "arduino:renesas_uno", coreLabel: "Arduino UNO R4" },
-  { label: "Arduino UNO R4 Minima", fqbn: "arduino:renesas_uno:unor4minima", core: "arduino:renesas_uno", coreLabel: "Arduino UNO R4" },
-];
+const BOARDS: Board[] = ARDUINO_BOARDS;
 type Sketch = { id: string; title: string; description: string; materials: string; connections: string; code: string };
 const SKETCHES: Sketch[] = [
   { id: "blink", title: "1. LED integrado (Blink)", description: "Hace parpadear el LED integrado de la placa.", materials: "Arduino UNO R3 y cable USB de datos.", connections: "No requiere componentes externos. Usa LED_BUILTIN, normalmente asociado al LED marcado L.", code: `// Mon IA · Arduino Local · Blink\nvoid setup() {\n  pinMode(LED_BUILTIN, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(LED_BUILTIN, HIGH);\n  delay(1000);\n  digitalWrite(LED_BUILTIN, LOW);\n  delay(1000);\n}` },
@@ -35,6 +39,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export default function ArduinoLab({ dark, aiMode, model, effort }: { dark: boolean; aiMode: AiMode; model: string; effort: string }) {
+  const [section, setSectionState] = useState<Section>(readSection);
+  const setSection = (v: Section) => { setSectionState(v); try { localStorage.setItem(SECTION_KEY, v); } catch { /* almacenamiento deshabilitado */ } };
   const [boardId, setBoardId] = useState(BOARDS[0].fqbn);
   const [ports, setPorts] = useState<Port[]>([]);
   const [port, setPort] = useState("");
@@ -166,7 +172,11 @@ Reglas obligatorias: no inventes pines, funciones ni bibliotecas. Usa solo pines
   async function openSketch(file?: File) { if (!file) return; if (!file.name.toLowerCase().endsWith(".ino")) { setStatus("Selecciona un archivo .ino."); return; } if (file.size > 100000) { setStatus("El archivo supera el límite de 100 KB de esta versión."); return; } setCode(await file.text()); setSketchId("custom"); setStatus(`Proyecto abierto: ${file.name}`); }
 
   return <section className="content-view arduino-lab">
-    <div className="row between"><div><p className="eyebrow">MONLOCAL · LABORATORIO</p><h1><Cpu size={25} style={{ verticalAlign: "-4px" }}/> Arduino Local</h1><p className="muted">Aprende, escribe, compila, carga y comunica con tu placa.</p></div><button className="secondary small" onClick={() => void check()} disabled={busy}><RefreshCw size={14}/> Comprobar MonLocal</button></div>
+    <div className="row between"><div><p className="eyebrow">MON IA · ARDUINO</p><h1><Cpu size={25} style={{ verticalAlign: "-4px" }}/> Arduino</h1><p className="muted">Programa tu placa, conviértela en un agente de Mon IA y arma circuitos sin quemar nada.</p></div>{section === "programar" && <button className="secondary small" onClick={() => void check()} disabled={busy}><RefreshCw size={14}/> Comprobar MonLocal</button>}</div>
+    <div className="arduino-sections" role="tablist" aria-label="Secciones de Arduino">{SECTIONS.map(x => { const Icon = x.icon; return <button key={x.id} role="tab" aria-selected={section === x.id} className={section === x.id ? "on" : ""} onClick={() => setSection(x.id)}><Icon size={17}/><span><b>{x.label}</b><small>{x.hint}</small></span></button>; })}</div>
+    {section === "agente" && <ArduinoAgent dark={dark} aiMode={aiMode} model={model} effort={effort} onOpenInEditor={c => { setCode(c); setSketchId("custom"); setStatus("Código del agente abierto en el editor. Revisa la placa elegida antes de compilar."); setSection("programar"); window.scrollTo({ top: 0 }); }}/>}
+    {section === "taller" && <ArduinoWorkshop aiMode={aiMode} model={model} effort={effort} code={code}/>}
+    {section === "programar" && <>
     <div className="panel"><h2>Asistente de inicio</h2><ol className="arduino-steps">
       <li><b>Instala Arduino IDE si aún no lo tienes.</b><p className="tiny muted">Arduino IDE y Arduino CLI son herramientas oficiales de terceros. MonLocal utiliza Arduino CLI para compilar y cargar.</p><a className="button-link" href="https://www.arduino.cc/en/software/" target="_blank" rel="noreferrer">Descarga oficial de Arduino IDE <ExternalLink size={13}/></a></li>
       <li><b>Instala Arduino CLI.</b><p className="tiny muted">MonLocal instala Arduino CLI 1.6.0 x64 desde la publicación oficial de Arduino y verifica el SHA-256 antes de copiar el ejecutable. La descarga requiere Internet.</p><div className="row wrap"><button className="secondary" onClick={() => void installCli()} disabled={busy}><Download size={14}/> Instalar/actualizar Arduino CLI</button><a className="button-link" href="https://docs.arduino.cc/arduino-cli/installation" target="_blank" rel="noreferrer">Documentación oficial <ExternalLink size={13}/></a></div></li>
@@ -177,6 +187,7 @@ Reglas obligatorias: no inventes pines, funciones ni bibliotecas. Usa solo pines
     <div className="panel"><h2>2. Asistente IA para Arduino</h2><p className="tiny muted">Utiliza el modo seleccionado en Configuración: Nube consulta el proveedor configurado; Local Computadora consulta el modelo local seleccionado. No hay cambio automático entre ambos.</p><div className="voice-field"><textarea rows={3} value={aiPrompt} onChange={e => setAiPrompt(e.target.value)} placeholder="Describe qué quieres construir, qué componentes tienes y qué debe hacer…" aria-label="Solicitud para la IA de Arduino"/><VoiceButton value={aiPrompt} onChange={setAiPrompt}/></div><div className="row wrap"><button className="primary" onClick={() => void askArduinoAi()} disabled={aiBusy || !aiPrompt.trim()}><Cpu size={14}/> {aiBusy ? "Consultando IA…" : "Generar / corregir con IA"}</button>{aiBusy && <button className="secondary" onClick={() => aiAbort.current?.abort()}><Square size={14}/> Detener</button>}</div>{aiAnswer && <div className="arduino-ai-answer"><pre>{aiAnswer}</pre>{aiGeneratedCode && <button className="secondary small" onClick={applyAiCode}>Aplicar código al editor…</button>}</div>}</div>
     <div className="panel"><h2>3. Editor de código</h2><label className="field-label" htmlFor="arduino-example">Biblioteca de ejemplos</label><select id="arduino-example" value={sketchId === "custom" ? "custom" : sketchId} onChange={e => { const s = SKETCHES.find(x => x.id === e.target.value); if (s) { setSketchId(s.id); setCode(s.code); } }}><option value="custom">Proyecto abierto / personalizado</option>{SKETCHES.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}</select><p className="tiny muted">{sketch.description}</p>{sketchId === "servo" && <button className="secondary small" onClick={() => void installLibrary("Servo")} disabled={busy}><Download size={14}/> Instalar biblioteca Servo</button>}<p className="tiny"><b>Materiales:</b> {sketch.materials}</p><p className="tiny"><b>Conexiones:</b> {sketch.connections}</p><div className="row wrap"><button className="secondary small" onClick={() => fileInput.current?.click()}><FolderOpen size={14}/> Abrir .ino</button><input ref={fileInput} type="file" accept=".ino,text/plain" hidden onChange={e => { void openSketch(e.target.files?.[0]); e.currentTarget.value = ""; }}/><button className="secondary small" onClick={saveSketch}><Download size={14}/> Guardar .ino</button><button className="secondary small" onClick={() => void copyCode()}><Copy size={14}/> {copied ? "Copiado" : "Copiar"}</button><button className="secondary small" onClick={() => { setCode(sketch.code); setSketchId(sketch.id); }}><FilePlus2 size={14}/> Restaurar ejemplo</button></div><div className="arduino-editor"><CodeEditor path="MonArduino.ino" value={code} onChange={v => { setCode(v); setSketchId("custom"); }} dark={dark}/></div><div className="row wrap"><button className="secondary" onClick={() => void compile()} disabled={busy || !code.trim()}><Play size={14}/> Solo compilar</button><button className="primary" onClick={() => void upload()} disabled={busy || !code.trim() || !port}><Upload size={15}/> Compilar y cargar</button></div>{output && <pre className="arduino-output" aria-live="polite">{output}</pre>}</div>
     <div className="panel"><h2><Terminal size={18}/> 4. Monitor serial</h2><p className="tiny muted">Abre el monitor después de cargar un programa que utilice Serial.begin() con la misma velocidad configurada. El botón Enviar agrega un salto de línea al final.</p><div className="row wrap"><label className="field">Baudios<select value={baud} onChange={e => setBaud(Number(e.target.value))}>{[9600,19200,38400,57600,115200].map(v => <option key={v} value={v}>{v}</option>)}</select></label>{serialRunning ? <button className="secondary" onClick={() => void stopSerial()}><Square size={14}/> Cerrar monitor</button> : <button className="secondary" onClick={() => void startSerial()} disabled={!port}><Play size={14}/> Abrir monitor</button>}<button className="ghost small" onClick={() => setSerialOutput("")}>Limpiar</button></div><pre className="arduino-output" aria-live="polite">{serialOutput || "Esperando datos seriales…"}</pre><div className="row"><input value={serialText} onChange={e => setSerialText(e.target.value)} placeholder="Texto para enviar por serial" aria-label="Texto serial" onKeyDown={e => { if (e.key === "Enter") void sendSerial(); }}/><button className="secondary" onClick={() => void sendSerial()} disabled={!serialRunning || !serialText.trim()}>Enviar</button></div></div>
+    </>}
     <div className="notice"><b>Seguridad y límites</b><p className="tiny">Revisa el código y el circuito antes de conectar. Los motores, relés y servos pueden necesitar alimentación externa y un controlador. No excedas los límites de corriente ni apliques tensiones desconocidas a los pines. La compilación es una prueba de software; solo la carga física y el comportamiento de la placa confirman el circuito real.</p></div>
   </section>;
 }

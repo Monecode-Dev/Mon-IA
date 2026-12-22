@@ -38,8 +38,8 @@ export default function UsagePanel({ usage, summary, messages, streaming, model,
   const contextPercent = contextReference > 0 ? Math.min(100, chars / contextReference * 100) : 0;
   const dayUsed = summary?.day ?? usage?.messagesToday ?? 0;
   const dayLimit = summary?.perDay ?? usage?.limits.messagesPerDay ?? 0;
-  const monthUsed = summary?.month ?? usage?.messagesThisMonth ?? 0;
-  const monthLimit = summary?.perMonth ?? usage?.limits.messagesPerMonth ?? 0;
+  const weekUsed = summary?.week ?? usage?.messagesThisWeek ?? 0;
+  const weekLimit = summary?.perWeek ?? usage?.limits.messagesPerWeek ?? 0;
   const plan = usage?.family?.plan ?? usage?.plan;
   const planName = PLANS.find(item => item.id === plan)?.name ?? "Sin datos";
 
@@ -58,14 +58,13 @@ export default function UsagePanel({ usage, summary, messages, streaming, model,
           <div className="usage-track context-track" role="progressbar" aria-label="Carga textual estimada del chat" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(contextPercent)}>
             <span style={{ width: `${contextPercent}%` }}/>
           </div>
-          <p className="tiny muted">Estimación local a partir del texto visible (~4 caracteres por token). La barra compara con el máximo de entrada de un mensaje; no es la ventana real del modelo ni el límite del chat.</p>
         </section>
 
         <section className="usage-card">
           <div className="usage-card-title"><CalendarClock size={17}/><div><b>Consumo de mensajes</b><small>{usage?.family ? `Compartido entre ${usage.family.members.length} cuenta(s)` : "Límites de tu plan"}</small></div></div>
           {usage || summary ? <>
             <Progress label="Hoy" value={dayUsed} limit={dayLimit} unlimited={summary?.unlimited ?? usage?.unlimited}/>
-            <Progress label="Este mes" value={monthUsed} limit={monthLimit} unlimited={summary?.unlimited ?? usage?.unlimited}/>
+            <Progress label="Esta semana" value={weekUsed} limit={weekLimit} unlimited={summary?.unlimited ?? usage?.unlimited}/>
             <p className="tiny muted">Próximo reinicio de mensajes: {resetLabel(summary?.resetAtMs)}</p>
           </> : <p className="tiny muted">Inicia sesión y actualiza para consultar tus límites.</p>}
         </section>
@@ -83,7 +82,7 @@ export default function UsagePanel({ usage, summary, messages, streaming, model,
 
         {error && <div className="error usage-error" role="alert">{error}</div>}
         <div className="row between usage-footer">
-          <span className="tiny muted">Los límites disponibles dependen del plan y del proveedor.</span>
+          <span className="tiny muted">Los límites dependen de tu plan.</span>
           <button className="secondary small" onClick={() => { onClose(); onPlans(); }}>Ver planes</button>
         </div>
       </div>
