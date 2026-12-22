@@ -1,6 +1,6 @@
 {
   "name": "monlocal-desktop",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Componente local de Mon IA para Windows",
   "main": "main.cjs",
@@ -22,6 +22,7 @@
       "main.cjs",
       "control.cjs",
       "terminal.cjs",
+      "ollama.cjs",
       "preload.cjs",
       "README.md"
     ],

@@ -18,12 +18,12 @@ export function pickComputerModel(freeRamBytes?: number | null, freeStorageBytes
   return viable.find(m => freeRamBytes >= m.minRamGB * GB) ?? viable[viable.length - 1];
 }
 
-/** Modelo de teléfono (corre dentro del navegador). 0.5B por defecto (más rápido); 1.5B solo con 8 GB o más. */
-export function pickPhoneModel(s: { wasm: boolean; ramGB: number | null; freeMB: number | null }, models: { id: string; sizeMB: number; minRamGB: number }[]): string | null {
+/** Modelo de teléfono (corre dentro del navegador). 0.5B por defecto (más rápido); 1.5B solo con 8 GB o más y tarjeta gráfica (sin ella tarda minutos). */
+export function pickPhoneModel(s: { wasm: boolean; webgpu?: boolean; ramGB: number | null; freeMB: number | null }, models: { id: string; sizeMB: number; minRamGB: number }[]): string | null {
   if (!s.wasm) return null;
   const small = models.find(m => m.id === "qwen2.5-0.5b") ?? models[0]; const big = models.find(m => m.id === "qwen2.5-1.5b");
   const fits = (m?: { sizeMB: number }) => !!m && (s.freeMB == null || s.freeMB >= m.sizeMB * 1.1);
-  if (big && fits(big) && s.ramGB != null && s.ramGB >= Math.max(8, big.minRamGB)) return big.id;
+  if (big && s.webgpu !== false && fits(big) && s.ramGB != null && s.ramGB >= Math.max(8, big.minRamGB)) return big.id;
   return fits(small) ? small.id : null;
 }
 

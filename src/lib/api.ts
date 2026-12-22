@@ -248,11 +248,13 @@ export async function streamChat(req: ChatRequest, onDelta: (d: string) => void,
     if (req.image) throw new ApiError("local/vision-unavailable", "Este modelo local no tiene una capacidad de visión verificada. Quita la imagen o cambia de modo manualmente.");
     const history = req.messages?.length ? req.messages : (req.text ? [{ role: "user" as const, content: req.text }] : []);
     if (!history.length) throw new ApiError("local/empty-message", "No hay mensajes para enviar al modelo local.");
-    const system = `Eres Mon IA, asistente de Clan Peluche. Estás ejecutándote localmente en el dispositivo. No afirmes que has consultado Firestore, la enciclopedia remota ni proveedores externos. No cambies automáticamente a servicios en la nube. Responde en español por defecto.\n\n${LOCAL_CANON_CONTEXT}\n\nEste extracto es una copia offline limitada; si preguntan por información de Clan Peluche que no aparece aquí, di que no está disponible en el contexto local. No inventes ni extrapoles.`;
+    const question = [...history].reverse().find(m => m.role === "user")?.content ?? "";
+    const localSystem = (canon: string) => `Eres Mon IA, asistente de Clan Peluche. Estás ejecutándote localmente en el dispositivo. No afirmes que has consultado Firestore, la enciclopedia remota ni proveedores externos. No cambies automáticamente a servicios en la nube. Responde en español por defecto.\n\n${canon}\n\nEste extracto es una copia offline limitada; si preguntan por información de Clan Peluche que no aparece aquí, di que no está disponible en el contexto local. No inventes ni extrapoles.`;
+    const system = localSystem(LOCAL_CANON_CONTEXT);
     const messages = [{ role: "system" as const, content: system }, ...history.filter(m => m.role !== "system")];
-    const { computerChat, readCloudBackup, ENGINE_NAMES } = await import("./localEngines");
+    const [{ computerChat, readCloudBackup, ENGINE_NAMES }, { canonFor }] = await Promise.all([import("./localEngines"), import("./phoneLocal")]);
     try {
-      const r = await computerChat(messages, onDelta, signal, onStatus);
+      const r = await computerChat(messages, onDelta, signal, onStatus, localSystem(canonFor(LOCAL_CANON_CONTEXT, question, 800)));
       return { chatId: req.chatId, messageId: `local-${Date.now()}`, provider: `${ENGINE_NAMES[r.engine]} (local)`, model: r.model, localAnswer: r.answer };
     } catch (e) {
       if ((e as Error).name === "AbortError" || signal?.aborted) throw e;

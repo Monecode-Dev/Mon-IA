@@ -13,6 +13,7 @@ import Sidebar, { STUDIO_ON, type Tab } from "./components/Sidebar";
 import ChatView from "./components/ChatView";
 import { isTakeoverActive, useNow } from "./lib/operator";
 import GamesView from "./components/GamesView";
+import { videoLinkHint } from "./lib/videoLink";
 const PublicationsView = lazy(() => import("./components/PublicationsView"));
 import { PlansView, SettingsView, pendingLinkCode } from "./components/Pages";
 import ErrorCard from "./components/ErrorCard";
@@ -66,6 +67,7 @@ const SecretVault = lazy(() => import("./components/SecretVault"));
 const MonBoard = lazy(() => import("./components/MonBoard"));
 const MonDashboards = lazy(() => import("./components/MonDashboards"));
 const MonMeet = lazy(() => import("./components/MonMeet"));
+const LocalSetupDialog = lazy(() => import("./components/LocalSetupDialog"));
 const MonDesk = lazy(() => import("./components/MonDesk"));
 import MonFloat, { openFloatWindow } from "./components/MonFloat";
 import "./lib/installPrompt";
@@ -147,6 +149,8 @@ export default function App() {
   const [model, setModel] = useState(() => localStorage.getItem("mon-model") || DEFAULT_MODEL);
   const [aiMode, setAiModeState] = useState<AiMode>(() => readAiMode());
   const setAiMode = (mode: AiMode) => { saveAiMode(mode); setAiModeState(mode); };
+  const [localSetup, setLocalSetup] = useState(false);
+  useEffect(() => { const f = () => setLocalSetup(true); window.addEventListener("mon-local-setup", f); return () => window.removeEventListener("mon-local-setup", f); }, []);
   const [usage, setUsage] = useState<MyUsage | null>(null);
   const [usageOpen, setUsageOpen] = useState(false);
   const [usageLoading, setUsageLoading] = useState(false);
@@ -355,8 +359,8 @@ export default function App() {
       case "youtubeClipboard": {
         let clip = "";
         try { clip = await navigator.clipboard.readText(); } catch { return { say: "No pude leer lo que copiaste. Pega el enlace del video en el chat y te lo resumo." }; }
-        const link = /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s)]*v=|shorts\/|live\/)[\w-]{6,}[^\s)]*|youtu\.be\/[\w-]{6,}[^\s)]*)/i.exec(clip)?.[0];
-        if (!link) return { say: "No encontré un enlace de YouTube copiado. Copia el enlace del video y vuelve a pedírmelo." };
+        const link = videoLinkHint(clip)?.url;
+        if (!link) return { say: "No encontré un enlace de video copiado. Copia el enlace del video y vuelve a pedírmelo." };
         return { say: "", send: `${c.ask}: ${link}` };
       }
       case "create": {
@@ -453,7 +457,7 @@ export default function App() {
           {k === "notes" && <MonNotes signedIn={!!actor} onLogin={loginOrDemo} onPlans={() => setTab("plans")} onAsk={text => { setTab("chat"); void chats.startNew(text); }}/>}
         </Suspense></div>)}
       {!ready ? <div className="content-view"><p className="muted">Cargando…</p></div> : !KEEP.includes(tab) && <div className="view-anim" key={tab}>
-        {tab === "chat" && <ChatView uid={actor?.uid ?? null} workMode={workMode} setWorkMode={setWorkMode} projectContext={user?.uid ? projectContext : null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } const job = startJob({ kind: "pics", tab: "chat", title: `Imagen: ${clip(prompt, 50)}`, step: "Creando tu imagen" }); try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); void loadUsage(); job.done({ title: "Tu imagen está lista", body: prompt.slice(0, 90), onlyWhenAway: true }); return true; } catch (e) { chats.setError(e); job.fail({ title: "No se pudo crear tu imagen", body: describeError(e).message, onlyWhenAway: true }); return false; } finally { job.cancel(); } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { publishActiveProject({ id, name: name || "Artefacto" }, actor.uid); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }}         onOpenUsage={openUsage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
+        {tab === "chat" && <ChatView uid={actor?.uid ?? null} workMode={workMode} setWorkMode={setWorkMode} projectContext={user?.uid ? projectContext : null} onGenerateImage={async prompt => { if (!actor) { if (demo && !rawUser) await startDemo(); else await doLogin(); return false; } const job = startJob({ kind: "pics", tab: "chat", title: `Imagen: ${clip(prompt, 50)}`, step: "Creando tu imagen" }); try { const result = await call.generatePicture(prompt, undefined, undefined, "Mon-2.4-Picture", chats.activeId ?? undefined, true); if (result.chatId) chats.setActiveId(result.chatId); void loadUsage(); job.done({ title: "Tu imagen está lista", body: prompt.slice(0, 90), onlyWhenAway: true }); return true; } catch (e) { chats.setError(e); job.fail({ title: "No se pudo crear tu imagen", body: describeError(e).message, onlyWhenAway: true }); return false; } finally { job.cancel(); } }} interactions={pub.interactions} suggestions={pub.suggestions} onAdminMon={() => { if (!isAdmin) return false; setGate(adminRemembered(user?.uid) ? "panel" : "phrase"); return true; }} onOpenInCode={(files, name) => { if (!actor) { loginOrDemo(); return; } void import("./lib/codeProjects").then(m => m.createProject(actor.uid, name || "Artefacto", files)).then(id => { publishActiveProject({ id, name: name || "Artefacto" }, actor.uid); setTab("code"); }).catch(e => setAuthError(e)); }} agent={chatAgent} onClearAgent={() => { setAgent(null); chats.setActiveId(null); }} duetChannel={activeChat?.duetChannelName} onOpenDuet={openDuet} onCommand={runCommand} usage={chats.usage} imageUsage={{ used: usage?.imagesToday, limit: usage?.imageLimit }}         onOpenUsage={openUsage} status={chats.status} isAdmin={isAdmin} signedIn={!!actor} guest={!actor && !(aiMode === "computer" || aiMode === "phone")} guestLeft={chats.guestLeft} canChat={firebaseConfigured || (aiMode === "computer" || aiMode === "phone")} localMode={(aiMode === "computer" || aiMode === "phone")} onLocalSetup={() => setLocalSetup(true)} onLeaveLocal={() => setAiMode("cloud")} localLabel={aiMode === "phone" ? "Modelo del teléfono" : "Modelo local"} plan={plan} effort={effort} setEffort={setEffort} model={activeModel} setModel={setModel} messages={chats.messages} streaming={chats.streaming}
           sending={chats.sending} error={chats.error} clearError={() => chats.setError(null)} onSend={async (t, f, img) => { if (await catchSecret(t, img)) return true; const ok = await chats.send(t, f, img); if (ok && sourcesOn) setSourcesOn(false); return ok; }} onRegenerate={() => void chats.regenerate()}
           onEdit={(id, t) => void chats.edit(id, t)} onContinue={() => void chats.cont()} onFix={(aiMode === "computer" || aiMode === "phone") ? undefined : (id, t) => void chats.fix(id, t)} chatLearns={chats.chats.find(c => c.id === chats.activeId)?.learns} humanActive={isTakeoverActive(chats.chats.find(c => c.id === chats.activeId)?.takeover, now)} onStop={chats.stop} chatId={chats.activeId} onLogin={loginOrDemo} onUpgrade={() => setTab("plans")}
           initial={`${greeting()}${firstName ? `, ${firstName}` : ""}`} modsUid={actor && !guest ? actor.uid : null}
@@ -495,6 +499,7 @@ export default function App() {
       <div className="row" style={{ gap: 8, justifyContent: "center" }}><button className="secondary small" onClick={() => void navigator.clipboard?.writeText(handoffLink(chats.activeId!))}>Copiar enlace</button><button className="ghost small" onClick={() => setHandoffQr(false)}>Cerrar</button></div>
     </div></div>}
     <MonBrowserWindow signedIn={!!actor && !guest} onLogin={loginOrDemo} onToChat={t => { setTab("chat"); setTimeout(() => window.dispatchEvent(new CustomEvent("mon-chat-prefill", { detail: t })), 60); }}/>
+    {localSetup && <Suspense fallback={null}><LocalSetupDialog aiMode={aiMode} setAiMode={setAiMode} onClose={() => setLocalSetup(false)} onChat={() => { setLocalSetup(false); setTab("chat"); }} onOpenTab={t => { setLocalSetup(false); openTab(t); }}/></Suspense>}
     {secretBox && <Suspense fallback={null}><SecretVault intent={secretBox.intent} fromVoice={secretBox.fromVoice} signedIn={!!actor && !guest} onLogin={() => { setSecretBox(null); loginOrDemo(); }} onClose={() => setSecretBox(null)}/></Suspense>}
     {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={async (t, img) => { if (await catchSecret(t, img, true)) { setVoiceOpen(false); return true; } return chats.send(t, false, img); }} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}
       onCommand={c => voiceCmdRef.current(c)} startMini={voiceStart.mini} startCamera={voiceStart.camera}/></Suspense>}

@@ -1,5 +1,14 @@
 # Estado del proyecto Mon IA (v1.9.11 — candidata con endurecimiento de Mon Chrome)
 
+## Mon Local en un toque, enlaces de video y logos (22 dic 2026)
+- ✅ **Mon Local** en el selector de modelos: un botón instala y activa el modo sin Internet (usa MonLocal, Ollama o LM Studio si están; si no, un modelo dentro del navegador). Vuelve a la nube eligiendo un modelo de la nube. Mientras responde, tu mensaje ya se ve.
+- ✅ **Centro de instalación** (en Mon Local y en «Mon en tu escritorio»): app, modelos del navegador, MonLocal, Ollama, Mon Dive para Android y Arduino. MonLocal 0.7.0 instala Ollama con winget y un permiso en ventana nativa (`/engine/install`).
+- ✅ **Enlaces de video**: YouTube y archivos .mp4/.webm/.mov se analizan; TikTok, Instagram, Facebook, X, Vimeo, Dailymotion y Twitch por su ficha pública y portada, y lo dice (`server/videoLinks.ts`). Antes fallaba porque los modelos de respaldo (Gemini 2.x) ya no existen.
+- ✅ **Comparaciones con otras IA** sin ponerse siempre al final ni inventar puntajes; Mon Open Lab también acepta Otros Modelos.
+- ✅ Un «hola» a mitad de una charla la continúa (antes saludaba como chat nuevo). Logos por modelo. GLM 5.3 retirado porque no respondía.
+- ✅ Probado: pruebas del servidor y de MonLocal, y en Chromium la instalación real del modelo, el chat local y la vuelta a la nube.
+- ⚠️ Sin probar: el análisis de un video real en producción, la instalación de Ollama en un Windows real y teléfonos reales. Sin tarjeta gráfica, el modelo del navegador puede tardar más de un minuto en la primera respuesta.
+
 ## Mon Navegador y modos locales con respaldos (dic 2026)
 - ✅ **Mon Navegador**: Mon IA y Mon Code tienen su propio navegador (Chromium sin ventana en `api/browse.ts`, gratis dentro de Vercel). Abre páginas, busca, hace clic, escribe en buscadores y muestra en vivo la dirección, la captura y los pasos en una ventana flotante. Se activa con «Herramientas → Usar el navegador» (el próximo mensaje navega antes de responder y cita las páginas), con `/navegador` o con la brújula de Mon Code.
 - ✅ Seguridad: solo direcciones públicas (bloquea redes internas también por DNS y en cada petición de la página), nunca inicia sesión, compra, publica ni escribe contraseñas o tarjetas; lo que dicen las páginas se trata como datos. Cupo diario por plan (Gratis 5, Pro 30, Coding 60, Max 120; ajustable en `config/browser` con `enabled` y `perDay`) y gasta 1 mensaje.
