@@ -2,7 +2,7 @@ import { LitePanel, MemoryPanel, PushPanel, VoicePanel } from "./SettingsExtras"
 import { useEffect, useState } from "react";
 import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from "firebase/firestore";
 import { doc, updateDoc } from "firebase/firestore";
-import { Check, Clock, X, Cloud, Monitor, Smartphone, RefreshCw, ShieldCheck, Cpu, Users, Plus, Trash2, Copy } from "lucide-react";
+import { Check, Clock, X, Cloud, Download, Monitor, Smartphone, RefreshCw, ShieldCheck, Cpu, Users, Plus, Trash2, Copy } from "lucide-react";
 import PhoneLocalManager from "./PhoneLocalManager";
 import LocalBackups from "./LocalBackups";
 import Mascot from "./Mascot";
@@ -208,6 +208,7 @@ export function SettingsView({ user, profile, theme, setTheme, prefs, setPrefs, 
         <button className={aiMode === "arduino" ? "on" : ""} onClick={() => setAiMode("arduino")}><Cpu size={15}/> Arduino Local</button>
       </div>
       {aiMode === "cloud" && <p className="muted tiny">Modo actual: modelos Mon en la nube (requiere Internet).</p>}
+      {aiMode === "cloud" && <button className="primary small" onClick={() => window.dispatchEvent(new Event("mon-local-setup"))}><Download size={14}/> Activar Mon Local (sin Internet)</button>}
       {aiMode === "computer" && <>
         <MonLocalManager />
         <LocalBackups mode="computer"/>

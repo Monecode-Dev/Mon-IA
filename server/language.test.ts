@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GREETING_RULE, SPANISH_RULE, hasForeignScript, stripForeignScript, userUsesForeignScript } from "./language.js";
+import { GREETING_RULE, SPANISH_RULE, hasForeignScript, ongoingChatNote, stripForeignScript, userUsesForeignScript } from "./language.js";
 import { siteSystemPrompt } from "./siteai.js";
 import { buildSystemPrompt } from "./games.js";
 
@@ -31,5 +31,12 @@ describe("idioma: solo español", () => {
       expect(p).toContain(GREETING_RULE);
       expect(p).not.toMatch(/idioma de la persona|idioma del usuario/);
     }
+  });
+  it("un «hola» a mitad de una charla la continúa; en un chat nuevo no agrega nada", () => {
+    const talk = [{ role: "user" }, { role: "assistant" }, { role: "user" }];
+    expect(ongoingChatNote(talk, true)).toContain("YA ESTÁ EMPEZADA");
+    expect(ongoingChatNote([{ role: "user" }], true)).toBe("");
+    expect(ongoingChatNote(talk, false)).toBe("");
+    expect(GREETING_RULE).toContain("NO la reinicia");
   });
 });

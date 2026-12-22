@@ -12,7 +12,11 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { createHash, randomUUID } = require('node:crypto');
 const { validateTerminalCommand, appendBoundedOutput, MAX_ACTIVE_JOBS, MAX_OUTPUT_CHARS, MAX_JOB_LIFETIME_MS, JOB_RETENTION_MS, hasTerminalCapacity, isValidJobId } = require('./terminal.cjs');
+const { findOllama, createInstaller } = require('./ollama.cjs');
 const execFileAsync = promisify(execFile);
+const ollamaExe = () => findOllama(execFileAsync);
+const ollamaInstaller = createInstaller({ spawn, isInstalled: async () => Boolean(await ollamaExe()) });
+let installAsking = false;
 
 const HOST = '127.0.0.1';
 const PORT = 32145;
@@ -292,12 +296,28 @@ function startBridge() {
       if (req.method === 'POST' && url.pathname === '/engine/start') {
         try { await ollamaJson('/api/version'); return send(res, 200, { ok: true, started: false, message: 'Ollama ya está respondiendo.' }, origin); } catch { /* iniciar proceso propio */ }
         if (ollamaProcess && !ollamaProcess.killed) return send(res, 200, { ok: true, started: true, message: 'El motor está iniciándose.' }, origin);
-        try { await execFileAsync('ollama', ['--version'], { timeout: 10000, windowsHide: true }); }
-        catch { return send(res, 503, { ok: false, error: 'Ollama no está instalado o no está disponible en PATH. Instálalo desde su sitio oficial y vuelve a intentarlo.' }, origin); }
+        const exe = await ollamaExe();
+        if (!exe) return send(res, 503, { ok: false, error: 'Ollama no está instalado. Instálalo desde Mon IA o desde su sitio oficial y vuelve a intentarlo.' }, origin);
         const modelsDir = await modelDirectory();
-        ollamaProcess = spawn('ollama', ['serve'], { detached: false, windowsHide: true, stdio: 'ignore', env: { ...process.env, OLLAMA_MODELS: modelsDir } });
+        ollamaProcess = spawn(exe, ['serve'], { detached: false, windowsHide: true, stdio: 'ignore', env: { ...process.env, OLLAMA_MODELS: modelsDir } });
         ollamaProcess.on('error', () => { ollamaProcess = null; });
         return send(res, 202, { ok: true, started: true, message: 'Se solicitó iniciar Ollama. Vuelve a comprobar el estado en unos segundos.' }, origin);
+      }
+      // Instalar Ollama con un permiso en una ventana nativa: la página web no puede instalar nada por su cuenta.
+      if (req.method === 'GET' && url.pathname === '/engine/install') return send(res, 200, { ok: true, ...ollamaInstaller.status() }, origin);
+      if (req.method === 'POST' && url.pathname === '/engine/install') {
+        const body = await readBody(req, 4096); if (body.confirm !== true) return send(res, 400, { ok: false, error: 'Falta la confirmación.' }, origin);
+        if (process.platform !== 'win32') return send(res, 501, { ok: false, error: 'La instalación automática solo está disponible en Windows.' }, origin);
+        if (ollamaInstaller.status().state === 'running') return send(res, 202, { ok: true, state: 'running' }, origin);
+        if (!win || installAsking) return send(res, 409, { ok: false, error: 'Responde primero la ventana de MonLocal.' }, origin);
+        installAsking = true;
+        try {
+          if (win.isMinimized()) win.restore(); win.show(); win.focus();
+          const answer = await dialog.showMessageBox(win, { type: 'question', title: 'Instalar Ollama', message: '¿Instalar Ollama en esta computadora?', detail: 'Mon IA lo pide para usar modelos sin Internet. Es gratis y se descarga con winget, el instalador de aplicaciones de Windows. Al aceptar, aceptas también los términos de winget y de Ollama.', buttons: ['Instalar', 'Ahora no'], defaultId: 1, cancelId: 1, noLink: true });
+          if (answer.response !== 0) return send(res, 403, { ok: false, code: 'denied', error: 'No diste permiso para instalar Ollama.' }, origin);
+        } finally { installAsking = false; }
+        ollamaInstaller.start();
+        return send(res, 202, { ok: true, state: 'running' }, origin);
       }
       if (req.method === 'POST' && url.pathname === '/engine/stop') {
         if (!ollamaProcess || ollamaProcess.killed) return send(res, 200, { ok: true, stopped: false, message: 'MonLocal no inició este proceso. Cierra Ollama desde su propia aplicación si deseas detenerlo.' }, origin);

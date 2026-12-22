@@ -11,7 +11,13 @@ export const SPANISH_RULE = [
 ].join(" ");
 
 /** Cómo presentarse al saludar (los modelos pequeños decían «soy programado» o «Mi Asistente Artificial»). */
-export const GREETING_RULE = "Si te saludan o preguntan quién eres, preséntate en una sola frase natural, por ejemplo: «¡Hola! Soy Mon IA, tu asistente. ¿En qué te ayudo?». Nunca digas «soy programado», «Mi Asistente Artificial» ni frases robóticas parecidas.";
+export const GREETING_RULE = "Si te saludan al EMPEZAR una conversación o preguntan quién eres, preséntate en una sola frase natural, por ejemplo: «¡Hola! Soy Mon IA, tu asistente. ¿En qué te ayudo?». Nunca digas «soy programado», «Mi Asistente Artificial» ni frases robóticas parecidas. Si la conversación ya tiene mensajes, un saludo NO la reinicia: no te presentes ni saludes como si fuera un chat nuevo; responde corto y retoma lo último que hablaban.";
+
+/** Nota para un mensaje corto («hola», «gracias», «sí») dentro de una charla ya empezada: la conversación sigue, no se reinicia. */
+export function ongoingChatNote(history: { role: string }[], quick: boolean): string {
+  if (!quick || !history.some(m => m.role === "assistant")) return "";
+  return "ESTA CONVERSACIÓN YA ESTÁ EMPEZADA: el último mensaje es corto, pero es parte de la misma charla. Lee los mensajes anteriores y sigue el hilo. Si es un saludo, devuélvelo en pocas palabras y menciona algo concreto de lo último que hablaban (por ejemplo: «¡Hola otra vez! ¿Seguimos con…?»); no te presentes ni uses frases de chat nuevo como «¿En qué te ayudo hoy?». Si es «sí», «no», «ok» o «gracias», entiéndelo como respuesta a tu mensaje anterior.";
+}
 
 /** Temperatura de las respuestas: baja para que el modelo no divague ni cambie de idioma. */
 export const CHAT_TEMPERATURE = 0.4;

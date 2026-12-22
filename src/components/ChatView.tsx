@@ -9,6 +9,8 @@ import { call } from "../lib/api";
 import { ALL_MODELS, DEFAULT_MODEL, EFFORTS, MODEL_INFO, PLANS, effortsForPlan, modelsForPlan, type EffortId } from "../lib/plans";
 import { OTHER_MODELS, otherModelsForPlan } from "../lib/otherModels";
 import ConnectorLogo from "./ConnectorLogo";
+import ModelLogo from "./ModelLogo";
+import { videoLinkHint } from "../lib/videoLink";
 import ToTasks from "./ToTasks";
 import ErrorCard from "./ErrorCard";
 import Mascot from "./Mascot";
@@ -64,7 +66,7 @@ async function compressImage(file: File): Promise<string> {
 
 interface Props {
   uid: string | null; onGenerateImage: (prompt: string) => Promise<boolean>;
-  signedIn: boolean; guest: boolean; guestLeft: number | null; canChat: boolean; localMode: boolean; localLabel?: string; plan: string; model: string; setModel: (m: string) => void;
+  signedIn: boolean; guest: boolean; guestLeft: number | null; canChat: boolean; localMode: boolean; localLabel?: string; /** Abre «Mon Local»: instalar y activar el modo sin Internet. */ onLocalSetup?: () => void; onLeaveLocal?: () => void; plan: string; model: string; setModel: (m: string) => void;
   messages: ChatMessage[]; streaming: string; sending: boolean; error: unknown; clearError: () => void;
   effort: EffortId; setEffort: (e: EffortId) => void;
   /** Estado real del trabajo de la IA (Consultando enciclopedia, Escribiendo respuesta…). */
@@ -326,6 +328,7 @@ export default function ChatView(p: Props) {
     const t = tabs[id]; if (t) p.onOpenTab?.(t);
   }
 
+  const videoHint = useMemo(() => videoLinkHint(text), [text]);
   const composer = p.canChat ? <div className={`composer${image ? " has-image" : ""}`}>
       {image && <div className="attach-preview">{image.startsWith("data:image/") ? <img src={image} alt="Imagen para enviar"/> : <span className="attach-file">{image.startsWith("data:audio/") ? "🎵" : image.startsWith("data:video/") ? "🎬" : "📄"} {mediaName || "Archivo"}</span>}<button className="ghost small" onClick={() => { setImage(""); setMediaName(""); }} aria-label="Quitar archivo"><X size={14}/></button></div>}
       {!p.localMode && <input ref={fileRef} type="file" accept="image/*,audio/*,video/mp4,video/webm,video/quicktime,.pdf,.mp3,.wav,.m4a,.csv,.tsv,.xlsx,.txt,.json,.md" hidden onChange={e => { void pick(e.target.files?.[0]); e.target.value = ""; }}/>} 
@@ -342,6 +345,7 @@ export default function ChatView(p: Props) {
           <code>{s.label}</code><span>{s.desc}</span></button>)}
         <small className="cmd-hint">{at ? "↑↓ elegir · Tab o Enter para usar este Monlearn en la conversación" : "↑↓ elegir · Tab completar · Enter ejecutar · no se envía a la IA"}</small></div>}
       {barOn && (() => { const n = countText(text); return <div className={`mod-bar${text ? "" : " empty"}`} aria-live="off"><span>{n.words} palabra{n.words === 1 ? "" : "s"}</span><span>{n.chars} caracteres</span><span>{p.localMode ? (p.localLabel ?? "Modelo local") : p.model}</span><span>{new Date().toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span></div>; })()}
+      {!p.localMode && videoHint && <div className="video-hint" role="status"><Play size={12}/> <span><b>{videoHint.name}</b> · {videoHint.note}</span></div>}
       <div className="composer-bar">
         <div className="cb-left">
         {!p.localMode && <AddMenu disabled={p.sending || p.humanActive} items={[
@@ -361,7 +365,8 @@ export default function ChatView(p: Props) {
         {p.tempOn && !p.localMode && <span className="sources-on temp-on" title="No se guarda en tu historial ni en tu memoria; se borra al salir"><EyeOff size={11}/> Temporal <button className="ghost small" onClick={() => p.setTempOn?.(false)} aria-label="Salir del chat temporal"><X size={11}/></button></span>}
         {p.sourcesOn && !p.localMode && <span className="sources-on" title="Tu próximo mensaje buscará en la web con fuentes">Con fuentes <button className="ghost small" onClick={() => p.setSourcesOn?.(false)} aria-label="Quitar búsqueda con fuentes"><X size={11}/></button></span>}
         {browser.next && !p.localMode && <span className="sources-on" title="Tu próximo mensaje usará el navegador de Mon">Con navegador <button className="ghost small" onClick={() => setBrowseNext(false)} aria-label="Quitar el navegador"><X size={11}/></button></span>}
-        {p.localMode ? <span className="model-btn" title="Modelo local seleccionado en Configuración">{p.localLabel ?? "Modelo local"}</span> : <ModelMenu model={p.model} allowed={allowed} guest={p.guest} onPick={m => { if (allowed.includes(m)) p.setModel(m); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
+        <ModelMenu model={p.model} allowed={allowed} guest={p.guest} local={p.localMode} localLabel={p.localLabel} onLocal={p.onLocalSetup}
+          onPick={m => { if (allowed.includes(m)) { p.setModel(m); if (p.localMode) p.onLeaveLocal?.(); } else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>
         {!p.localMode && <EffortMenu effort={p.effort} allowed={allowedEfforts} onPick={e => { if (allowedEfforts.includes(e)) p.setEffort(e); else if (p.guest) p.onLogin(); else p.onUpgrade(); }}/>}
         </div>
         <div className="cb-right">
@@ -489,7 +494,7 @@ export default function ChatView(p: Props) {
 }
 
 /** Selector de modelo dentro de la caja de texto (como en Claude). */
-function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: string[]; guest: boolean; onPick: (m: string) => void }) {
+function ModelMenu({ model, allowed, guest, onPick, local = false, localLabel, onLocal }: { model: string; allowed: string[]; guest: boolean; onPick: (m: string) => void; local?: boolean; localLabel?: string; onLocal?: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -510,15 +515,23 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
   }, [open]);
   return <div className="model-menu" ref={ref}>
     <button className="model-btn" onClick={() => setOpen(o => !o)} aria-haspopup="listbox" aria-expanded={open} title="Elegir modelo">
-      <span>{model}</span><ChevronDown size={14}/></button>
+      <ModelLogo model={local ? "Mon Local" : model} size={18}/><span>{local ? "Mon Local" : model}</span><ChevronDown size={14}/></button>
     {open && <div ref={popRef} className="model-pop model-select-pop" role="listbox" aria-label="Modelos" style={fitH ? { maxHeight: fitH } : undefined}>
+      {onLocal && <div className="model-group">
+        <button role="option" aria-selected={local} className={`model-opt${local ? " on" : ""}`} onClick={() => { onLocal(); setOpen(false); }}>
+          <ModelLogo model="Mon Local" size={22}/>
+          <span className="mo-text"><b>Mon Local</b><small>{local ? localLabel ?? "Funciona en este equipo" : "Sin Internet, en este equipo"}</small></span>
+          {local ? <Check size={15}/> : <span className="mo-lock mo-go">Activar</span>}
+        </button>
+      </div>}
       {PLANS.map(plan => <div key={plan.id} className="model-group">
         <div className="model-group-title">{plan.id === "free" ? "Gratis" : `Plan ${plan.name}`}</div>
         {plan.models.map(m => {
           const ok = allowed.includes(m);
-          return <button key={m} role="option" aria-selected={m === model} className={`model-opt${m === model ? " on" : ""}${ok ? "" : " locked"}`} onClick={() => { onPick(m); setOpen(false); }}>
+          return <button key={m} role="option" aria-selected={!local && m === model} className={`model-opt${!local && m === model ? " on" : ""}${ok ? "" : " locked"}`} onClick={() => { onPick(m); setOpen(false); }}>
+            <ModelLogo model={m} size={22}/>
             <span className="mo-text"><b>{m}</b><small>{MODEL_INFO[m] ?? ""}</small></span>
-            {m === model ? <Check size={15}/> : !ok ? <span className="mo-lock"><Lock size={12}/> {guest && plan.id === "free" ? "Con cuenta" : plan.name}</span> : null}
+            {!local && m === model ? <Check size={15}/> : !ok ? <span className="mo-lock"><Lock size={12}/> {guest && plan.id === "free" ? "Con cuenta" : plan.name}</span> : null}
           </button>;
         })}
       </div>)}
@@ -527,9 +540,10 @@ function ModelMenu({ model, allowed, guest, onPick }: { model: string; allowed: 
         {OTHER_MODELS.map(o => {
           const ok = allowed.includes(o.id);
           const planName = PLANS.find(pl => pl.id === o.plan)?.name ?? "";
-          return <button key={o.id} role="option" aria-selected={o.id === model} className={`model-opt${o.id === model ? " on" : ""}${ok ? "" : " locked"}`} onClick={() => { onPick(o.id); setOpen(false); }}>
+          return <button key={o.id} role="option" aria-selected={!local && o.id === model} className={`model-opt${!local && o.id === model ? " on" : ""}${ok ? "" : " locked"}`} onClick={() => { onPick(o.id); setOpen(false); }}>
+            <ModelLogo model={o.id} size={22}/>
             <span className="mo-text"><b>{o.id}</b><small>{o.info}</small></span>
-            {o.id === model ? <Check size={15}/> : !ok ? <span className="mo-lock"><Lock size={12}/> {guest && o.plan === "free" ? "Con cuenta" : planName}</span> : null}
+            {!local && o.id === model ? <Check size={15}/> : !ok ? <span className="mo-lock"><Lock size={12}/> {guest && o.plan === "free" ? "Con cuenta" : planName}</span> : null}
           </button>;
         })}
       </div>

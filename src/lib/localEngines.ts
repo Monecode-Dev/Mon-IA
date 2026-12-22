@@ -106,14 +106,14 @@ async function viaLmStudio(messages: Msg[], onDelta: (d: string) => void, signal
   if (!res.ok || !res.body) throw new EngineDown("lmstudio", `LM Studio respondió ${res.status}.`);
   return { answer: await readVisible(res, o => ((o.choices as { delta?: { content?: string } }[] | undefined)?.[0]?.delta?.content), onDelta), model: ids[0] };
 }
-async function viaBrowser(messages: Msg[], onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<{ answer: string; model: string }> {
+async function viaBrowser(messages: Msg[], light: string | undefined, onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<{ answer: string; model: string }> {
   const m = await import("./phoneLocal");
   const have = await m.downloadedPhoneModels();
   if (!have.length) throw new EngineDown("browser", "No hay un modelo descargado en este navegador.");
   if (!have.includes(m.readPhoneModel())) m.savePhoneModel(have[0]);
   const [system, ...rest] = messages;
   try {
-    const answer = await m.phoneChat(system?.role === "system" ? system.content : "", (system?.role === "system" ? rest : messages) as { role: "user" | "assistant"; content: string }[], onDelta, signal, onStatus);
+    const answer = await m.phoneChat(light ?? (system?.role === "system" ? system.content : ""), (system?.role === "system" ? rest : messages) as { role: "user" | "assistant"; content: string }[], onDelta, signal, onStatus);
     return { answer, model: m.phoneModelById(m.readPhoneModel())?.name ?? "Modelo del navegador" };
   } catch (e) { if ((e as Error).name === "AbortError" || signal?.aborted) throw e; throw new EngineDown("browser", (e as Error).message || "El modelo del navegador no pudo responder."); }
 }
@@ -122,14 +122,14 @@ async function viaBrowser(messages: Msg[], onDelta: (d: string) => void, signal?
  * Responde con el mejor motor local disponible. Si uno falla ANTES de escribir, prueba el siguiente y lo avisa.
  * Si falla a la mitad, no se cambia de motor (la respuesta quedaría mezclada): se avisa el error.
  */
-export async function computerChat(messages: Msg[], onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<{ answer: string; model: string; engine: EngineId }> {
+export async function computerChat(messages: Msg[], onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void, /** Instrucciones cortas para el modelo del navegador: leer todo el contexto le tomaría minutos. */ light?: string): Promise<{ answer: string; model: string; engine: EngineId }> {
   const tried: string[] = [];
   for (const id of engineOrder(readEnginePref(), lastEngine())) {
     if (signal?.aborted) throw new DOMException("Detenido", "AbortError");
     let wrote = false; const d = (x: string) => { wrote = true; onDelta(x); };
     onStatus?.(tried.length ? `Probando ${ENGINE_NAMES[id]}` : `Consultando ${ENGINE_NAMES[id]}`);
     try {
-      const r = id === "monlocal" ? await viaMonLocal(messages, d, signal) : id === "ollama" ? await viaOllama(messages, d, signal) : id === "lmstudio" ? await viaLmStudio(messages, d, signal) : await viaBrowser(messages, d, signal, onStatus);
+      const r = id === "monlocal" ? await viaMonLocal(messages, d, signal) : id === "ollama" ? await viaOllama(messages, d, signal) : id === "lmstudio" ? await viaLmStudio(messages, d, signal) : await viaBrowser(messages, light, d, signal, onStatus);
       if (!r.answer.trim()) throw new EngineDown(id, "terminó sin texto");
       rememberEngine(id);
       return { ...r, engine: id };

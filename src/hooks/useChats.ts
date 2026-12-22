@@ -172,13 +172,17 @@ export function useChats(uid: string | undefined, model: string, ensureUser?: ()
       const existing = localChats.find(c => c.id === id);
       const userMessage: ChatMessage = { id: newId(), role: "user", content: text };
       const history = [...(existing?.messages ?? []), userMessage];
-      const result = await run({ action: "send", chatId: id, text, model, effort, messages: history.map(m => ({ role: m.role, content: m.content })) });
-      if (!result) return false;
       const alias = localAlias(aiMode);
-      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: alias };
       const title = existing?.title || text.replace(/\s+/g, " ").trim().slice(0, 64) || "Chat local";
+      const others = localChats.filter(c => c.id !== id);
+      // Tu mensaje se ve al instante y la respuesta se va escribiendo debajo (un modelo local puede tardar).
+      saveLocal([{ id, title, model: alias, updatedAtMs: Date.now(), messages: history }, ...others]); setActiveId(id);
+      const result = await run({ action: "send", chatId: id, text, model, effort, messages: history.map(m => ({ role: m.role, content: m.content })) });
+      // Si falló o se detuvo, todo queda como estaba y el texto vuelve a la caja.
+      if (!result) { saveLocal(localChats); if (!existing) { keepError.current = true; setActiveId(null); } return false; }
+      const assistant: ChatMessage = { id: result.messageId, role: "assistant", content: "localAnswer" in result ? result.localAnswer || "" : "", provider: result.provider, model: result.model, monModel: alias };
       const nextChat: LocalChat = { id, title, model: alias, updatedAtMs: Date.now(), messages: [...history, assistant] };
-      saveLocal([nextChat, ...localChats.filter(c => c.id !== id)]); setActiveId(id); setMessages(nextChat.messages);
+      saveLocal([nextChat, ...others]); setMessages(nextChat.messages);
       return true;
     }
     if (aiMode !== "cloud") { setError(new Error("Arduino Local no es un modo de conversación.")); return false; }

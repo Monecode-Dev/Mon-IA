@@ -13,7 +13,7 @@
     "test:storage-rules": "firebase emulators:exec --project mon-ia-rules-test --only storage \"vitest run -c vitest.rules.config.ts tests/storage.rules.test.ts\"",
     "test:e2e": "GCLOUD_PROJECT=demo-mon firebase emulators:exec --project demo-mon --only firestore \"vitest run -c vitest.rules.config.ts tests/operator.e2e.test.ts tests/knowledge.e2e.test.ts tests/library.e2e.test.ts tests/chapters.e2e.test.ts tests/kbimages.e2e.test.ts tests/voice.e2e.test.ts tests/pics.e2e.test.ts tests/fallback.e2e.test.ts tests/billing.e2e.test.ts tests/appai.e2e.test.ts tests/pubs.e2e.test.ts tests/studio.e2e.test.ts tests/connectors.e2e.test.ts tests/secrets.e2e.test.ts tests/minimons.e2e.test.ts tests/carrera.e2e.test.ts\"",
     "test:carga": "GCLOUD_PROJECT=demo-mon firebase emulators:exec --project demo-mon --only firestore \"vitest run -c vitest.rules.config.ts tests/carga.e2e.test.ts\"",
-    "test:terminal": "node --test monlocal/terminal.test.cjs",
+    "test:terminal": "node --test monlocal/terminal.test.cjs monlocal/ollama.test.cjs",
     "test:chrome": "node --test monchrome/service-worker.test.cjs"
   },
   "dependencies": {
