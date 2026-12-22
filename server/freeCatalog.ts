@@ -56,9 +56,9 @@ export const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
     restrictions: "No es gratis para siempre: solo mientras dure el crédito de prueba."
   },
   mistral: {
-    limits: { rpm: 30, rpd: 2000 }, official: false, autoConfirm: false,
-    note: "Plan Experiment de Mistral: gratis con teléfono verificado, sin tarjeta. Mistral no publica las cifras: revísalas en su consola (Limits). Estas son conservadoras.",
-    restrictions: "Mistral puede usar los pedidos del plan Experiment para entrenar. Si responde «pago requerido», Mon IA lo vuelve a probar cada 30 minutos y al guardar una clave nueva."
+    limits: {}, official: true, autoConfirm: false, requiresBilling: true,
+    note: "Docs de Mistral (Rate Limits & Usage tiers, dic 2026): el modo gratis ya no incluye la API; las claves responden «pago requerido» (402) hasta activar crédito prepagado o un plan.",
+    restrictions: "Ya no tiene API gratis. Queda apagado para que nunca cobre."
   },
   sambanova: {
     limits: {}, official: true, autoConfirm: false, requiresBilling: true,

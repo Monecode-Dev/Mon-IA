@@ -55,7 +55,7 @@ describe("configurar todo por mí: proveedores", () => {
   });
   it("no confirma solo a Mistral ni a Cerebras (términos o crédito de prueba)", () => {
     expect(presetPatch("mistral", {}, true).patch.freeTierConfirmed).toBe(undefined);
-    expect(presetPatch("mistral", {}, true).patch.enabled).toBe(undefined);
+    expect(presetPatch("mistral", {}, true).patch.enabled).toBe(false); // dic 2026: Mistral gratis ya no trae API
     expect(presetPatch("cerebras", {}, true).patch.enabled).toBe(undefined);
   });
   it("no reemplaza una nota escrita a mano", () => {

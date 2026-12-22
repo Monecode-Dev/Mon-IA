@@ -666,6 +666,8 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     if (opts.quick && !lastResort && quickSlow.get(rKey, Date.now())) { skipped.push(`${tag}: ${QUICK_SLOW}`); busy++; paused++; pausedPlan.push({ mon, route }); continue; }
     const pData = await providerData(route.providerId);
     if (!pData) { skipped.push(`${tag}: no existe`); broken++; continue; }
+    const dailyUntil = Number((pData.modelDaily as Record<string, unknown> | undefined)?.[cooldownKey(route.modelId)] ?? 0);
+    if (lastResort && dailyUntil > Date.now()) { skipped.push(`${tag}: sin cupo del día`); continue; }
     let cfg = toProviderConfig(route.providerId, pData);
     const apiKey = await apiKeyFor(route.providerId);
     if (!apiKey) { skipped.push(`${tag}: sin clave`); broken++; continue; }
@@ -777,7 +779,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
       // para que su respaldo (aunque sea del mismo proveedor, p. ej. otro Gemini) responda de inmediato.
       if (!started && !quickTimeout) {
         const cls = e instanceof ProviderError ? e.cls : "retryable";
-        const basePause = e instanceof ProviderError ? cooldownMsFor(e.cls, e.status, e.retryAfterSec) : cooldownMsFor("retryable", 0);
+        const basePause = e instanceof ProviderError ? cooldownMsFor(e.cls, e.status, e.retryAfterSec, e.daily === true) : cooldownMsFor("retryable", 0);
         // Si el mismo modelo sigue fallando sin ninguna respuesta buena, la pausa crece (ver escalatedCooldownMs).
         const ck = cooldownKey(route.modelId);
         const streak = currentStreak((pData.modelFails as Record<string, unknown> | undefined)?.[ck], Date.now());
@@ -786,6 +788,8 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
           const until = Date.now() + pauseMs;
           update.modelCooldowns = { [ck]: until };
           update.modelFails = { [ck]: { n: streak + 1, atMs: Date.now() } };
+          // Sin cupo del día: ni el «último recurso» lo vuelve a probar (solo gastaba segundos en cada mensaje).
+          if (e instanceof ProviderError && e.daily) update.modelDaily = { [ck]: until };
           const isBusy = !(e instanceof ProviderError) || e.cls === "quota" || e.cls === "retryable";
           localPauses.pause(rKey, Math.min(until, Date.now() + 10 * 60_000), isBusy); // en memoria como mucho 10 min: luego manda lo que diga el panel
           if (e instanceof ProviderError && e.cls === "quota") retryAtMs = retryAtMs === null ? until : Math.min(retryAtMs, until);

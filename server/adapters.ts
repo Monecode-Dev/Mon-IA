@@ -4,6 +4,8 @@ export type ContentPart = { type: "text"; text: string } | { type: "image_url"; 
 export interface ChatMsg { role: "system" | "user" | "assistant"; content: string | ContentPart[] }
 
 export class ProviderError extends Error {
+  /** daily: se acabó el cupo DEL DÍA de ese modelo (no el del minuto): se pausa hasta que el proveedor lo renueve. */
+  public daily?: boolean;
   constructor(public status: number, public cls: ErrorClass, message: string, public retryAfterSec?: number, public detail?: string) {
     super(message);
   }
@@ -24,6 +26,35 @@ export function errorDetail(body: string): string {
   let msg = body;
   try { const j = JSON.parse(body) as { error?: { message?: unknown; code?: unknown } | string; message?: unknown }; msg = String((typeof j.error === "object" ? j.error?.message ?? j.error?.code : j.error) ?? j.message ?? body); } catch { /* texto plano */ }
   return msg.replace(/(sk|gsk|csk|key|AIza)[-_A-Za-z0-9]{8,}/g, "[clave]").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[correo]").replace(/\s+/g, " ").trim().slice(0, 220);
+}
+
+/** Segundos hasta la próxima medianoche de California (cuando Google renueva el cupo diario gratis de Gemini). */
+export function secondsToPacificMidnight(nowMs: number): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(new Date(nowMs)).map(p => [p.type, p.value]));
+  const passed = (Number(parts.hour) % 24) * 3600 + Number(parts.minute) * 60 + Number(parts.second);
+  return Math.max(60, 86_400 - passed);
+}
+/** «7m12.5s», «41.355s», «1h2m»: lo que Groq y otros escriben en «Please try again in …». */
+function parseWait(text: string): number | undefined {
+  const m = /try again in\s+((?:\d+(?:\.\d+)?h)?(?:\d+(?:\.\d+)?m(?!s))?(?:\d+(?:\.\d+)?s)?)/i.exec(text);
+  if (!m || !m[1]) return undefined;
+  const v = (u: string) => Number(new RegExp(`(\\d+(?:\\.\\d+)?)${u}`).exec(m[1].replace(/m(?=\d|$)/, "M"))?.[1] ?? 0);
+  const sec = v("h") * 3600 + v("M") * 60 + v("s");
+  return sec > 0 ? Math.ceil(sec) : undefined;
+}
+/**
+ * Lee del error 429 si se acabó el cupo del MINUTO o del DÍA y cuánto esperar.
+ * Gemini manda QuotaFailure (quotaId «…PerDay…» y quotaValue) y RetryInfo; Groq escribe «(RPD)» o «(TPD)» y «try again in …».
+ */
+export function quotaInfo(body: string, nowMs: number): { retrySec?: number; daily: boolean; limit?: number } {
+  const daily = /PerDay|per day|\(RPD\)|\(TPD\)|requests per day|tokens per day/i.test(body);
+  const limit = Number(/"quotaValue"\s*:\s*"?(\d+)/.exec(body)?.[1] ?? /Limit\s+(\d+)/.exec(body)?.[1]) || undefined;
+  const delay = Number(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body)?.[1]) || undefined;
+  const wait = parseWait(body);
+  // Gemini no dice cuánto falta para el cupo del día: se renueva a medianoche de California.
+  const retrySec = daily && /PerDay/.test(body) && !wait ? secondsToPacificMidnight(nowMs) : wait ?? (delay ? Math.ceil(delay) : undefined);
+  return { retrySec, daily, limit };
 }
 
 export interface StreamEvent {
@@ -89,8 +120,12 @@ export async function* streamChat(opts: {
       const status = (res.status === 400 || res.status === 413 || res.status === 422) && TOO_LARGE_TEXT.test(head) ? 413 : res.status;
       let cls = classifyHttpError(status);
       if (cls === "fatal" && status !== 413 && status !== 401 && status !== 403 && status !== 404 && BUSY_TEXT.test(head)) cls = "retryable";
-      throw new ProviderError(status, cls, `El proveedor respondió con HTTP ${res.status}.`,
-        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined, errorDetail(head));
+      const q = status === 429 ? quotaInfo(head, Date.now()) : null;
+      const wait = q?.daily ? q.retrySec ?? retryAfter : Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : q?.retrySec;
+      const err = new ProviderError(status, cls, `El proveedor respondió con HTTP ${res.status}.`,
+        Number.isFinite(wait) && (wait ?? 0) > 0 ? wait : undefined, `${errorDetail(head)}${q?.daily ? ` [cupo del día${q.limit ? `: ${q.limit}` : ""}]` : ""}`);
+      err.daily = q?.daily === true;
+      throw err;
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

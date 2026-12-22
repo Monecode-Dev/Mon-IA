@@ -209,3 +209,12 @@ describe("semana de cupo", () => {
     expect(nextUtcWeek(Date.UTC(2026, 11, 23))).toBe(Date.UTC(2026, 11, 28));
   });
 });
+
+describe("cooldownMsFor con cupo del día", () => {
+  it("pausa hasta 24 h si se acabó el cupo del día y 1 h como mucho si es del minuto", () => {
+    expect(cooldownMsFor("quota", 429, 43_200, true)).toBe(43_200_000);
+    expect(cooldownMsFor("quota", 429, 43_200)).toBe(3_600_000);
+    expect(cooldownMsFor("quota", 429, undefined, true)).toBe(3_600_000);
+    expect(cooldownMsFor("quota", 429, 200_000, true)).toBe(86_400_000);
+  });
+});

@@ -115,8 +115,9 @@ export function cooldownKey(modelId: string): string {
  * 429 respeta el Retry-After del proveedor (1 min si no lo da); 503/500 o «tardó demasiado» pausan 30 s,
  * así las siguientes personas van directo al respaldo en vez de esperar al modelo saturado.
  */
-export function cooldownMsFor(cls: ErrorClass, status: number, retryAfterSec?: number): number {
-  if (cls === "quota") return Math.min(Math.max(retryAfterSec ?? 60, 5), 3600) * 1000;
+export function cooldownMsFor(cls: ErrorClass, status: number, retryAfterSec?: number, daily = false): number {
+  // Cupo del DÍA agotado: se espera hasta que el proveedor lo renueve (hasta 24 h) en vez de reintentar cada pocos minutos.
+  if (cls === "quota") return Math.min(Math.max(retryAfterSec ?? (daily ? 3600 : 60), 5), daily ? 86_400 : 3600) * 1000;
   // 408 = no empezó a responder a tiempo: se salta 2 minutos (antes 30 s hacían esperar 20 s en casi cada mensaje).
   if (cls === "retryable") return status === 408 ? 120_000 : 30_000;
   // 404 = el proveedor retiró o renombró el modelo: se pausa 6 h para no gastar tiempo en cada mensaje (el panel muestra el error).
