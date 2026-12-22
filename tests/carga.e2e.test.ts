@@ -40,6 +40,8 @@ const SIM: Record<string, Sim> = {
 if (ESCENARIO.includes("gemini_agotado")) for (const m of Object.keys(SIM)) if (/gemini/.test(m)) SIM[m] = { fail: 429, ttft: [200, 400] };
 // «sin_mistral»: la clave de Mistral no sirve (cobro o clave mala); se puede juntar con gemini_agotado.
 if (ESCENARIO.includes("sin_mistral")) for (const m of Object.keys(SIM)) if (/mistral/.test(m)) SIM[m] = { fail: 401, ttft: [100, 200] };
+// «sin_zai»: como hoy en producción, sin clave de Z.ai.
+if (ESCENARIO.includes("sin_zai")) for (const m of Object.keys(SIM)) if (/glm/.test(m)) SIM[m] = { fail: 401, ttft: [100, 200] };
 const calls: Record<string, { ok: number; fail: number; hang: number }> = {};
 const windowHits: Record<string, number[]> = {};
 const tokenHits: Record<string, { t: number; n: number }[]> = {};
@@ -70,6 +72,8 @@ async function fakeFetch(url: string, init?: RequestInit): Promise<Response> {
   const c = (calls[model] ??= { ok: 0, fail: 0, hang: 0 });
   if (!s) { c.fail++; return new Response("modelo desconocido", { status: 404 }); }
   await sleep(rand(50, 150), init?.signal ?? undefined); // red
+  // «cupo_dia»: el 429 de Gemini dice, como el real, que se acabó el cupo DEL DÍA (sin cabecera retry-after).
+  if (s.fail === 429 && ESCENARIO.includes("cupo_dia")) { c.fail++; return new Response(JSON.stringify([{ error: { code: 429, message: "You exceeded your current quota", details: [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier", quotaValue: "20" }] }, { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "30s" }] } }]), { status: 429 }); }
   if (s.fail) { c.fail++; return new Response(JSON.stringify({ error: { code: s.fail, message: s.fail === 429 ? "Quota exceeded (limit: 0)" : "bad request" } }), { status: s.fail, headers: s.fail === 429 ? { "retry-after": "30" } : {} }); }
   const now = Date.now();
   const w = (windowHits[model] = (windowHits[model] ?? []).filter(t => now - t < 60_000));
@@ -152,5 +156,5 @@ describe("carga: muchas personas a la vez", () => {
       expect(summary.respondidos).toBe(results.length); // nadie se queda sin respuesta
       expect(summary.primeraPalabraMs.p90!).toBeLessThan(10_000);
     }
-  }, 600_000);
+  }, 1_400_000);
 });

@@ -68,3 +68,18 @@ describe("prompt del sistema", () => {
     expect(safeFirstName("Ana!# López")).toBe("Ana");
   });
 });
+
+describe("instrucciones cortas (Groq gratis)", () => {
+  const base = { model: "Mon-5.5", todayIso: "2026-12-22", firstName: "Ana", gamesContext: "## Catálogo oficial\n" + "juego ".repeat(600), knowledgeContext: "dato ".repeat(1200), canonIndex: "entrada ".repeat(400) };
+  it("caben en una fracción de las completas y mantienen lo esencial", () => {
+    const full = buildSystemPrompt(base), short = buildSystemPrompt({ ...base, compact: true });
+    expect(short.length).toBeLessThan(full.length / 2.5);
+    expect(short.length).toBeLessThan(9500);
+    expect(short).toContain("Eres Mon IA");
+    expect(short).toContain("Ana");
+    expect(short).toContain("## Precisión");
+    expect(short).toContain("Enciclopedia oficial");
+    expect(short).not.toContain("Catálogo oficial");
+    expect(short).not.toContain("mon-chart");
+  });
+});

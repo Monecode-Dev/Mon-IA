@@ -538,6 +538,9 @@ function modelInstruction(model: string): string {
 }
 
 
+/** Proveedores gratis con poco espacio de tokens por minuto: reciben las instrucciones cortas. */
+const COMPACT_PROVIDERS = new Set(["groq"]);
+
 class PartialAnswer extends Error { constructor(public answer: string, public providerId: string, public modelId: string) { super("partial"); } }
 
 /**
@@ -547,7 +550,8 @@ class PartialAnswer extends Error { constructor(public answer: string, public pr
 type RunOpts = { model: string; maxTokens: number; messages: ChatMsg[]; onDelta?: (delta: string) => unknown; textOnlyMessages?: ChatMsg[]; fallbackModels?: string[]; temperature?: number; /** Saludo o mensaje corto: se cambia antes de modelo si uno no arranca (ver quick.ts). */ quick?: boolean;
   /** Avisos para la persona mientras espera (p. ej. «estás en la fila»). */ onStatus?: (status: string) => unknown;
   /** Uso interno de la carrera de respaldo: cancelar, rutas ya probadas y no volver a lanzar otra carrera. */ signal?: AbortSignal; exclude?: Set<string>; noHedge?: boolean;
-  /** No sumar el «respaldo de todos» (los demás proveedores gratis activos). */ noUniversal?: boolean };
+  /** No sumar el «respaldo de todos» (los demás proveedores gratis activos). */ noUniversal?: boolean;
+  /** Instrucciones cortas para proveedores con poco espacio por minuto (ver COMPACT_PROVIDERS). */ compactSystem?: string };
 type RunResult = { answer: string; provider: string; modelId: string; monModel: string };
 /**
  * Si todos los modelos están llenos solo por este minuto (mucha gente a la vez), la persona espera en una fila amable
@@ -650,7 +654,10 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     const rKey = routeKey(route.providerId, route.modelId);
     const canSee = routeSupportsVision(route, requiresVision) && !noVision.has(rKey);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
-    const fullMessages = canSee ? opts.messages : opts.textOnlyMessages!;
+    const baseMessages = canSee ? opts.messages : opts.textOnlyMessages!;
+    // Groq gratis cuenta 8 000 tokens por minuto (con la respuesta): con las instrucciones completas solo cabía ~1 mensaje por minuto.
+    const fullMessages = opts.compactSystem && COMPACT_PROVIDERS.has(route.providerId) && baseMessages[0]?.role === "system"
+      ? [{ ...baseMessages[0], content: opts.compactSystem }, ...baseMessages.slice(1)] : baseMessages;
     // Si este modelo ya dijo «muy largo», se le manda la versión corta de la conversación (ver history.ts).
     const routeMessages = slimmed.has(rKey) ? slimMessages(fullMessages) ?? fullMessages : fullMessages;
     // Pausa recordada en este servidor: se salta al instante, sin leer Firestore ni esperar otra vez el fallo.
@@ -985,17 +992,21 @@ async function generateReply(opts: {
         : latestUser.trimStart().startsWith("📷")
           ? "MON IA CON CÁMARA (como en una videollamada): la imagen adjunta es lo que la persona te muestra con la cámara de su teléfono o computadora ahora mismo. Describe solo lo que de verdad se ve, responde corto y natural para decirlo en voz alta y, si no se distingue bien, pídele que acerque la cámara, que haya más luz o que la mueva. No inventes detalles que no se ven. Si aparecen documentos, pantallas o personas, no leas en voz alta datos privados (contraseñas, números de tarjeta o de documentos) salvo que te lo pida."
           : "";
-  const systemPrompt = [buildSystemPrompt({
+  const promptBase = {
     model, todayIso: new Date(nowMs).toISOString().slice(0, 10),
     firstName: safeFirstName(opts.displayName), gamesContext, knowledgeContext: know.context, imageLibraryContext: quick ? "" : imageLibraryContext, kbImageContext,
     canonIndex
-  }), modelInstruction(model), customNote, opts.learns?.context ?? "", opts.learns?.coop && !quick ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? "", opts.extraContext ?? "", diveNote, ongoingChatNote(history, quick)].filter(Boolean).join("\n\n");
+  };
+  const promptTail = [modelInstruction(model), customNote, opts.learns?.context ?? "", opts.learns?.coop && !quick ? await coopWork(history, model, opts.fallbackModels ?? [], opts.onStatus) : "", effortInstruction(effort), opts.agent ? agentInstruction(opts.agent) : "", opts.duet?.context ?? "", opts.connectors?.context ?? "", opts.extraContext ?? "", diveNote, ongoingChatNote(history, quick)];
+  const systemPrompt = [buildSystemPrompt(promptBase), ...promptTail].filter(Boolean).join("\n\n");
+  // Versión corta para modelos gratis con poco espacio por minuto (Groq): mismas reglas y contexto de la persona, sin catálogos.
+  const compactSystem = [buildSystemPrompt({ ...promptBase, compact: true }), ...promptTail].filter(Boolean).join("\n\n");
   await opts.onStatus?.("Escribiendo respuesta");
   // Ya se vio un video, audio o PDF: si nadie tiene cupo para redactar, se entrega la respuesta que venía en el informe
   // (y por eso no se espera la fila larga). Con Otros Modelos no: ahí la persona eligió quién contesta.
   const ready = isOtherModel(model) || opts.continuePartial ? "" : readyAnswer(lastMsg.content);
   try {
-    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], onDelta: opts.onDelta, fallbackModels: opts.fallbackModels, quick, onStatus: ready ? undefined : opts.onStatus,
+    const r = await runRoutes({ model, maxTokens: effortTokens(effort, limits.maxOutputTokens), messages: [{ role: "system", content: systemPrompt }, ...history], compactSystem, onDelta: opts.onDelta, fallbackModels: opts.fallbackModels, quick, onStatus: ready ? undefined : opts.onStatus,
       ...(textOnlyHistory ? { textOnlyMessages: [{ role: "system" as const, content: systemPrompt }, ...textOnlyHistory] } : {}) }).catch(async (e: unknown): Promise<RunResult> => {
       const kind = e instanceof HttpsError ? (e.details as { kind?: string } | undefined)?.kind : undefined;
       if (!ready || (kind !== "providers" && kind !== "providers_unconfigured")) throw e;

@@ -103,7 +103,8 @@ export function safeFirstName(displayName: unknown): string {
 }
 
 
-export function buildSystemPrompt(opts: { model: string; todayIso: string; firstName?: string; gamesContext: string; knowledgeContext?: string; imageLibraryContext?: string; kbImageContext?: string; canonIndex?: string }): string {
+export function buildSystemPrompt(opts: { model: string; todayIso: string; firstName?: string; gamesContext: string; knowledgeContext?: string; imageLibraryContext?: string; kbImageContext?: string; canonIndex?: string; compact?: boolean }): string {
+  if (opts.compact) return compactSystemPrompt(opts);
   const who = opts.firstName ? `Estás hablando con ${opts.firstName}; usa su nombre de vez en cuando, sin abusar.` : "";
   return `Eres Mon IA, el asistente de inteligencia artificial de Clan Peluche (Clan Peluche x Codemon Studios). Hoy es ${opts.todayIso}. ${who}
 
@@ -189,4 +190,28 @@ ${opts.canonIndex?.trim() ? `## Índice de la enciclopedia (entradas que existen
 ${opts.knowledgeContext?.trim() || "(No se encontró ninguna entrada adicional relacionada con este mensaje.)"}
 
 ${opts.gamesContext}`;
+}
+
+
+/** Puntos de «Personalidad y estilo» que se quedan en la versión corta (los de formatos especiales y listas de funciones, no). */
+const COMPACT_SKIP = /Hojitas|Diagramas|mon-card|Mon Pics|mon-chart|mon-poll|Sabes todo sobre Mon IA|Comparaciones con otras IA|Eres multimodal|Sabes mucho de videojuegos|Mon Secretos|Muestra en vez de escribir|Puedes mostrar imágenes|análisis o informe/;
+/**
+ * Instrucciones cortas (≈ 5 000 caracteres) para modelos gratis con poco espacio por minuto (Groq: 8 000 tokens por minuto
+ * contando la respuesta). Con las instrucciones completas (≈ 20 000 caracteres) Groq solo podía contestar ~1 mensaje por minuto
+ * y ~30 al día por modelo; así responde el doble o más. Mantiene la identidad, el estilo, la precisión y lo esencial del canon.
+ */
+export function compactSystemPrompt(opts: { todayIso: string; firstName?: string; knowledgeContext?: string; model: string; gamesContext: string }): string {
+  const full = buildSystemPrompt({ ...opts, compact: false, gamesContext: "", imageLibraryContext: "", kbImageContext: "", canonIndex: "" });
+  const sections = full.split(/\n(?=## )/);
+  const intro = sections[0];
+  const style = (sections.find(x => x.startsWith("## Personalidad")) ?? "").split("\n").filter(l => !l.startsWith("- ") || !COMPACT_SKIP.test(l)).join("\n");
+  const precision = sections.find(x => x.startsWith("## Precisión")) ?? "";
+  const canonRules = (sections.find(x => x.startsWith("## Canon")) ?? "").split("\n").slice(0, 5).join("\n");
+  const know = (opts.knowledgeContext ?? "").trim();
+  return [intro, style,
+    "- En esta respuesta usa solo texto con Markdown sencillo (títulos cortos, listas, negritas). No dibujes bloques especiales de la app ni archivos para descargar; si la persona los pide, dile en una frase que lo intente de nuevo en un momento.",
+    "- Juegos del estudio: no tienes el catálogo en esta respuesta. No inventes juegos, enlaces ni precios; si te piden recomendaciones de nuestros juegos, dilo con honestidad.",
+    precision, canonRules,
+    `## Enciclopedia oficial de Clan Peluche (fragmentos relevantes)\n${know ? know.slice(0, 2500) : "(No se encontró ninguna entrada relacionada con este mensaje.)"}`
+  ].filter(Boolean).join("\n\n");
 }
