@@ -13,6 +13,7 @@ import {
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
 import { LocalCounter, LocalPauses, isTooLarge, routeKey } from "./routeMemory.js";
+import { HISTORY_CHARS, HISTORY_MESSAGES, fitHistory, slimMessages, type HistoryItem } from "./history.js";
 import { allowedEndpoint, newVapidKeys, sendEmptyPush, validVapid, type VapidKeys } from "./push.js";
 import { CHAT_TEMPERATURE, CODE_TEMPERATURE, hasForeignScript, ongoingChatNote, stripForeignScript, userUsesForeignScript } from "./language.js";
 import { ALL_SECRETS, PROVIDER_DEFS, defaultProviderDoc, getApiKey, secretNameFor } from "./providers.js";
@@ -369,24 +370,22 @@ function toProviderConfig(id: string, d: FirebaseFirestore.DocumentData): Provid
 }
 
 /** Lo que Mon IA recuerda de una conversación (también se le dice, para que planee trabajos largos). */
-const HISTORY_MESSAGES = 30, HISTORY_CHARS = 24000;
+// Los mensajes recientes van completos y los viejos resumidos (ver history.ts): así una charla larga no se queda sin cupo.
 async function buildHistory(chatRef: FirebaseFirestore.DocumentReference): Promise<ChatMsg[]> {
   const snap = await chatRef.collection("messages").orderBy("createdAt", "desc").limit(HISTORY_MESSAGES).get();
-  const msgs = snap.docs.map(d => {
+  const msgs = snap.docs.map((d): HistoryItem => {
     const x = d.data() as { role: "user" | "assistant"; content?: string; image?: string; attachments?: unknown; seen?: string; seenWhat?: string; partial?: boolean };
     // Los adjuntos del equipo no se envían a la IA, pero sí sabe que existen. Lo que Mon IA vio de un audio, video o PDF sí.
     const note = [describeAttachments(x.attachments), x.seen ? `[Mon IA ya revisó ${x.seenWhat ?? "el archivo"} que mandó la persona. Esto es lo que contiene:]\n${x.seen}` : "",
       x.partial && x.role === "assistant" ? "[Nota: esta respuesta tuya se cortó aquí por la conexión; la persona la vio incompleta.]" : ""].filter(Boolean).join("\n\n");
     return { role: x.role, image: x.image, content: [typeof x.content === "string" ? x.content : "", note].filter(Boolean).join("\n\n") };
   }).reverse();
-  let budget = HISTORY_CHARS;
   const kept: ChatMsg[] = [];
   let imageUsed = false; // solo se envía la imagen más reciente (ahorra tokens de la cuota gratuita)
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    budget -= msgs[i].content.length;
-    if (budget < 0 && kept.length > 0) break;
-    const m = msgs[i];
-    if (m.role === "user" && m.image && !imageUsed) {
+  const fitted = fitHistory(msgs);
+  for (let i = fitted.length - 1; i >= 0; i--) {
+    const m = fitted[i];
+    if (m.role === "user" && m.image && !imageUsed && !m.compacted) {
       imageUsed = true;
       kept.unshift({ role: "user", content: [{ type: "text", text: m.content || "Describe esta imagen." }, { type: "image_url", image_url: { url: m.image } }] });
     } else kept.unshift({ role: m.role, content: m.content || (m.image ? "(imagen)" : "") });
@@ -643,6 +642,7 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     if (i > 0) plan.unshift(...plan.splice(i, 1));
   }
   const run = lastResort ? (resortPlan ?? plan).slice(0, 3) : plan;
+  const slimmed = new Set<string>(); // modelos que ya rechazaron el pedido por largo: se repiten con la conversación corta
   for (let pi = 0; pi < run.length; pi++) {
     const { mon, route } = run[pi];
     if (opts.signal?.aborted) throw new HttpsError("unavailable", "Se canceló (otra respuesta empezó primero).", { kind: "hedge_cancelled" });
@@ -650,7 +650,9 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
     const rKey = routeKey(route.providerId, route.modelId);
     const canSee = routeSupportsVision(route, requiresVision) && !noVision.has(rKey);
     if (!canSee && !imageOptional) { skipped.push(`${route.providerId}/${route.modelId}: visión no verificada`); continue; }
-    const routeMessages = canSee ? opts.messages : opts.textOnlyMessages!;
+    const fullMessages = canSee ? opts.messages : opts.textOnlyMessages!;
+    // Si este modelo ya dijo «muy largo», se le manda la versión corta de la conversación (ver history.ts).
+    const routeMessages = slimmed.has(rKey) ? slimMessages(fullMessages) ?? fullMessages : fullMessages;
     // Pausa recordada en este servidor: se salta al instante, sin leer Firestore ni esperar otra vez el fallo.
     const pause = localPauses.get(rKey, Date.now());
     if (lastResort && pause && !pause.busy) continue; // mal configurado o retirado: ni como último recurso
@@ -751,6 +753,14 @@ async function runRoutesOnce(opts: RunOpts, lastResort = false, resortPlan?: { m
         noVision.add(rKey);
         (hedge as { ac: AbortController } | null)?.ac.abort();
         console.warn("Sin visión:", rKey, "se repite sin la imagen");
+        pi--; continue;
+      }
+      // Pedido demasiado largo para ESTE modelo (contexto o fichas por minuto): se repite al instante con la conversación
+      // corta, sin pausarlo. Antes se saltaba y, en charlas largas, se quedaban sin modelos que aceptaran el pedido.
+      if (!started && isTooLarge(status) && !slimmed.has(rKey) && slimMessages(fullMessages)) {
+        slimmed.add(rKey);
+        (hedge as { ac: AbortController } | null)?.ac.abort();
+        console.warn("Muy largo para", rKey, "se repite con la conversación corta");
         pi--; continue;
       }
       // Un modelo que no arrancó en los pocos segundos de un saludo no está saturado: solo es lento para eso. No se pausa ni se anota.

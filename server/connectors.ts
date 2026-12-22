@@ -92,6 +92,14 @@ export const CONNECTORS: ConnectorDef[] = [
       { id: "delete_doc", label: "Borrar documento", write: true, params: [P("app", "Proyecto (id)", true, 30), P("collection", "Colección", true, 60), P("id", "Id del documento", true, 60)], hint: "Borra un documento por su id." },
       { id: "create_project", label: "Crear proyecto", write: true, params: [P("id", "Nombre corto (3–30 minúsculas, números o guiones)", true, 30), P("name", "Nombre visible", false, 60), P("domain", "Dirección del juego (opcional)", false, 200)], hint: "Crea un proyecto nuevo de MonBase para un juego." }
     ] },
+  { id: "monplays", name: "MonPlays", category: "Programación", auth: "none", description: "Tu estudio de juegos MonPlays: publica juegos HTML con un enlace para jugar y revisa los ya publicados (publicar o quitar pide tu confirmación).",
+    keywords: /\bmon ?plays\b|publica(r|lo|la)? (mi |el |este |ese |un )?juego|enlace (para|de) (jugar|mi juego)/i,
+    actions: [
+      { id: "status", label: "Estado de MonPlays", params: [], hint: "Comprueba que MonPlays responde y da su dirección para crear juegos en el estudio." },
+      { id: "game", label: "Ver un juego publicado", params: [P("id", "Código del juego o su enlace /j/…", true, 200)], hint: "Título, versión y fecha de un juego publicado." },
+      { id: "publish", label: "Publicar juego", write: true, params: [P("title", "Título del juego", false, 60), P("html", "HTML completo del juego", true, 60_000), P("id", "Código del juego (solo para actualizar uno ya publicado)", false, 200), P("secret", "Clave del juego (solo para actualizar)", false, 80)], hint: "Publica un juego de un solo archivo HTML (con su CSS y JS dentro) y da el enlace para jugarlo. Para actualizar uno ya publicado, pasa su código y la clave que dio MonPlays al publicarlo." },
+      { id: "remove", label: "Quitar juego", write: true, params: [P("id", "Código del juego o su enlace", true, 200), P("secret", "Clave del juego", true, 80)], hint: "Quita un juego publicado (necesita la clave que dio MonPlays al publicarlo)." }
+    ] },
   { id: "firebase", name: "Firebase", category: "Programación", auth: "token", description: "Tu proyecto de Firebase: Mon Code escribe tus apps con su base de datos y cuentas, y Mon IA lee tus colecciones (según tus reglas).",
     keywords: /\bfire ?base\b|\bfirestore\b/i, tokenUrl: "https://console.firebase.google.com",
     tokenSteps: ["Abre la consola de Firebase y elige (o crea gratis) tu proyecto.", "Ve a ⚙️ Configuración del proyecto → General → «Tus apps» → agrega una app web (</>) si no tienes.", "En «Configuración del SDK» copia projectId, apiKey y appId y pégalos aquí. Son datos públicos de tu app web: no son contraseñas."],
@@ -203,12 +211,20 @@ export const CONNECTORS: ConnectorDef[] = [
     keywords: /\b(bitcoin|btc|ethereum|eth|cripto(monedas?)?|solana|dogecoin)\b/i,
     actions: [{ id: "price", label: "Precio", params: [P("coins", "Monedas (p. ej. bitcoin, ethereum)", true, 120), P("currency", "En (p. ej. usd)", false, 5)], hint: "Precio actual y cambio en 24 h." }] }
 ];
-export const connectorById = (id: unknown) => CONNECTORS.find(c => c.id === id) ?? null;
+/** Dirección de MonPlays que pone el dueño del servidor (MONPLAYS_URL). Sin ella, el conector no se ofrece. */
+export function monplaysUrl(env: Record<string, string | undefined> = process.env): string | null {
+  const u = (env.MONPLAYS_URL ?? "").trim().replace(/\/+$/, "");
+  return /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(u) ? u : null;
+}
+/** Conectores que dependen de una app propia aún sin dirección configurada no se muestran ni se usan. */
+export const connectorAvailable = (d: ConnectorDef, env: Record<string, string | undefined> = process.env) => d.id !== "monplays" || !!monplaysUrl(env);
+const AVAILABLE = () => CONNECTORS.filter(d => connectorAvailable(d));
+export const connectorById = (id: unknown) => AVAILABLE().find(c => c.id === id) ?? null;
 export const OAUTH_SECRETS = [...new Set(CONNECTORS.flatMap(c => (c.oauth ? [c.oauth.clientId, c.oauth.clientSecret] : [])))];
 
 /** Lo que el navegador puede ver del catálogo (sin expresiones ni datos internos). */
 export function publicCatalog() {
-  return CONNECTORS.map(c => ({ id: c.id, name: c.name, category: c.category, auth: c.auth, description: c.description, tokenUrl: c.tokenUrl ?? null, tokenSteps: c.tokenSteps ?? [],
+  return AVAILABLE().map(c => ({ id: c.id, name: c.name, category: c.category, auth: c.auth, description: c.description, tokenUrl: c.tokenUrl ?? null, tokenSteps: c.tokenSteps ?? [],
     fields: (c.fields ?? []).map(f => ({ key: f.key, label: f.label, placeholder: f.placeholder ?? "", secret: !!f.secret })),
     actions: c.actions.map(a => ({ id: a.id, label: a.label, write: !!a.write, params: a.params.map(p => ({ key: p.key, label: p.label, required: !!p.required })) })) }));
 }
@@ -286,15 +302,15 @@ export function likelyConnectors(text: string, connected: string[]): string[] {
   return connected.filter(id => { const d = connectorById(id); return !!d && (all ? d.auth !== "none" || d.keywords.test(text) : d.keywords.test(text) || text.toLowerCase().includes(d.name.toLowerCase())); });
 }
 /** Conectores que no piden cuenta: están siempre activos para todas las personas con sesión. */
-export const ALWAYS_ON: string[] = CONNECTORS.filter(d => d.auth === "none").map(d => d.id);
+export const ALWAYS_ON: string[] = AVAILABLE().filter(d => d.auth === "none").map(d => d.id);
 const can = (d: ConnectorDef) => d.actions.map(a => a.label.toLowerCase()).join(", ");
 /** Lo que Mon IA debe saber siempre sobre los conectores de la persona (va en el mensaje de sistema del chat). */
 /** `unavailable`: conectores que el administrador aún no configuró (no se ofrecen a la persona). */
 export function connectorsAwareness(state: { id: string; needsReconnect: boolean }[], unavailable: ReadonlySet<string> = new Set()): string {
   const mine = state.map(c => ({ c, d: connectorById(c.id) })).filter((x): x is { c: typeof x.c; d: ConnectorDef } => !!x.d);
   const ok = mine.filter(x => !x.c.needsReconnect).map(x => x.d); const broken = mine.filter(x => x.c.needsReconnect).map(x => x.d);
-  const others = CONNECTORS.filter(d => d.auth !== "none" && !unavailable.has(d.id) && !mine.some(x => x.d.id === d.id)).map(d => d.name);
-  const always = CONNECTORS.filter(d => d.auth === "none");
+  const others = AVAILABLE().filter(d => d.auth !== "none" && !unavailable.has(d.id) && !mine.some(x => x.d.id === d.id)).map(d => d.name);
+  const always = AVAILABLE().filter(d => d.auth === "none");
   return `## Conectores (cuentas y servicios que Mon IA puede usar)
 Mon IA SÍ puede usar conectores: cuando el mensaje de la persona necesita datos de uno de estos servicios, el sistema los consulta solo y te los da abajo en «Datos de las cuentas conectadas»; las acciones que cambian algo (enviar, crear, publicar) salen como tarjetas para que la persona las confirme.
 ${ok.length ? `Cuentas conectadas: ${ok.map(d => `${d.name} (${can(d)})`).join("; ")}.` : "Todavía no conectó ninguna cuenta."}

@@ -1,6 +1,6 @@
 // Acciones de los conectores: llamadas a las API oficiales de cada servicio.
 // Solo se llama a direcciones fijas de cada servicio (o al webhook validado): la persona no puede hacer que el servidor visite otras.
-import { clip, type ConnectorDef } from "./connectors.js";
+import { clip, monplaysUrl, type ConnectorDef } from "./connectors.js";
 import { MoncomError, describeDeployments, describeProjects, listDeployments, listProjects, publishFiles, whoamiMoncom } from "./moncom.js";
 
 export interface Credential { access?: string; refresh?: string; expiresAt?: number; fields?: Record<string, string> }
@@ -73,7 +73,27 @@ export async function monbaseProjects(key: string | undefined): Promise<{ id: st
 const mbJson = (v: unknown, n = 400) => s(JSON.stringify(v ?? null), n);
 const mbDate = (t: unknown) => (Number(t) ? new Date(Number(t)).toISOString().slice(0, 10) : "—");
 
-// ───────── Firebase (configuración web pública del proyecto de la persona) ─────────
+// ───────── MonPlays (el estudio de juegos de Monecode) ─────────
+// Publicar no pide cuenta: MonPlays da una clave por juego para actualizarlo o quitarlo. Solo se llama a la dirección
+// que puso el dueño del servidor (MONPLAYS_URL); sin ella el conector ni aparece.
+async function monplays(method: "GET" | "POST", query: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const base = monplaysUrl(); if (!base) throw new ConnectorError("MonPlays todavía no está conectado a Mon IA.");
+  let r: Response;
+  try { r = await fetch(`${base}/api/games${query}`, { method, headers: { "User-Agent": UA, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15_000), redirect: "error" }); }
+  catch { throw new ConnectorError("MonPlays no respondió. Inténtalo de nuevo en un momento."); }
+  let j: Record<string, unknown> = {};
+  try { j = obj(await r.json()); } catch { /* sin cuerpo */ }
+  if (!r.ok) throw new ConnectorError(`MonPlays: ${s(j.error, 200) || `error ${r.status}`}`);
+  return j;
+}
+/** Código del juego a partir del código o de su enlace (…/j/abcd2345). */
+export function monplaysGameId(raw: string): string | null {
+  const m = /(?:\/j\/)?([a-z0-9]{8})\/?(?:[?#].*)?$/i.exec(raw.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+const mpDate = (t: unknown) => (Number(t) ? new Date(Number(t)).toISOString().slice(0, 10) : "—");
+
+
 /** Configuración web completa a partir de lo que pegó la persona (lo demás se deduce de esos datos). */
 export function firebaseWebConfig(f: Record<string, string>): Record<string, string> {
   return { apiKey: f.apiKey, authDomain: `${f.projectId}.firebaseapp.com`, projectId: f.projectId, storageBucket: `${f.projectId}.firebasestorage.app`, messagingSenderId: (f.appId.split(":")[1] ?? ""), appId: f.appId };
@@ -266,6 +286,29 @@ export async function runAction(def: ConnectorDef, actionId: string, p: Record<s
       const r = obj((await monbase(f.key, { action: "adminSetDoc", app: p.app, collection: p.collection, id: p.id || undefined, data })).doc);
       return `Documento «${s(r.id, 60)}» guardado en ${p.app} / ${p.collection}.`;
     }
+    case "monplays.status": {
+      const r = await monplays("GET", "");
+      return `MonPlays responde (versión ${s(r.version, 20) || "?"}). Estudio para crear juegos: ${monplaysUrl()}`;
+    }
+    case "monplays.game": {
+      const id = monplaysGameId(p.id ?? ""); if (!id) throw new ConnectorError("Ese código de juego no es válido (son 8 letras y números).");
+      const g = await monplays("GET", `?id=${enc(id)}`);
+      return `Juego «${s(g.title, 60)}» (versión ${Number(g.version) || 1}, actualizado ${mpDate(g.updated)}). Enlace para jugar: ${monplaysUrl()}/j/${id}`;
+    }
+    case "monplays.publish": {
+      const id = p.id ? monplaysGameId(p.id) : null;
+      if (p.id && !id) throw new ConnectorError("Ese código de juego no es válido (son 8 letras y números).");
+      if (id && !p.secret) throw new ConnectorError("Para actualizar ese juego hace falta la clave que dio MonPlays al publicarlo.");
+      const r = await monplays("POST", "", { action: "publish", html: p.html ?? "", title: p.title || "Mi juego", ...(id ? { id, secret: p.secret } : {}) });
+      const gid = s(r.id, 8);
+      if (id) return `Juego actualizado en MonPlays (versión ${Number(r.version) || 2}). Enlace para jugar: ${monplaysUrl()}/j/${gid}`;
+      return `Juego publicado en MonPlays. Enlace para jugar: ${monplaysUrl()}/j/${gid}\nGuarda esta clave para actualizarlo o quitarlo después (no se puede recuperar): ${s(r.secret, 80)}`;
+    }
+    case "monplays.remove": {
+      const id = monplaysGameId(p.id ?? ""); if (!id) throw new ConnectorError("Ese código de juego no es válido (son 8 letras y números).");
+      await monplays("POST", "", { action: "remove", id, secret: p.secret });
+      return `Juego ${id} quitado de MonPlays.`;
+    }
     case "firebase.config": {
       const c = firebaseWebConfig(f);
       return `Proyecto de Firebase «${c.projectId}». Configuración web (pública, va en el código de la app):\n${JSON.stringify(c, null, 2)}\nConsola: https://console.firebase.google.com/project/${c.projectId}`;
@@ -439,6 +482,8 @@ export function describeWrite(def: ConnectorDef, actionId: string, p: Record<str
     case "gcalendar.create": return `Crear «${p.title}» el ${p.start.replace("T", " a las ")}${p.end ? ` hasta ${p.end.split("T")[1] ?? p.end}` : ""}`;
     case "moncom.publish": return `Publicar en Moncom el proyecto «${p.project}» (index.html de ${Math.max(1, Math.round((p.html ?? "").length / 1024))} KB): quedará en moncom-lake.vercel.app/s/${p.project}/`;
     case "github.create_issue": return `Abrir en ${p.repo} el issue «${p.title}»`;
+    case "monplays.publish": return `${p.id ? `Actualizar en MonPlays el juego ${p.id}` : "Publicar en MonPlays un juego nuevo"} «${p.title || "Mi juego"}» (${Math.max(1, Math.round((p.html ?? "").length / 1024))} KB). Cualquiera con el enlace podrá jugarlo.`;
+    case "monplays.remove": return `Quitar de MonPlays el juego ${p.id}`;
     case "monbase.delete_doc": return `Borrar de MonBase ${p.app} / ${p.collection} el documento «${p.id}»`;
     case "monbase.create_project": return `Crear en MonBase el proyecto «${p.name || p.id}» (id: ${p.id})${p.domain ? ` para ${p.domain}` : ""}`;
     case "monbase.set_doc": return `Guardar en MonBase ${p.app} / ${p.collection}${p.id ? ` el documento «${p.id}»` : " un documento nuevo"}: ${p.data.slice(0, 300)}`;

@@ -29,10 +29,26 @@ function MonBaseMark({ size }: { size: number }) {
     <ellipse cx="166" cy="168" rx="8" ry="6.5" fill="#FFF4E2"/>
   </svg>;
 }
+/** Logo de MonPlays (el mando con orejas de peluche de Monecode). */
+function MonPlaysMark({ size }: { size: number }) {
+  return <svg viewBox="0 0 256 256" width={size} height={size} aria-hidden>
+    <defs><linearGradient id="cl-mp-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#8CF5DA"/><stop offset="1" stopColor="#3FC9A8"/></linearGradient></defs>
+    <path d="M70 96 C56 60 58 30 78 20 C96 14 108 42 108 84 Z" fill="#FF5FA2"/>
+    <path d="M186 96 C200 60 198 30 178 20 C160 14 148 42 148 84 Z" fill="#FF5FA2"/>
+    <path d="M64 84 H192 C226 84 246 112 246 150 C246 196 224 226 196 226 C174 226 162 206 150 192 H106 C94 206 82 226 60 226 C32 226 10 196 10 150 C10 112 30 84 64 84 Z" fill="url(#cl-mp-body)"/>
+    <rect x="52" y="132" width="48" height="16" rx="5" fill="#121A33"/>
+    <rect x="68" y="116" width="16" height="48" rx="5" fill="#121A33"/>
+    <circle cx="186" cy="124" r="13" fill="#FF5FA2"/>
+    <circle cx="162" cy="152" r="13" fill="#FFD447"/>
+    <circle cx="114" cy="122" r="6" fill="#121A33"/>
+    <circle cx="142" cy="122" r="6" fill="#121A33"/>
+  </svg>;
+}
 /** Logo real del servicio (o su ícono) en un cuadrito. */
 export default function ConnectorLogo({ id, name, size = 36 }: { id: string; name: string; size?: number }) {
   if (id === "monbase") return <span className="connector-badge logo" style={{ width: size, height: size, borderRadius: size * 0.3 }} title="MonBase" aria-hidden><MonBaseMark size={size * 0.7}/></span>;
   if (id === "moncom") return MONCOM(size);
+  if (id === "monplays") return <span className="connector-badge logo" style={{ width: size, height: size, borderRadius: size * 0.3 }} title="MonPlays" aria-hidden><MonPlaysMark size={size * 0.74}/></span>;
   const brand = BRAND_ICONS[id];
   if (brand) return <span className="connector-badge logo" style={{ width: size, height: size, borderRadius: size * 0.3 }} title={brand.title} aria-hidden>
     <svg viewBox="0 0 24 24" width={size * 0.6} height={size * 0.6} fill={`#${brand.hex}`}><path d={brand.path}/></svg>
