@@ -28,9 +28,8 @@ export const OTHER_MODELS: OtherModel[] = [
   // Modelo abierto de OpenAI (la empresa de ChatGPT) servido por Groq: OpenAI no tiene clave en Mon IA.
   { id: "GPT-OSS 120B", plan: "pro", real: "gpt-oss-120b", maker: "OpenAI", route: { providerId: "groq", modelId: "openai/gpt-oss-120b" }, dailyCap: 25 },
   { id: "Gemini Helium", plan: "max", real: "Gemini Helium", maker: "Google", route: { providerId: "gemini", modelId: "gemini-helium", supportsVision: true }, dailyCap: 30 },
-  // OpenRouter gratis: 50 al día entre TODOS los modelos de la cuenta. Estos dos juntos usan como mucho 20.
-  { id: "Nemotron 3 Ultra", plan: "max", real: "Nemotron 3 Ultra", maker: "NVIDIA", route: { providerId: "openrouter", modelId: "nvidia/nemotron-3-ultra-550b-a55b:free" }, dailyCap: 10 },
-  { id: "GLM 5.3", plan: "max", real: "GLM 5.3", maker: "Z.ai", route: { providerId: "openrouter", modelId: "z-ai/glm-5.3:free" }, dailyCap: 10 }
+  // OpenRouter gratis: 50 al día entre TODOS los modelos de la cuenta. GLM 5.3 se quitó el 22 dic 2026: no respondía.
+  { id: "Nemotron 3 Ultra", plan: "max", real: "Nemotron 3 Ultra", maker: "NVIDIA", route: { providerId: "openrouter", modelId: "nvidia/nemotron-3-ultra-550b-a55b:free" }, dailyCap: 10 }
 ];
 
 export const otherModel = (id: string): OtherModel | undefined => OTHER_MODELS.find(m => m.id === id);

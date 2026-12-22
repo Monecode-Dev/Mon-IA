@@ -3,6 +3,7 @@ import { useState } from "react";
 import { AppWindow, Check, Download, Keyboard, MonitorSmartphone, PictureInPicture2, Smartphone } from "lucide-react";
 import { useInstall } from "../lib/installPrompt";
 import { floatSupported } from "./MonFloat";
+import InstallCenter from "./InstallCenter";
 import "./monExtra.css";
 
 const isPhone = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -24,6 +25,8 @@ export default function MonDesk({ onFloat, onOpenTab }: { onFloat: () => Promise
         </div></>}
       {msg && <p className="tiny">{msg}</p>}
     </div></div>
+
+    <div className="panel"><h3>Más cosas para instalar</h3><p className="muted tiny">Todo es gratis y se instala desde aquí.</p><InstallCenter app={false} onOpenTab={onOpenTab}/></div>
 
     {!isPhone && <div className="panel float-card"><PictureInPicture2 size={24}/><div>
       <h3>Mon flotante</h3>

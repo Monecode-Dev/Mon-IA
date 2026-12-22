@@ -34,7 +34,9 @@ export interface PhoneSupport { wasm: boolean; webgpu: boolean; ramGB: number | 
 /** Qué puede hacer este navegador. deviceMemory lo dan Chrome/Edge (redondeado, máx. 8). */
 export async function phoneSupport(): Promise<PhoneSupport> {
   const wasm = typeof WebAssembly === "object" && typeof WebAssembly.instantiate === "function";
-  const webgpu = typeof navigator !== "undefined" && "gpu" in navigator;
+  // Tener «navigator.gpu» no basta: sin tarjeta disponible, requestAdapter devuelve null y todo corre en el procesador.
+  const gpu = typeof navigator !== "undefined" ? (navigator as { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu : undefined;
+  const webgpu = gpu ? !!(await gpu.requestAdapter().catch(() => null)) : false;
   const ramGB = typeof navigator !== "undefined" && typeof (navigator as { deviceMemory?: number }).deviceMemory === "number" ? (navigator as { deviceMemory?: number }).deviceMemory! : null;
   let freeMB: number | null = null; let persisted: boolean | null = null;
   try { const e = await navigator.storage?.estimate(); if (e?.quota !== undefined) freeMB = Math.round(((e.quota ?? 0) - (e.usage ?? 0)) / 1e6); } catch { /* no disponible */ }
@@ -118,7 +120,7 @@ export async function ensurePhoneModel(id: string, onStatus?: (s: string) => voi
     if (lighter) tries.push({ model: lighter, n_ctx: 2048, cpu: true }, { model: lighter, n_ctx: 1024, cpu: true });
     let lastErr: unknown = null;
     for (const [i, t] of tries.entries()) {
-      onStatus?.(i === 0 ? "Cargando el modelo en el teléfono" : t.model !== pm ? `Poca memoria: uso el modelo más ligero (${t.model.name})` : t.cpu && i === 1 ? "Cargando el modelo (solo procesador)" : "Cargando con menos memoria");
+      onStatus?.(i === 0 ? "Cargando el modelo en este equipo" : t.model !== pm ? `Poca memoria: uso el modelo más ligero (${t.model.name})` : t.cpu && i === 1 ? "Cargando el modelo (solo procesador)" : "Cargando con menos memoria");
       const w = await newWllama();
       try {
         await w.loadModelFromUrl(t.model.url, { n_ctx: t.n_ctx, useCache: true, ...(t.cpu ? { n_gpu_layers: 0 } : {}) });
@@ -152,7 +154,7 @@ export function fitHistory(system: string, history: PhoneMsg[], context: number,
 export async function phoneChat(system: string, history: PhoneMsg[], onDelta: (d: string) => void, signal?: AbortSignal, onStatus?: (s: string) => void): Promise<string> {
   await ensurePhoneModel(readPhoneModel(), onStatus);
   const cfg = { ...readPhoneConfig(), context: engineCtx || readPhoneConfig().context };
-  onStatus?.("Pensando en el teléfono");
+  onStatus?.("Pensando en este equipo");
   let answer = "";
   await engine!.createChatCompletion({
     messages: fitHistory(system, history, cfg.context, cfg.maxOutputTokens),

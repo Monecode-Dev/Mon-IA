@@ -23,6 +23,7 @@ describe("pickPhoneModel", () => {
   it("0.5B por defecto, 1.5B solo con 8 GB", () => {
     expect(pickPhoneModel({ wasm: true, ramGB: 4, freeMB: 5000 }, PHONE)).toBe("qwen2.5-0.5b");
     expect(pickPhoneModel({ wasm: true, ramGB: 8, freeMB: 5000 }, PHONE)).toBe("qwen2.5-1.5b");
+    expect(pickPhoneModel({ wasm: true, webgpu: false, ramGB: 8, freeMB: 5000 }, PHONE)).toBe("qwen2.5-0.5b");
     expect(pickPhoneModel({ wasm: true, ramGB: 8, freeMB: 800 }, PHONE)).toBe("qwen2.5-0.5b");
   });
   it("sin WebAssembly o sin espacio devuelve null", () => {
