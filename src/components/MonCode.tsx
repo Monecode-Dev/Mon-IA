@@ -13,6 +13,7 @@ import { bundleHtml } from "./FileCards";
 import CodeEditor from "./code/CodeEditor";
 import CodeAgent from "./code/CodeAgent";
 import GithubPanel from "./code/GithubPanel";
+import MoncomPanel from "./code/MoncomPanel";
 import ConnectorLogo from "./ConnectorLogo";
 import Mascot from "./Mascot";
 import ErrorCard from "./ErrorCard";
@@ -45,7 +46,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
   const setLayout = (p: Partial<Layout>) => setLayoutState(o => { const n = { ...o, ...p }; localStorage.setItem(LAYOUT_KEY, JSON.stringify(n)); return n; });
   const [side, setSide] = useState<"files" | "ai">(() => window.matchMedia("(max-width: 900px)").matches ? "ai" : "files"); const [error, setError] = useState<unknown>(null); const [problems, setProblems] = useState(0);
   const [runKey, setRunKey] = useState(0); const [logs, setLogs] = useState<Log[]>([]); const [showConsole, setShowConsole] = useState(false);
-  const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false); const [github, setGithub] = useState(false);
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof listHistory>> | null>(null); const [publishing, setPublishing] = useState(false); const [github, setGithub] = useState(false); const [moncom, setMoncom] = useState(false);
   // Modelo de la IA del proyecto (window.MonIA): solo modelos del plan; cada respuesta gasta 1 mensaje del plan.
   const [aiModel, setAiModelState] = useState(""); const aiRef = useRef(""); aiRef.current = aiModel;
   const nameRef = useRef(""); nameRef.current = name;
@@ -232,6 +233,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
       <button className="ghost small" title="Importar ZIP" onClick={() => zipIn.current?.click()}><Upload size={14}/></button>
       <button className="ghost small" title="Descargar ZIP" onClick={() => void exportZip()}><Download size={14}/></button>
       <button className={`ghost small${current.github ? " gh-linked" : ""}`} title={current.github ? `GitHub: ${current.github.repo} (${current.github.branch})` : "GitHub: abrir, guardar o crear repositorios"} onClick={() => setGithub(true)}><ConnectorLogo id="github" name="GitHub" size={18}/></button>
+      <button className="ghost small" title="Publicar en Moncom (tu hosting gratis)" onClick={() => setMoncom(true)}><ConnectorLogo id="moncom" name="Moncom" size={18}/></button>
       <button className="ghost small" title="Eliminar proyecto" onClick={() => void delProject()}><Trash2 size={14}/></button>
       <input ref={zipIn} type="file" accept=".zip,application/zip" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importZip(f); }}/>
       <span className="spacer"/>
@@ -269,6 +271,7 @@ function Workspace({ uid, plan, dark, onPlans }: { uid: string; plan: string; da
     </div>
     {publishing && entry && <PublishDialog html={bundleHtml({ path: entry, content: files[entry] }, Object.entries(files).map(([path, content]) => ({ path, content })))} files={files} name={name} source={current.id}
       aiModel={aiModel} aiChoices={aiChoices} usesAi={projectUsesAi} onAiModel={setAiModel} onClose={() => setPublishing(false)} onPlans={onPlans}/>}
+    {moncom && <MoncomPanel projectId={current.id} name={name} files={files} onClose={() => setMoncom(false)}/>}
     {github && <GithubPanel uid={uid} project={current} name={name} files={files} onOpened={id => { loadedId.current = ""; setCurrentId(id); }} onClose={() => setGithub(false)}/>}
     {history && <div className="modal-wrap" onClick={() => setHistory(null)}><div className="modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="Historial">
       <div className="modal-head"><h2>Historial de «{name}»</h2><button className="ghost" onClick={() => setHistory(null)} aria-label="Cerrar"><X size={18}/></button></div>

@@ -68,6 +68,15 @@ export const CONNECTORS: ConnectorDef[] = [
       { id: "issues", label: "Issues", params: [P("repo", "Repositorio (dueño/nombre)", false, 140)], hint: "Issues abiertos (de un repositorio o los asignados a la persona)." },
       { id: "create_issue", label: "Crear issue", write: true, params: [P("repo", "Repositorio (dueño/nombre)", true, 140), P("title", "Título", true, 200), P("body", "Descripción", false, 5000)], hint: "Abre un issue nuevo." }
     ] },
+  { id: "moncom", name: "Moncom", category: "Programación", auth: "token", description: "Tu hosting Moncom: ve tus proyectos y despliegues, y publica páginas con tu permiso (también desde Mon Code).",
+    keywords: /\b(moncom|hosting|desplieg(a|ar|ue|ues)|despliega|publica(r|lo|la)? (mi |la |una |el )?(p[aá]gina|sitio|web|proyecto)|mi(s)? (sitios?|p[aá]ginas?) (web|publicad))/i, tokenUrl: "https://moncom-lake.vercel.app/dashboard",
+    tokenSteps: ["Abre tu panel de Moncom (moncom-lake.vercel.app/dashboard) e inicia sesión.", "Ve a «Ajustes» → «Tokens» y pulsa «Crear token» (ponle de nombre «Mon IA»).", "Copia el token (empieza con «mcu_») y pégalo aquí."],
+    fields: [{ key: "token", label: "Token de Moncom", placeholder: "mcu_…", secret: true, pattern: /^mcu_[A-Za-z0-9_-]{20,}$/ }],
+    actions: [
+      { id: "projects", label: "Mis proyectos", params: [], hint: "Proyectos de Moncom con su dirección pública." },
+      { id: "deployments", label: "Despliegues", params: [P("project", "Proyecto (opcional)", false, 40)], hint: "Despliegues recientes (de un proyecto o de todos)." },
+      { id: "publish", label: "Publicar página", write: true, params: [P("project", "Proyecto (minúsculas, números y guiones)", true, 40), P("html", "HTML completo de la página", true, 60_000)], hint: "Publica (o actualiza) en producción una página de un solo archivo index.html: escribe el HTML completo, con su CSS y JS dentro. Si el proyecto no existe, se crea." }
+    ] },
   { id: "gitlab", name: "GitLab", category: "Programación", auth: "token", description: "Tus proyectos e issues de GitLab.",
     keywords: /\bgitlab\b/i, tokenUrl: "https://gitlab.com/-/user_settings/personal_access_tokens",
     tokenSteps: ["En GitLab abre tu perfil → Preferences → Access tokens.", "Crea un token con el permiso «read_api».", "Cópialo (empieza con «glpat-») y pégalo aquí."],

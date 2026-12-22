@@ -102,6 +102,8 @@ export const call = {
   githubOpen: (repo: string, branch?: string) => post<{ repo: string; branch: string; sha: string; files: Record<string, string>; skipped: string[] }>("codeGithub", { op: "open", repo, ...(branch ? { branch } : {}) }),
   githubSave: (repo: string, branch: string, message: string, upserts: Record<string, string>, deletes: string[], expectSha?: string) => post<{ sha: string; url: string; branch: string }>("codeGithub", { op: "save", repo, branch, message, upserts, deletes, ...(expectSha ? { expectSha } : {}) }),
   githubCreate: (name: string, isPrivate: boolean, description: string, files?: Record<string, string>) => post<{ repo: GithubRepo; sha: string }>("codeGithub", { op: "create", name, private: isPrivate, description, ...(files ? { files } : {}) }),
+  moncomProjects: () => post<{ projects: { name: string; url: string; production: string | null; createdAt: number }[]; account: string }>("codeMoncom", { op: "projects" }),
+  moncomPublish: (project: string, files: Record<string, string>, production = true) => post<{ id: string; url: string; projectUrl: string; files: number }>("codeMoncom", { op: "publish", project, files, production }),
   mediaStart: (kind: MediaKind, prompt: string, vertical = false, extra?: { mode?: "edit" | "image" | "remix"; sourceId?: string; video?: string; image?: string; audio?: string }) => post<{ id: string; kind: MediaKind }>("mediaStart", { kind, prompt, vertical, ...(extra ?? {}) }),
   mediaStatus: (id: string) => post<MediaJob>("mediaStatus", { id }),
   myMedia: () => post<{ items: MediaJob[] }>("myMedia", {}),

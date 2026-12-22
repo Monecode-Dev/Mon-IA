@@ -19,6 +19,7 @@ import { MAX_GAMES_IN_PROMPT, buildGamesContext, buildSystemPrompt, safeFirstNam
 import { cleanAttachments, cleanOperatorText, describeAttachments, isTakeoverActive, parseTakeover, resolveAccess } from "./operator.js";
 import { DEFAULT_EFFORT, effortInstruction, effortTokens, effortsForPlan, isEffort, minPlanForEffort, type Effort } from "./effort.js";
 import { geminiImageModels } from "./geminiImages.js";
+import { MAX_FILES as MONCOM_MAX_FILES, MoncomError, listProjects as moncomProjects, publishFiles as moncomPublish } from "./moncom.js";
 import { GithubError, MAX_CHARS as GH_MAX_CHARS, MAX_FILES as GH_MAX_FILES, commitFiles, createRepo, listRepos, openRepo, safeRepoPath } from "./githubCode.js";
 import { ChainError, DEFAULT_IMAGE_SETTINGS, IMAGE_CATALOG, IMAGE_TASKS, RETIRED_ERROR_CODES, cleanPrompt, imageConfig, normalizeImageSettings, runImageChain, runImageModel, validModelId, type Attempt, type GeminiBackup, type ImageConfig, type ImageModelSettings, type ImageTask } from "./images.js";
 import { CHUNK_VERSION, DEFAULT_CATEGORIES, buildCanonIndex, buildChunks, chunkId, changedFields, namedIn, pickLibraryImages, parseLearnCommand, retrieveFrom, sanitizeEntry, searchTokensFor, slugify, type KnowledgeEntry, type KnowledgeStore } from "./knowledge.js";
@@ -1843,6 +1844,7 @@ Formato de respuesta OBLIGATORIO:
 3. Para borrar un archivo, escribe una línea «ELIMINAR: ruta/archivo.ext».
 4. «## Cambios»: una lista corta de lo que cambió y cómo probarlo.
 Si piden una PWA o app instalable, NO crees manifest.webmanifest ni service worker: el botón «Publicar» de Mon Code ya genera la PWA con íconos propios (descargable o publicada); concéntrate en la app.
+Para poner el proyecto en internet en un hosting gratis existe Moncom (moncom-lake.vercel.app): el botón con la «M» azul-violeta de la barra de Mon Code lo publica en un clic (hace falta conectar Moncom en Conectores con un token «mcu_…»), y también puede publicarlo desde el chat de Mon IA. Si piden publicarlo o subirlo a un hosting, díselo; deja index.html como página de inicio.
 Reglas: no reescribas archivos que no necesitan cambios; usa rutas relativas (el archivo principal es index.html); sin dependencias externas salvo que las pidan (si hace falta una, cárgala desde un CDN conocido con <script src="https://…">); nada de servidores, claves ni datos privados (para IA usa window.MonIA, nunca APIs externas); código claro, moderno, accesible, con controles táctiles cuando sea un juego; comentarios en español solo donde ayuden. Si te pasan errores de la consola, corrígelos explicando la causa.`;
 const MAX_CODE_CHARS = 60_000;
 
@@ -3863,6 +3865,44 @@ export const codeGithub = onCall({ timeoutSeconds: 120 }, async request => {
   throw new HttpsError("invalid-argument", "Operación inválida.");
 });
 
+/** Mon Code con Moncom: publica el proyecto del editor en el hosting Moncom con el token del conector Moncom. */
+export const codeMoncom = onCall({ timeoutSeconds: 120 }, async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión para publicar en Moncom.", { kind: "login_required" });
+  const def = connectorById("moncom")!;
+  const snap = await connectorDoc(uid, "moncom").get();
+  if (!snap.exists) throw new HttpsError("failed-precondition", "Conecta Moncom en Conectores (con un token «mcu_…» de tu panel de Moncom) para publicar desde Mon Code.", { kind: "moncom_missing" });
+  const token = (await connectorCredential(uid, def)).fields?.token;
+  if (!token) throw new HttpsError("failed-precondition", "Vuelve a conectar Moncom en Conectores.", { kind: "moncom_missing" });
+  await countConnectorRun(uid);
+  const fail = async (e: unknown): Promise<never> => {
+    if (e instanceof MoncomError) {
+      if (e.auth) await connectorDoc(uid, "moncom").update({ error: "auth" }).catch(() => undefined);
+      throw new HttpsError(e.status === 403 ? "permission-denied" : "failed-precondition", e.message, { kind: "moncom" });
+    }
+    throw e;
+  };
+  const op = request.data?.op;
+  try {
+    if (op === "projects") return { projects: await moncomProjects(token), account: String(snap.get("account") ?? "") };
+    if (op === "publish") {
+      const project = str(request.data?.project, 40).toLowerCase();
+      const raw = request.data?.files; const files: Record<string, string> = {}; let chars = 0;
+      if (!raw || typeof raw !== "object") throw new HttpsError("invalid-argument", "No hay archivos.");
+      for (const [k, c] of Object.entries(raw as Record<string, unknown>)) {
+        const p = safeRepoPath(k);
+        if (!p || p !== k || typeof c !== "string") throw new HttpsError("invalid-argument", `Archivo inválido: ${k.slice(0, 80)}`);
+        files[p] = c; chars += c.length;
+      }
+      if (Object.keys(files).length > MONCOM_MAX_FILES || chars > GH_MAX_CHARS + 50_000) throw new HttpsError("invalid-argument", "El proyecto es demasiado grande para publicarlo de una vez.");
+      const r = await moncomPublish(token, project, files, { production: request.data?.production !== false, message: "Publicado desde Mon Code" });
+      await audit("code_moncom_publish", uid, { project, files: r.files });
+      return r;
+    }
+  } catch (e) { return fail(e); }
+  throw new HttpsError("invalid-argument", "Operación inválida.");
+});
+
 /** Chat: decide si el mensaje necesita las cuentas conectadas, trae los datos y prepara las acciones que cambian algo. */
 async function connectorsForChat(uid: string, text: string, model: string, fallbackModels: string[], tz: string, nowMs: number, onStatus?: (s: string) => unknown): Promise<{ context: string; actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] }> {
   const state = await connectedState(uid).catch(() => [] as { id: string; needsReconnect: boolean }[]);
@@ -3877,7 +3917,8 @@ async function connectorsForChat(uid: string, text: string, model: string, fallb
   await onStatus?.("Revisando tus conectores");
   let calls: PlannedCall[] = [];
   try {
-    const r = await runRoutes({ model, maxTokens: 400, fallbackModels, messages: [{ role: "system", content: plannerPrompt(likely, new Date(nowMs).toISOString().slice(0, 16)) }, { role: "user", content: text.slice(0, 4000) }] });
+    // Publicar en Moncom lleva la página entera en el plan: necesita más espacio.
+    const r = await runRoutes({ model, maxTokens: likely.includes("moncom") ? 8000 : 400, fallbackModels, messages: [{ role: "system", content: plannerPrompt(likely, new Date(nowMs).toISOString().slice(0, 16)) }, { role: "user", content: text.slice(0, 4000) }] });
     calls = parsePlan(r.answer, likely);
   } catch (e) { console.warn("connector planner", e instanceof Error ? e.message : e); return empty; }
   const results: { name: string; label: string; text: string }[] = []; const actions: { c: string; a: string; p: Record<string, string>; name: string; label: string; summary: string }[] = [];

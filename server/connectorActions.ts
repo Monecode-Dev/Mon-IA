@@ -1,6 +1,7 @@
 // Acciones de los conectores: llamadas a las API oficiales de cada servicio.
 // Solo se llama a direcciones fijas de cada servicio (o al webhook validado): la persona no puede hacer que el servidor visite otras.
 import { clip, type ConnectorDef } from "./connectors.js";
+import { MoncomError, describeDeployments, describeProjects, listDeployments, listProjects, publishFiles, whoamiMoncom } from "./moncom.js";
 
 export interface Credential { access?: string; refresh?: string; expiresAt?: number; fields?: Record<string, string> }
 export class ConnectorError extends Error { constructor(message: string, readonly auth = false) { super(message); } }
@@ -61,6 +62,7 @@ export async function whoami(def: ConnectorDef, c: Credential): Promise<string> 
     case "dropbox": return s(obj(await http("https://api.dropboxapi.com/2/users/get_current_account", { method: "POST", headers: bearer(c.access) })).email, 120);
     case "spotify": return s(obj(await http("https://api.spotify.com/v1/me", { headers: bearer(c.access) })).display_name, 120);
     case "github": return s(obj(await http("https://api.github.com/user", { headers: { ...bearer(f.token), "X-GitHub-Api-Version": "2022-11-28" } })).login, 80);
+    case "moncom": return await moncom(() => whoamiMoncom(f.token ?? ""));
     case "gitlab": return s(obj(await http("https://gitlab.com/api/v4/user", { headers: { "PRIVATE-TOKEN": f.token } })).username, 80);
     case "linear": return s(obj(obj(obj(await http("https://api.linear.app/graphql", { headers: { Authorization: f.token }, body: JSON.stringify({ query: "{ viewer { name email } }" }) })).data).viewer).email, 120);
     case "figma": return s(obj(await http("https://api.figma.com/v1/me", { headers: { "X-Figma-Token": f.token } })).email, 120);
@@ -75,6 +77,11 @@ export async function whoami(def: ConnectorDef, c: Credential): Promise<string> 
     case "telegram": return `@${s(obj(obj(await http(`https://api.telegram.org/bot${f.token}/getMe`)).result).username, 60)}`;
     default: return def.name;
   }
+}
+
+/** Los errores de Moncom se muestran como los de cualquier conector. */
+async function moncom<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); } catch (e) { if (e instanceof MoncomError) throw new ConnectorError(e.message, e.auth); throw e; }
 }
 
 const b64url = (x: string) => Buffer.from(x, "utf8").toString("base64url");
@@ -154,6 +161,12 @@ export async function runAction(def: ConnectorDef, actionId: string, p: Record<s
       if (!/^[\w.-]+\/[\w.-]+$/.test(p.repo)) throw new ConnectorError("Escribe el repositorio como dueño/nombre.");
       const i = obj(await http(`https://api.github.com/repos/${p.repo}/issues`, { headers: { ...bearer(f.token), "X-GitHub-Api-Version": "2022-11-28" }, body: JSON.stringify({ title: p.title, body: p.body ?? "" }) }));
       return `Issue #${i.number} creado en ${p.repo}: ${s(i.html_url, 200)}`;
+    }
+    case "moncom.projects": return clip(describeProjects(await moncom(() => listProjects(f.token ?? ""))));
+    case "moncom.deployments": return clip(describeDeployments(await moncom(() => listDeployments(f.token ?? "", p.project?.toLowerCase()))));
+    case "moncom.publish": {
+      const r = await moncom(() => publishFiles(f.token ?? "", (p.project ?? "").toLowerCase(), { "index.html": p.html ?? "" }, { message: "Publicado desde el chat de Mon IA" }));
+      return `Publicado en Moncom: ${r.projectUrl} (despliegue ${r.id}).`;
     }
     case "gitlab.projects": {
       const v = arr(await http("https://gitlab.com/api/v4/projects?membership=true&order_by=last_activity_at&per_page=12", { headers: { "PRIVATE-TOKEN": f.token } }));
@@ -313,6 +326,7 @@ export function describeWrite(def: ConnectorDef, actionId: string, p: Record<str
   switch (`${def.id}.${actionId}`) {
     case "gmail.send": return `Enviar a ${p.to} el correo «${p.subject}»: ${p.body.slice(0, 300)}`;
     case "gcalendar.create": return `Crear «${p.title}» el ${p.start.replace("T", " a las ")}${p.end ? ` hasta ${p.end.split("T")[1] ?? p.end}` : ""}`;
+    case "moncom.publish": return `Publicar en Moncom el proyecto «${p.project}» (index.html de ${Math.max(1, Math.round((p.html ?? "").length / 1024))} KB): quedará en moncom-lake.vercel.app/s/${p.project}/`;
     case "github.create_issue": return `Abrir en ${p.repo} el issue «${p.title}»`;
     case "todoist.add": return `Agregar la tarea «${p.content}»${p.due ? ` para ${p.due}` : ""}`;
     case "discord.post": case "slack.post": case "telegram.send": return `Publicar: «${p.text.slice(0, 300)}»`;
