@@ -3,7 +3,7 @@
 ## Mon Local en un toque, enlaces de video y logos (22 dic 2026)
 - ✅ **Mon Local** en el selector de modelos: un botón instala y activa el modo sin Internet (usa MonLocal, Ollama o LM Studio si están; si no, un modelo dentro del navegador). Vuelve a la nube eligiendo un modelo de la nube. Mientras responde, tu mensaje ya se ve.
 - ✅ **Centro de instalación** (en Mon Local y en «Mon en tu escritorio»): app, modelos del navegador, MonLocal, Ollama, Mon Dive para Android y Arduino. MonLocal 0.7.0 instala Ollama con winget y un permiso en ventana nativa (`/engine/install`).
-- ✅ **Enlaces de video**: YouTube y archivos .mp4/.webm/.mov se analizan; TikTok, Instagram, Facebook, X, Vimeo, Dailymotion y Twitch por su ficha pública y portada, y lo dice (`server/videoLinks.ts`). Antes fallaba porque los modelos de respaldo (Gemini 2.x) ya no existen.
+- ✅ **Enlaces de video**: YouTube y archivos .mp4/.webm/.mov se analizan; TikTok, Instagram, Facebook, X, Vimeo, Dailymotion y Twitch por su ficha pública y portada, y lo dice (`server/videoLinks.ts`). Antes fallaba porque los modelos de respaldo (Gemini 2.x) ya no existen. Si los modelos de chat se quedan sin cupo, se entrega la respuesta que escribió el modelo que sí vio el video.
 - ✅ **Comparaciones con otras IA** sin ponerse siempre al final ni inventar puntajes; Mon Open Lab también acepta Otros Modelos.
 - ✅ Un «hola» a mitad de una charla la continúa (antes saludaba como chat nuevo). Logos por modelo. GLM 5.3 retirado porque no respondía.
 - ✅ Probado: pruebas del servidor y de MonLocal, y en Chromium la instalación real del modelo, el chat local y la vuelta a la nube.

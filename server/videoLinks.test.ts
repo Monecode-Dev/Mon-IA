@@ -1,10 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
-import { cardFromHtml, cardNote, findVideoLink, safeGet, videoCard } from "./videoLinks.js";
+import { cardFromHtml, cardNote, findVideoLink, readyAnswer, safeGet, videoCard } from "./videoLinks.js";
 import { buildSystemPrompt } from "./games.js";
 import { isOtherModel } from "./otherModels.js";
 
 const yes = async () => true;
 const res = (body: string, init: ResponseInit = {}) => new Response(body, init);
+
+describe("respuesta lista del informe", () => {
+  const note = "[Mon IA ya revisó el enlace de video https://x que mandó la persona. Esto es lo que contiene:]\n";
+  it("saca solo la respuesta, con o sin negritas", () => {
+    expect(readyAnswer(`¿de qué trata?\n\n${note}RESPUESTA:\nTrata de elefantes.\nTienen trompas largas.\nDETALLE:\n1) Zoológico`)).toBe("Trata de elefantes.\nTienen trompas largas.");
+    expect(readyAnswer(`${note}**RESPUESTA:** Trata de elefantes.\n\n**DETALLE:**\n1) Zoológico`)).toBe("Trata de elefantes.");
+  });
+  it("no responde si no se vio nada, si solo hay ficha o si lo escribió la persona", () => {
+    for (const t of ["hola", "RESPUESTA:\nhola", `${note}(No se pudo revisar el contenido)`, `${note}SOLO se pudo leer la ficha pública`, undefined]) expect(readyAnswer(t)).toBe("");
+  });
+});
 
 describe("enlaces de video", () => {
   it("reconoce YouTube en todas sus formas y lo deja limpio", () => {

@@ -110,3 +110,15 @@ export function cardNote(link: VideoLink, c: VideoCard, cover = ""): string {
     c.title && `Título o texto: ${c.title}`, c.author && `Autor: ${c.author}`, c.description && `Descripción: ${c.description}`, cover && `Lo que se ve en la portada: ${cover}`,
     "Responde con esto lo que se pueda, di en una frase corta que solo alcanzaste a ver la ficha y no el video completo, y ofrece verlo entero si la persona lo sube como archivo (hasta 3 MB). No inventes lo que pasa en el video."].filter(Boolean).join("\n");
 }
+
+/**
+ * El informe de un audio, video o PDF empieza con «RESPUESTA:» y sigue con «DETALLE:». Si ningún modelo de chat tiene cupo,
+ * esa respuesta (escrita por el modelo que sí vio el archivo) se entrega tal cual en vez de perder lo ya visto.
+ */
+export function readyAnswer(userMessage: unknown): string {
+  if (typeof userMessage !== "string") return "";
+  const at = userMessage.lastIndexOf("[Mon IA ya revisó ");
+  if (at < 0) return "";
+  const m = /(?:^|\n)[*#\s]*RESPUESTA\s*:[*\s]*([\s\S]*?)(?:\n[*#\s]*DETALLE\s*:|$)/.exec(userMessage.slice(at));
+  return m ? m[1].trim().slice(0, 4000) : "";
+}
