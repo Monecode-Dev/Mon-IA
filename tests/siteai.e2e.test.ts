@@ -59,7 +59,7 @@ describe("Codyslearn", () => {
   });
   it("un encargo largo cuenta como un mensaje aunque lleve varias respuestas, hasta 6", async () => {
     fake({ text: "parte", cut: true }, "fin"); const job = "encargo12345";
-    expect(await ask({ job })).toMatchObject({ text: "parte", cut: true, usage: { left: 149 } }); expect(bodies[0].max_tokens).toBe(6000);
+    expect(await ask({ job })).toMatchObject({ text: "parte", cut: true, usage: { left: 149 } }); expect(bodies[0].max_tokens).toBe(5000);
     expect(await ask({ job })).toMatchObject({ text: "fin", usage: { left: 149 } });
     for (let i = 0; i < 4; i++) await ask({ job });
     await expect(ask({ job })).rejects.toMatchObject({ details: { kind: "job_limit" } }); expect((await info(V(1))).usage.left).toBe(149);
@@ -67,7 +67,7 @@ describe("Codyslearn", () => {
   it("si la respuesta larga no cabe en ningún modelo, pide una más corta y no recorta el proyecto", async () => {
     fake(413, "listo"); const messages = Array.from({ length: 9 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${i}:` + "x".repeat(3000) }));
     expect(await ask({ job: "encargo99999", messages })).toMatchObject({ text: "listo", usage: { left: 149 } });
-    expect(bodies.map(b => b.max_tokens)).toEqual([6000, 2600]); expect(bodies[1].messages).toHaveLength(10); expect(bodies[1].messages[1].content).toHaveLength(3002);
+    expect(bodies.map(b => b.max_tokens)).toEqual([5000, 2600]); expect(bodies[1].messages).toHaveLength(10); expect(bodies[1].messages[1].content).toHaveLength(3002);
   });
   it("cuando el dueño guarda su tope, manda el suyo", async () => {
     const auth = { uid: "duena", token: { firebase: { sign_in_provider: "google.com" } } };
