@@ -83,7 +83,7 @@ export type DeviceBoard = "esp32" | "esp8266" | "unor4wifi" | "usb";
 export interface DeviceAi { id: string; name: string; board: DeviceBoard; paused: boolean; dailyCap: number; keyEnd: string; createdAtMs: number; lastUsedMs: number; usedToday: number }
 export interface DeviceReply { text: string; actions: { name: string; value: number }[] }
 /** Una página web con Mon IA («IA en tu página web»). La clave solo llega cuando el administrador la aprueba. */
-export interface SiteAi { id: string; domain: string; name: string; tools: SiteTool[]; toolLabels: string[]; status: "pending" | "approved" | "rejected" | "revoked"; paused: boolean; display: SiteDisplay; dailyCap: number; note: string; reviewNote: string; createdAtMs: number; key: string; usedToday: number; owner?: string; ownerName?: string; ownerEmail?: string }
+export interface SiteAi { id: string; domain: string; name: string; tools: SiteTool[]; toolLabels: string[]; status: "pending" | "approved" | "rejected" | "revoked"; paused: boolean; display: SiteDisplay; dailyCap: number; note: string; reviewNote: string; createdAtMs: number; key: string; usedToday: number; /** Respuestas al día para cada persona. */ perVisitor?: number; owner?: string; ownerName?: string; ownerEmail?: string }
 export type AppCategory = "juego" | "app" | "web";
 /** Una publicación de la galería (sin datos de quien la publicó, salvo su nombre). */
 export interface PubItem { id: string; title: string; ownerName: string; at: number; cat?: AppCategory; v?: boolean; size?: number; mime?: string; mine: boolean; owner?: string; reports?: number; hidden?: boolean }

@@ -61,6 +61,8 @@ export interface StreamEvent {
   delta?: string; usage?: { input: number; output: number }; error?: { status: number; message: string };
   /** El modelo está pensando (manda razonamiento que no se muestra): sigue vivo aunque aún no escriba. */
   alive?: boolean;
+  /** La respuesta llegó al máximo de tokens: quedó sin terminar. */
+  cut?: boolean;
 }
 
 /** Si un modelo que razona ya empezó a pensar, se le da este tiempo extra para escribir la primera palabra. */
@@ -190,7 +192,8 @@ export function parseSseLine(line: string): StreamEvent | "done" | null {
     if (u && typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number") {
       ev.usage = { input: u.prompt_tokens, output: u.completion_tokens };
     }
-    return ev.delta || ev.usage || ev.alive ? ev : null;
+    if (json?.choices?.[0]?.finish_reason === "length") ev.cut = true;
+    return ev.delta || ev.usage || ev.alive || ev.cut ? ev : null;
   } catch {
     return null;
   }

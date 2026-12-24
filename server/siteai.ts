@@ -20,6 +20,45 @@ export const SITE_MAX_CAP = 2000;
 export const SITE_PER_VISITOR = 20;
 export const SITE_MAX_MESSAGES = 20;
 
+// ───────── Páginas con cupo propio ─────────
+// Codyslearn es una app de Monecode: ahí cada persona tiene su propio cupo del día, separado del plan de quien creó la clave.
+// Las demás páginas siguen igual (SITE_PER_VISITOR por conexión, el tope del sitio y el plan del dueño).
+export interface SiteQuota {
+  /** Mensajes al día por persona. */ perVisitor: number;
+  /** Mensajes al día por conexión (varias personas en la misma red). */ perNetwork: number;
+  /** Mensajes al día entre todas las personas, mientras el dueño no guarde otra cifra en sus ajustes. */ cap: number;
+}
+const SITE_QUOTAS: Record<string, SiteQuota> = {
+  "codyslearn.vercel.app": { perVisitor: 150, perNetwork: 300, cap: 500 }
+};
+export const siteQuota = (domain: unknown): SiteQuota | null => (typeof domain === "string" && Object.prototype.hasOwnProperty.call(SITE_QUOTAS, domain) ? SITE_QUOTAS[domain] : null);
+/** Tope del sitio que vale hoy. `own` = el dueño guardó sus ajustes después de que existiera el cupo propio: manda su cifra. */
+export function effectiveCap(quota: SiteQuota | null, savedCap: unknown, own: boolean, dailyLimit: number): number {
+  if (!quota) return normalizeSiteCap(savedCap, dailyLimit);
+  const saved = Math.round(Number(savedCap));
+  return own && saved > 0 ? Math.min(SITE_MAX_CAP, saved) : Math.max(quota.cap, saved > 0 ? Math.min(SITE_MAX_CAP, saved) : 0);
+}
+/** Código al azar que manda la página para contar por persona. Cambia cada día y no dice quién es. "" = se cuenta por conexión. */
+export const visitorId = (v: unknown): string => (typeof v === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(v) ? v : "");
+
+/** Un encargo largo (cambiar un proyecto entero) puede necesitar varias respuestas: a la persona le cuenta como un solo mensaje. */
+export const JOB_MAX_CALLS = 6;
+export const jobId = (v: unknown): string => (typeof v === "string" && /^[A-Za-z0-9]{8,32}$/.test(v) ? v : "");
+export const JOB_TOKENS = 6000;
+/** Si nadie tiene espacio para la respuesta larga, se pide una más corta y la página pide el resto. */
+export const JOB_TOKENS_SMALL = 2600;
+
+export interface SiteUsage {
+  /** Mensajes que le quedan hoy a esta persona. */ left: number;
+  limit: number; used: number; resetAtMs: number;
+  /** Qué se acaba primero: lo suyo o lo que comparten todos. */ scope: "person" | "shared";
+}
+export interface SiteCounts { person: number; network: number; site: number }
+export function siteUsageOf(quota: SiteQuota, cap: number, c: SiteCounts, resetAtMs: number): SiteUsage {
+  const mine = Math.max(0, quota.perVisitor - c.person), shared = Math.max(0, Math.min(quota.perNetwork - c.network, cap - c.site));
+  return { left: Math.min(mine, shared), limit: quota.perVisitor, used: Math.max(0, c.person), resetAtMs, scope: shared < mine ? "shared" : "person" };
+}
+
 /** Deja solo el nombre del sitio: «https://www.Ejemplo.com/tienda» → «www.ejemplo.com». Devuelve "" si no es válido. */
 export function normalizeDomain(raw: unknown): string {
   if (typeof raw !== "string") return "";

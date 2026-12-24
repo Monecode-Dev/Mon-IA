@@ -123,7 +123,7 @@ function MySite({ s, copied, onCopy, onAct, onSave, toggle }: { s: SiteAi; copie
   return <div className="siteai-card">
     <div className="row between"><strong><Globe size={14}/> {s.domain}</strong><span className={`badge ${st.bad ? "bad" : ""}`}>{st.label}{live && s.paused ? " · en pausa" : ""}</span></div>
     <div className="muted small">{s.name && <>{s.name} · </>}{s.toolLabels.join(", ")} · {s.display === "inline" ? "Chat en la página" : "Burbuja flotante"}</div>
-    {live && <div className="siteai-usage" aria-label={`Hoy: ${s.usedToday} de ${s.dailyCap}`}><div style={{ width: `${Math.min(100, (s.usedToday / Math.max(1, s.dailyCap)) * 100)}%` }}/><span className="small">Hoy: {s.usedToday} de {s.dailyCap} respuestas</span></div>}
+    {live && <div className="siteai-usage" aria-label={`Hoy: ${s.usedToday} de ${s.dailyCap}`}><div style={{ width: `${Math.min(100, (s.usedToday / Math.max(1, s.dailyCap)) * 100)}%` }}/><span className="small">Hoy: {s.usedToday} de {s.dailyCap} respuestas{s.perVisitor ? ` · hasta ${s.perVisitor} por persona` : ""}</span></div>}
     {s.status === "pending" && <p className="small muted">El equipo de Mon IA está revisando tu solicitud.</p>}
     {s.reviewNote && s.status !== "approved" && <p className="small">Nota del equipo: {s.reviewNote}</p>}
     {live && <><p className="small">{s.display === "inline" ? <>Pega este código donde quieras que aparezca el chat en tu página:</> : <>Pega este código antes de <code>&lt;/body&gt;</code> en tu página:</>}</p>
