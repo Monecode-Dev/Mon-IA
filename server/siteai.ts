@@ -43,7 +43,7 @@ export const visitorId = (v: unknown): string => (typeof v === "string" && /^[A-
 
 /** Un encargo largo (cambiar un proyecto entero) puede necesitar varias respuestas: a la persona le cuenta como un solo mensaje. */
 export const JOB_MAX_CALLS = 6;
-export const jobId = (v: unknown): string => (typeof v === "string" && /^[A-Za-z0-9]{8,32}$/.test(v) ? v : "");
+export const siteJobId = (v: unknown): string => (typeof v === "string" && /^[A-Za-z0-9]{8,32}$/.test(v) ? v : "");
 export const JOB_TOKENS = 6000;
 /** Si nadie tiene espacio para la respuesta larga, se pide una más corta y la página pide el resto. */
 export const JOB_TOKENS_SMALL = 2600;

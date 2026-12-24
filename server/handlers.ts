@@ -49,7 +49,7 @@ import { directionNote, hasOwnStyle, pickLook, rememberLook, videoLength, type V
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { DEVICE_MAX_GOAL, DEVICE_MAX_SENSORS, DEVICE_MAX_TEXT, MAX_DEVICES_PER_USER, cleanDeviceText, devicePrompt, deviceUserMessage, isDeviceBoard, isDeviceKey, nextDeviceMemory, normalizeDeviceCap, normalizeDeviceName, normalizeReplyLength, parseActionSpec, parseDeviceReply } from "./deviceai.js";
-import { JOB_MAX_CALLS, JOB_TOKENS, JOB_TOKENS_SMALL, effectiveCap, jobId, siteQuota, siteUsageOf, visitorId, type SiteQuota, type SiteUsage, MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
+import { JOB_MAX_CALLS, JOB_TOKENS, JOB_TOKENS_SMALL, effectiveCap, siteJobId, siteQuota, siteUsageOf, visitorId, type SiteQuota, type SiteUsage, MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { COSTLY, FEATURE_IDS, FEATURE_LABEL, canUse, featureMessage, normalizeFeatures, type FeatureId, type FeaturesConfig } from "./features.js";
 import { MEMORY_MAX_ITEMS, applyMemoryTags, cleanMemText, memoryAllowed, memoryContext, newMemId, normalizeMemory, stripMemoryTags, type MemoryChanges, type MemoryState } from "./memory.js";
 import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, normalizeGraph, pickGraphNodes, stepInput, stepSystem, type Flow, type Graph } from "./graphflow.js";
@@ -4614,7 +4614,7 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
 /** Respuesta en una página con cupo propio: cuenta por persona, dice cuántos mensajes quedan y admite encargos largos. */
 async function siteReply(o: { site: { id: string; data: FirebaseFirestore.DocumentData }; quota: SiteQuota; tool: SiteTool; agent: boolean; access: ReturnType<typeof resolveAccess>; ip: string; nowMs: number; data: Record<string, unknown> }) {
   const { site, quota, tool, agent, access, ip, nowMs } = o;
-  const visitor = visitorId(o.data.visitor); const job = tool === "code" && !agent ? jobId(o.data.job) : "";
+  const visitor = visitorId(o.data.visitor); const job = tool === "code" && !agent ? siteJobId(o.data.job) : "";
   const cap = effectiveCap(quota, site.data.dailyCap, site.data.capOwn === true, 0);
   let messages;
   try { messages = parseSiteMessages(o.data.messages, Math.max(access.limits.maxInputChars, 40_000), AGENT_PER_MESSAGE); }

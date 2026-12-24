@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_CONTEXT_MAX, agentAllowed, cleanAgentContext, effectiveCap, jobId, parseSiteMessages, siteAgentPrompt, siteQuota, siteUsageOf, visitorId } from "./siteai.js";
+import { AGENT_CONTEXT_MAX, agentAllowed, cleanAgentContext, effectiveCap, siteJobId, parseSiteMessages, siteAgentPrompt, siteQuota, siteUsageOf, visitorId } from "./siteai.js";
 
 describe("Mon Agente", () => {
   it("solo se permite con Mon Code activado", () => {
@@ -46,6 +46,6 @@ describe("cupo propio de Codyslearn", () => {
   });
   it("códigos de persona y de encargo", () => {
     expect(visitorId("a".repeat(22))).toHaveLength(22); expect(visitorId("corto")).toBe(""); expect(visitorId("../../users/x-aaaaaaaa")).toBe("");
-    expect(jobId("abc123def456")).toBe("abc123def456"); expect(jobId("a.b.c.d.e.f")).toBe(""); expect(jobId("__proto__")).toBe("");
+    expect(siteJobId("abc123def456")).toBe("abc123def456"); expect(siteJobId("a.b.c.d.e.f")).toBe(""); expect(siteJobId("__proto__")).toBe("");
   });
 });
