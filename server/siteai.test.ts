@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_CONTEXT_MAX, agentAllowed, cleanAgentContext, effectiveCap, siteJobId, parseSiteMessages, siteAgentPrompt, siteQuota, siteUsageOf, visitorId } from "./siteai.js";
+import { AGENT_CONTEXT_MAX, agentAllowed, cleanAgentContext, effectiveCap, siteJobId, parseSiteMessages, siteAgentPrompt, siteArea, siteQuota, siteUsageOf, visitorId } from "./siteai.js";
 
 describe("Mon Agente", () => {
   it("solo se permite con Mon Code activado", () => {
@@ -31,18 +31,21 @@ describe("Mon Agente", () => {
 describe("cupo propio de Codyslearn", () => {
   const q = siteQuota("codyslearn.vercel.app")!;
   it("solo cambia Codyslearn", () => {
-    expect(q.perVisitor).toBe(150);
+    expect(q).toEqual({ perVisitor: 35, perNetwork: 300, cap: 500 });
     for (const d of ["mitienda.com", "monbase.vercel.app", "www.codyslearn.vercel.app", "constructor", "", undefined]) expect(siteQuota(d)).toBeNull();
     expect(effectiveCap(null, 45, false, 80)).toBe(45); expect(effectiveCap(null, 100, false, 80)).toBe(80); // las demás, como siempre
   });
-  it("un tope guardado antes no deja a la gente sin sus 150; uno guardado después manda", () => {
+  it("un tope guardado antes no deja a la gente sin su cupo; uno guardado después manda", () => {
     expect(effectiveCap(q, 45, false, 80)).toBe(q.cap); expect(effectiveCap(q, 900, false, 80)).toBe(900); expect(effectiveCap(q, 45, true, 80)).toBe(45); expect(effectiveCap(q, undefined, true, 0)).toBe(q.cap);
   });
   it("lo que queda sale del conteo real y dice qué se acaba primero", () => {
-    expect(siteUsageOf(q, 500, { person: 1, network: 1, site: 1 }, 9)).toEqual({ left: 149, limit: 150, used: 1, resetAtMs: 9, scope: "person" });
-    expect(siteUsageOf(q, 500, { person: 10, network: 10, site: 495 }, 9)).toMatchObject({ left: 5, scope: "shared" });
-    expect(siteUsageOf(q, 500, { person: 10, network: 299, site: 299 }, 9)).toMatchObject({ left: 1, scope: "shared" });
-    expect(siteUsageOf(q, 500, { person: 151, network: 151, site: 151 }, 9)).toMatchObject({ left: 0, scope: "person" });
+    expect(siteUsageOf(q, 500, { lab: 1, learn: 0, network: 1, site: 1 }, 9)).toEqual({ lab: { left: 34, limit: 35, used: 1, resetAtMs: 9, scope: "person" }, learn: { left: 35, limit: 35, used: 0, resetAtMs: 9, scope: "person" } });
+    expect(siteUsageOf(q, 500, { lab: 33, learn: 10, network: 43, site: 495 }, 9)).toMatchObject({ lab: { left: 2, scope: "person" }, learn: { left: 5, scope: "shared" } });
+    expect(siteUsageOf(q, 500, { lab: 0, learn: 10, network: 299, site: 299 }, 9)).toMatchObject({ lab: { left: 1, scope: "shared" }, learn: { left: 1, scope: "shared" } });
+    expect(siteUsageOf(q, 500, { lab: 36, learn: 0, network: 36, site: 36 }, 9)).toMatchObject({ lab: { left: 0, scope: "person" }, learn: { left: 35 } });
+  });
+  it("sabe en qué parte está, también con la versión anterior de la página", () => {
+    expect(siteArea("lab")).toBe("lab"); expect(siteArea("learn", "encargo12345")).toBe("learn"); expect(siteArea(undefined, "encargo12345")).toBe("lab"); expect(siteArea(undefined)).toBe("learn"); expect(siteArea("calls")).toBe("learn");
   });
   it("códigos de persona y de encargo", () => {
     expect(visitorId("a".repeat(22))).toHaveLength(22); expect(visitorId("corto")).toBe(""); expect(visitorId("../../users/x-aaaaaaaa")).toBe("");

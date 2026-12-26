@@ -49,7 +49,7 @@ import { directionNote, hasOwnStyle, pickLook, rememberLook, videoLength, type V
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { DEVICE_MAX_GOAL, DEVICE_MAX_SENSORS, DEVICE_MAX_TEXT, MAX_DEVICES_PER_USER, cleanDeviceText, devicePrompt, deviceUserMessage, isDeviceBoard, isDeviceKey, nextDeviceMemory, normalizeDeviceCap, normalizeDeviceName, normalizeReplyLength, parseActionSpec, parseDeviceReply } from "./deviceai.js";
-import { JOB_MAX_CALLS, JOB_TOKENS, JOB_TOKENS_SMALL, effectiveCap, siteJobId, siteQuota, siteUsageOf, visitorId, type SiteQuota, type SiteUsage, MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
+import { JOB_MAX_CALLS, JOB_TOKENS, JOB_TOKENS_SMALL, effectiveCap, siteJobId, siteQuota, siteArea, siteUsageOf, visitorId, type SiteArea, type SiteQuota, type SiteUsages, MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { COSTLY, FEATURE_IDS, FEATURE_LABEL, canUse, featureMessage, normalizeFeatures, type FeatureId, type FeaturesConfig } from "./features.js";
 import { MEMORY_MAX_ITEMS, applyMemoryTags, cleanMemText, memoryAllowed, memoryContext, newMemId, normalizeMemory, stripMemoryTags, type MemoryChanges, type MemoryState } from "./memory.js";
 import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, normalizeGraph, pickGraphNodes, stepInput, stepSystem, type Flow, type Graph } from "./graphflow.js";
@@ -4351,7 +4351,7 @@ function siteOut(id: string, d: FirebaseFirestore.DocumentData, admin = false) {
   return {
     id, domain: String(d.domain ?? ""), name: String(d.name ?? ""), tools: cleanTools(d.tools), status: String(d.status ?? "pending"),
     paused: d.paused === true, display: siteDisplay(d.display), dailyCap: siteQuota(d.domain) ? effectiveCap(siteQuota(d.domain), d.dailyCap, d.capOwn === true, 0) : Number(d.dailyCap) || 0,
-    perVisitor: siteQuota(d.domain)?.perVisitor ?? SITE_PER_VISITOR, note: String(d.note ?? ""), reviewNote: String(d.reviewNote ?? ""),
+    perVisitor: siteQuota(d.domain)?.perVisitor ?? SITE_PER_VISITOR, perArea: siteQuota(d.domain) !== null, note: String(d.note ?? ""), reviewNote: String(d.reviewNote ?? ""),
     createdAtMs: tsMs(d.createdAt) ?? 0, key: approved || admin ? String(d.key ?? "") : "",
     toolLabels: cleanTools(d.tools).map(t => SITE_TOOL_LABEL[t]),
     ...(admin ? { owner: String(d.owner ?? ""), ownerName: String(d.ownerName ?? ""), ownerEmail: String(d.ownerEmail ?? "") } : {})
@@ -4461,7 +4461,7 @@ export const siteAiInfo = onCall(async request => {
   const site = await siteForRequest(request);
   const quota = siteQuota(site.data.domain);
   return { name: String(site.data.name ?? "") || String(site.data.domain ?? ""), tools: cleanTools(site.data.tools), paused: site.data.paused === true, display: siteDisplay(site.data.display),
-    ...(quota ? { usage: await siteUsageNow(site.id, quota, effectiveCap(quota, site.data.dailyCap, site.data.capOwn === true, 0), visitorId(request.data?.visitor), request.ip ?? "", Date.now()) } : {}) };
+    ...(quota ? usageOut(await siteUsageNow(site.id, quota, effectiveCap(quota, site.data.dailyCap, site.data.capOwn === true, 0), visitorId(request.data?.visitor), request.ip ?? "", Date.now()), siteArea(request.data?.area)) : {}) };
 });
 
 // ── Páginas con cupo propio (ver SITE_QUOTAS en siteai.ts): por persona, por conexión y entre todas ──
@@ -4472,19 +4472,21 @@ const siteRefs = (siteId: string, visitor: string, ip: string, day: string) => {
     person: db.doc(`siteAiUsage/${siteId}_v${visitor ? createHash("sha256").update(`mon-visitor:${visitor}`).digest("hex").slice(0, 32) : net}_d${day}`)
   };
 };
-const callsOf = (d: FirebaseFirestore.DocumentSnapshot) => Math.max(0, Number(d.data()?.calls ?? 0));
-async function siteUsageNow(siteId: string, quota: SiteQuota, cap: number, visitor: string, ip: string, nowMs: number): Promise<SiteUsage> {
+const callsOf = (d: FirebaseFirestore.DocumentSnapshot, field: "calls" | SiteArea = "calls") => Math.max(0, Number(d.data()?.[field] ?? 0));
+/** `usage` es la parte donde está la persona; `areas`, las dos. */
+const usageOut = (all: SiteUsages, area: SiteArea) => ({ usage: all[area], areas: all });
+async function siteUsageNow(siteId: string, quota: SiteQuota, cap: number, visitor: string, ip: string, nowMs: number): Promise<SiteUsages> {
   const ref = siteRefs(siteId, visitor, ip, dayKey(nowMs));
   const [s, n, p] = await db.getAll(ref.site, ref.network, ref.person);
-  return siteUsageOf(quota, cap, { site: callsOf(s), network: callsOf(n), person: callsOf(p) }, nextUtcMidnightMs(nowMs));
+  return siteUsageOf(quota, cap, { site: callsOf(s), network: callsOf(n), lab: callsOf(p, "lab"), learn: callsOf(p, "learn") }, nextUtcMidnightMs(nowMs));
 }
-type QuotaSlot = { ok: boolean; reason?: "person" | "shared" | "job"; free?: boolean; usage: SiteUsage };
+type QuotaSlot = { ok: boolean; reason?: "person" | "shared" | "job"; free?: boolean; usage: SiteUsages };
 /** Aparta un mensaje. Las siguientes respuestas de un mismo encargo no gastan otro (hasta JOB_MAX_CALLS). */
-async function reserveQuota(siteId: string, quota: SiteQuota, cap: number, visitor: string, ip: string, job: string, nowMs: number): Promise<QuotaSlot> {
+async function reserveQuota(siteId: string, quota: SiteQuota, cap: number, visitor: string, ip: string, job: string, area: SiteArea, nowMs: number): Promise<QuotaSlot> {
   const day = dayKey(nowMs); const ref = siteRefs(siteId, visitor, ip, day); const resetAtMs = nextUtcMidnightMs(nowMs);
   return db.runTransaction(async tx => {
     const [s, n, p] = await Promise.all([tx.get(ref.site), tx.get(ref.network), tx.get(ref.person)]);
-    const c = { site: callsOf(s), network: callsOf(n), person: callsOf(p) }; const usage = siteUsageOf(quota, cap, c, resetAtMs);
+    const c = { site: callsOf(s), network: callsOf(n), lab: callsOf(p, "lab"), learn: callsOf(p, "learn") }; const usage = siteUsageOf(quota, cap, c, resetAtMs);
     const done = job ? Math.max(0, Number((p.data()?.jobs as Record<string, unknown> | undefined)?.[job] ?? 0)) : 0;
     if (done > 0) {
       // Freno: las respuestas extra de todos los encargos juntos nunca pasan del doble del tope del sitio.
@@ -4493,19 +4495,19 @@ async function reserveQuota(siteId: string, quota: SiteQuota, cap: number, visit
       tx.set(ref.person, { siteId, day, jobs: { [job]: FieldValue.increment(1) } }, { merge: true });
       return { ok: true, free: true, usage };
     }
-    if (usage.left <= 0) return { ok: false, reason: usage.scope, usage };
+    if (usage[area].left <= 0) return { ok: false, reason: usage[area].scope, usage };
     tx.set(ref.site, { siteId, day, calls: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(ref.network, { siteId, day, calls: FieldValue.increment(1) }, { merge: true });
-    tx.set(ref.person, { siteId, day, calls: FieldValue.increment(1), ...(job ? { jobs: { [job]: FieldValue.increment(1) } } : {}) }, { merge: true });
-    return { ok: true, usage: siteUsageOf(quota, cap, { site: c.site + 1, network: c.network + 1, person: c.person + 1 }, resetAtMs) };
+    tx.set(ref.person, { siteId, day, calls: FieldValue.increment(1), [area]: FieldValue.increment(1), ...(job ? { jobs: { [job]: FieldValue.increment(1) } } : {}) }, { merge: true });
+    return { ok: true, usage: siteUsageOf(quota, cap, { ...c, site: c.site + 1, network: c.network + 1, [area]: c[area] + 1 }, resetAtMs) };
   });
 }
 /** Devuelve el mensaje si no hubo respuesta. Una respuesta extra de un encargo no gastó nada: solo queda contada como intento. */
-async function refundQuota(siteId: string, visitor: string, ip: string, job: string, free: boolean, nowMs: number): Promise<void> {
+async function refundQuota(siteId: string, visitor: string, ip: string, job: string, area: SiteArea, free: boolean, nowMs: number): Promise<void> {
   if (free) return;
   const ref = siteRefs(siteId, visitor, ip, dayKey(nowMs)); const less = { calls: FieldValue.increment(-1) }; const batch = db.batch();
   batch.set(ref.site, less, { merge: true }); batch.set(ref.network, less, { merge: true });
-  batch.set(ref.person, { ...less, ...(job ? { jobs: { [job]: FieldValue.delete() } } : {}) }, { merge: true });
+  batch.set(ref.person, { ...less, [area]: FieldValue.increment(-1), ...(job ? { jobs: { [job]: FieldValue.delete() } } : {}) }, { merge: true });
   await batch.commit();
 }
 const MANY = "Hoy mucha gente usó Mon IA aquí y se acabaron los mensajes de todos.";
@@ -4614,14 +4616,14 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
 /** Respuesta en una página con cupo propio: cuenta por persona, dice cuántos mensajes quedan y admite encargos largos. */
 async function siteReply(o: { site: { id: string; data: FirebaseFirestore.DocumentData }; quota: SiteQuota; tool: SiteTool; agent: boolean; access: ReturnType<typeof resolveAccess>; ip: string; nowMs: number; data: Record<string, unknown> }) {
   const { site, quota, tool, agent, access, ip, nowMs } = o;
-  const visitor = visitorId(o.data.visitor); const job = tool === "code" && !agent ? siteJobId(o.data.job) : "";
+  const visitor = visitorId(o.data.visitor); const job = tool === "code" && !agent ? siteJobId(o.data.job) : ""; const area = siteArea(o.data.area, job);
   const cap = effectiveCap(quota, site.data.dailyCap, site.data.capOwn === true, 0);
   let messages;
   try { messages = parseSiteMessages(o.data.messages, Math.max(access.limits.maxInputChars, 40_000), AGENT_PER_MESSAGE); }
   catch (e) { if (e instanceof SiteInputError) throw new HttpsError("invalid-argument", e.message, { kind: "site_input" }); throw e; }
-  const slot = await reserveQuota(site.id, quota, cap, visitor, ip, job, nowMs);
+  const slot = await reserveQuota(site.id, quota, cap, visitor, ip, job, area, nowMs);
   if (!slot.ok) throw new HttpsError("resource-exhausted", slot.reason === "job" ? "Este cambio necesitó demasiados intentos. Pídelo por partes."
-    : slot.reason === "shared" ? MANY : `Ya usaste tus ${quota.perVisitor} mensajes de hoy.`, { kind: slot.reason === "job" ? "job_limit" : "site_limit", scope: slot.reason, usage: slot.usage });
+    : slot.reason === "shared" ? MANY : `Ya usaste tus ${quota.perVisitor} mensajes de hoy para ${area === "lab" ? "cambios en tus proyectos" : "lecciones y preguntas"}.`, { kind: slot.reason === "job" ? "job_limit" : "site_limit", scope: slot.reason, ...usageOut(slot.usage, area) });
   const planModels = modelsForPlan(access.plan).filter(m => isAppAiModel(m, modelsForPlan(access.plan)));
   const model = (tool === "code" ? planModels.find(m => /code/i.test(m)) : undefined) ?? (planModels.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : planModels[0] ?? DEFAULT_MODEL);
   const name = String(site.data.name ?? ""), domain = String(site.data.domain ?? "");
@@ -4635,14 +4637,14 @@ async function siteReply(o: { site: { id: string; data: FirebaseFirestore.Docume
   try {
     const r = await run(agent || job ? JOB_TOKENS : tool === "code" ? 3000 : 1200, !job)
       .catch(e => { if (job && !(e instanceof PartialAnswer) && kindOf(e) === "providers") return run(JOB_TOKENS_SMALL); throw e; });
-    return { text: r.answer, ...(r.cut ? { cut: true } : {}), usage: slot.usage };
+    return { text: r.answer, ...(r.cut ? { cut: true } : {}), ...usageOut(slot.usage, area) };
   } catch (e) {
     // En un encargo, lo que alcanzó a escribir sirve: la página pide el resto.
-    if (e instanceof PartialAnswer && job && e.answer.length > 200) return { text: e.answer, cut: true, usage: slot.usage };
-    await refundQuota(site.id, visitor, ip, job, slot.free === true, nowMs).catch(err => console.warn("No se devolvió el mensaje", (err as Error).message));
+    if (e instanceof PartialAnswer && job && e.answer.length > 200) return { text: e.answer, cut: true, ...usageOut(slot.usage, area) };
+    await refundQuota(site.id, visitor, ip, job, area, slot.free === true, nowMs).catch(err => console.warn("No se devolvió el mensaje", (err as Error).message));
     console.error("siteAI", e instanceof Error ? e.message : e);
     const usage = await siteUsageNow(site.id, quota, cap, visitor, ip, nowMs).catch(() => undefined);
-    throw new HttpsError("unavailable", "Mon IA está muy ocupada ahora. No gastaste ningún mensaje: inténtalo de nuevo en un momento.", { kind: "site_busy", ...(usage ? { usage } : {}) });
+    throw new HttpsError("unavailable", "Mon IA está muy ocupada ahora. No gastaste ningún mensaje: inténtalo de nuevo en un momento.", { kind: "site_busy", ...(usage ? usageOut(usage, area) : {}) });
   }
 }
 

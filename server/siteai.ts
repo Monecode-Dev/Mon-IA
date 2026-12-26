@@ -24,12 +24,16 @@ export const SITE_MAX_MESSAGES = 20;
 // Codyslearn es una app de Monecode: ahí cada persona tiene su propio cupo del día, separado del plan de quien creó la clave.
 // Las demás páginas siguen igual (SITE_PER_VISITOR por conexión, el tope del sitio y el plan del dueño).
 export interface SiteQuota {
-  /** Mensajes al día por persona. */ perVisitor: number;
+  /** Mensajes al día por persona en cada parte (ver SiteArea). */ perVisitor: number;
   /** Mensajes al día por conexión (varias personas en la misma red). */ perNetwork: number;
   /** Mensajes al día entre todas las personas, mientras el dueño no guarde otra cifra en sus ajustes. */ cap: number;
 }
+/** Cada parte tiene su propio cupo por persona: «lab» = cambios en proyectos; «learn» = lecciones, retos y preguntas al tutor. */
+export type SiteArea = "lab" | "learn";
+/** Lo dice la página. Una versión anterior no lo manda: ahí un encargo es un cambio y lo demás es una pregunta. */
+export const siteArea = (v: unknown, job = ""): SiteArea => (v === "lab" || v === "learn" ? v : job ? "lab" : "learn");
 const SITE_QUOTAS: Record<string, SiteQuota> = {
-  "codyslearn.vercel.app": { perVisitor: 150, perNetwork: 300, cap: 500 }
+  "codyslearn.vercel.app": { perVisitor: 35, perNetwork: 300, cap: 500 }
 };
 export const siteQuota = (domain: unknown): SiteQuota | null => (typeof domain === "string" && Object.prototype.hasOwnProperty.call(SITE_QUOTAS, domain) ? SITE_QUOTAS[domain] : null);
 /** Tope del sitio que vale hoy. `own` = el dueño guardó sus ajustes después de que existiera el cupo propio: manda su cifra. */
@@ -49,14 +53,20 @@ export const JOB_TOKENS = 5000;
 export const JOB_TOKENS_SMALL = 2600;
 
 export interface SiteUsage {
-  /** Mensajes que le quedan hoy a esta persona. */ left: number;
+  /** Mensajes que le quedan hoy a esta persona en esta parte. */ left: number;
   limit: number; used: number; resetAtMs: number;
   /** Qué se acaba primero: lo suyo o lo que comparten todos. */ scope: "person" | "shared";
 }
-export interface SiteCounts { person: number; network: number; site: number }
-export function siteUsageOf(quota: SiteQuota, cap: number, c: SiteCounts, resetAtMs: number): SiteUsage {
-  const mine = Math.max(0, quota.perVisitor - c.person), shared = Math.max(0, Math.min(quota.perNetwork - c.network, cap - c.site));
-  return { left: Math.min(mine, shared), limit: quota.perVisitor, used: Math.max(0, c.person), resetAtMs, scope: shared < mine ? "shared" : "person" };
+export interface SiteCounts { lab: number; learn: number; network: number; site: number }
+export type SiteUsages = Record<SiteArea, SiteUsage>;
+/** Lo que queda en cada parte. El tope de la conexión y el de todos se comparten entre las dos. */
+export function siteUsageOf(quota: SiteQuota, cap: number, c: SiteCounts, resetAtMs: number): SiteUsages {
+  const shared = Math.max(0, Math.min(quota.perNetwork - c.network, cap - c.site));
+  const of = (used: number): SiteUsage => {
+    const mine = Math.max(0, quota.perVisitor - used);
+    return { left: Math.min(mine, shared), limit: quota.perVisitor, used: Math.max(0, used), resetAtMs, scope: shared < mine ? "shared" : "person" };
+  };
+  return { lab: of(c.lab), learn: of(c.learn) };
 }
 
 /** Deja solo el nombre del sitio: «https://www.Ejemplo.com/tienda» → «www.ejemplo.com». Devuelve "" si no es válido. */
