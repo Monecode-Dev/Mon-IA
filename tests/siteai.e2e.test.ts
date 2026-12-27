@@ -72,6 +72,24 @@ describe("Codyslearn", () => {
     expect(await ask({ job: "encargo99999", messages })).toMatchObject({ text: "listo", usage: { left: 34 } });
     expect(bodies.map(b => b.max_tokens)).toEqual([5000, 2600]); expect(bodies[1].messages).toHaveLength(10); expect(bodies[1].messages[1].content).toHaveLength(3002);
   });
+  it("una explicación marcada para compartir se guarda sin datos de nadie, y las demás personas la ven sin gastar", async () => {
+    const saved = await db.collection("siteAiSaved").listDocuments(); await Promise.all(saved.map(d => d.delete()));
+    const long = "Las comillas marcan el texto: Python no las muestra porque no son parte de él."; fake(long, "Otra forma de verlo: las comillas son el envoltorio y no el regalo.");
+    const share = { area: "learn", share: true, messages: [{ role: "user", content: "Ejercicio: ¿Qué muestra print(\"Hola\")?" }] };
+    expect(await ask(share)).toMatchObject({ text: long, usage: { left: 34 } }); expect(bodies).toHaveLength(1);
+    const again = await ask({ ...share, visitor: V(7) }) as Out & { saved?: boolean }; expect(again).toMatchObject({ text: long, saved: true, usage: { left: 35 } }); expect(bodies).toHaveLength(1);
+    const docs = (await db.collection("siteAiSaved").get()).docs; expect(docs).toHaveLength(1); expect(Object.keys(docs[0].data()).sort()).toEqual(["siteId", "text", "updatedAt"]);
+    // Sin mensajes también se puede leer lo guardado.
+    await db.doc(`siteAiUsage/cody_d${day}`).set({ calls: 500 }, { merge: true }); expect(await ask({ ...share, visitor: V(8) })).toMatchObject({ text: long, saved: true }); await db.doc(`siteAiUsage/cody_d${day}`).set({ calls: 1 }, { merge: true });
+    // Pedir otra gasta un mensaje y la nueva queda para los demás.
+    expect(await ask({ ...share, fresh: true })).toMatchObject({ text: expect.stringContaining("envoltorio"), usage: { left: 33 } }); expect(await ask(share)).toMatchObject({ saved: true, text: expect.stringContaining("envoltorio") });
+  });
+  it("no se guarda lo que no se debe compartir: una charla, un encargo, algo sin marcar o una respuesta cortada", async () => {
+    const saved = await db.collection("siteAiSaved").listDocuments(); await Promise.all(saved.map(d => d.delete())); const long = "x".repeat(80), q = { role: "user", content: "hola" };
+    fake(long); await ask({ area: "learn" }); await ask({ share: true, job: "encargo77777" }); await ask({ area: "learn", share: true, messages: [q, { role: "assistant", content: "sí" }, q] });
+    fake({ text: long, cut: true }); await ask({ area: "learn", share: true }); fake("corta"); await ask({ area: "learn", share: true });
+    expect((await db.collection("siteAiSaved").get()).size).toBe(0);
+  });
   it("cuando el dueño guarda su tope, manda el suyo", async () => {
     const auth = { uid: "duena", token: { firebase: { sign_in_provider: "google.com" } } };
     await h.siteAiUpdate({ auth, data: { id: "cody", action: "settings", tools: ["code", "chat"], dailyCap: 200 }, ip: "1.1.1.1" } as never);

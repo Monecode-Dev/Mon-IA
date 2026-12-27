@@ -4621,6 +4621,13 @@ async function siteReply(o: { site: { id: string; data: FirebaseFirestore.Docume
   let messages;
   try { messages = parseSiteMessages(o.data.messages, Math.max(access.limits.maxInputChars, 40_000), AGENT_PER_MESSAGE); }
   catch (e) { if (e instanceof SiteInputError) throw new HttpsError("invalid-argument", e.message, { kind: "site_input" }); throw e; }
+  // Explicación guardada: se guarda la huella de la pregunta y la respuesta, nunca quién preguntó. Si ya existe, no gasta ningún mensaje.
+  const shared = shareText(o.data.share, area, job, agent, messages);
+  const savedRef = shared ? db.doc(`siteAiSaved/${createHash("sha256").update(`mon-saved:1:${site.id}:${tool}:${shared}`).digest("hex").slice(0, 40)}`) : null;
+  if (savedRef && o.data.fresh !== true) {
+    const text = String((await savedRef.get().catch(() => null))?.data()?.text ?? "");
+    if (text) return { text, saved: true, ...usageOut(await siteUsageNow(site.id, quota, cap, visitor, ip, nowMs), area) };
+  }
   const slot = await reserveQuota(site.id, quota, cap, visitor, ip, job, area, nowMs);
   if (!slot.ok) throw new HttpsError("resource-exhausted", slot.reason === "job" ? "Este cambio necesitó demasiados intentos. Pídelo por partes."
     : slot.reason === "shared" ? MANY : `Ya usaste tus ${quota.perVisitor} mensajes de hoy para ${area === "lab" ? "cambios en tus proyectos" : "lecciones y preguntas"}.`, { kind: slot.reason === "job" ? "job_limit" : "site_limit", scope: slot.reason, ...usageOut(slot.usage, area) });
@@ -4637,6 +4644,7 @@ async function siteReply(o: { site: { id: string; data: FirebaseFirestore.Docume
   try {
     const r = await run(agent || job ? JOB_TOKENS : tool === "code" ? 3000 : 1200, !job)
       .catch(e => { if (job && !(e instanceof PartialAnswer) && kindOf(e) === "providers") return run(JOB_TOKENS_SMALL); throw e; });
+    if (savedRef && shareable(r.answer, r.cut === true)) await savedRef.set({ siteId: site.id, text: r.answer, updatedAt: FieldValue.serverTimestamp() }).catch(err => console.warn("No se guardó la explicación", (err as Error).message));
     return { text: r.answer, ...(r.cut ? { cut: true } : {}), ...usageOut(slot.usage, area) };
   } catch (e) {
     // En un encargo, lo que alcanzó a escribir sirve: la página pide el resto.

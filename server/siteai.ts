@@ -52,6 +52,21 @@ export const JOB_TOKENS = 5000;
 /** Si nadie tiene espacio para la respuesta larga, se pide una más corta y la página pide el resto. */
 export const JOB_TOKENS_SMALL = 2600;
 
+/** Explicaciones guardadas: la misma duda sobre el mismo ejercicio se responde una vez y sirve para todos, sin gastar mensajes. */
+export const SHARE_MAX_CHARS = 3000;
+export const SHARE_MIN_ANSWER = 40, SHARE_MAX_ANSWER = 9000;
+/**
+ * Texto con el que se busca una explicación guardada, o "" si no se puede compartir. Solo vale una primera pregunta suelta (sin charla,
+ * sin encargo y corta): la página la marca con `share` cuando está hecha solo con el ejercicio y no lleva nada de la persona.
+ */
+export function shareText(share: unknown, area: SiteArea, job: string, agent: boolean, messages: readonly { role: string; content: string }[]): string {
+  if (share !== true || agent || job || area !== "learn" || messages.length !== 1 || messages[0].role !== "user") return "";
+  const text = messages[0].content.replace(/\s+/g, " ").trim();
+  return text.length <= SHARE_MAX_CHARS ? text : "";
+}
+/** ¿La respuesta sirve para guardarla? Una cortada o casi vacía, no. */
+export const shareable = (answer: string, cut: boolean) => !cut && answer.trim().length >= SHARE_MIN_ANSWER && answer.length <= SHARE_MAX_ANSWER;
+
 export interface SiteUsage {
   /** Mensajes que le quedan hoy a esta persona en esta parte. */ left: number;
   limit: number; used: number; resetAtMs: number;
