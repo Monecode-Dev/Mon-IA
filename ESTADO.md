@@ -1,5 +1,10 @@
 # Estado del proyecto Mon IA (v1.9.11 — candidata con endurecimiento de Mon Chrome)
 
+## Mi cuenta, más mensajes y Ya Quedó (27 dic 2026)
+- ✅ **Mi cuenta** en el panel: banco, tipo, nombre y número para recibir transferencias (`config/payAccount`). Solo la ve quien tiene una solicitud de plan pendiente, con un código y un campo para la boleta. El plan se sigue activando a mano en Pagos.
+- ✅ **Más mensajes**: Gratis 150 al día y 1000 por semana, Pro 900 y 5500, Coding 1500 y 9000; Max sigue sin tope. Si en el panel ya hay límites guardados, mandan esos.
+- ✅ **Ya Quedó** (`yaquedo-app.vercel.app`) tiene cupo propio en «IA en tu página web»: 400 al día por cuenta y 2000 en total. Pregunta desde su servidor, así que admite 240 peticiones por minuto.
+
 ## Mon Local en un toque, enlaces de video y logos (22 dic 2026)
 - ✅ **Mon Local** en el selector de modelos: un botón instala y activa el modo sin Internet (usa MonLocal, Ollama o LM Studio si están; si no, un modelo dentro del navegador). Vuelve a la nube eligiendo un modelo de la nube. Mientras responde, tu mensaje ya se ve.
 - ✅ **Centro de instalación** (en Mon Local y en «Mon en tu escritorio»): app, modelos del navegador, MonLocal, Ollama, Mon Dive para Android y Arduino. MonLocal 0.7.0 instala Ollama con winget y un permiso en ventana nativa (`/engine/install`).

@@ -56,10 +56,10 @@ export interface PlanLimits {
 // Valores iniciales PROPUESTOS (no verificados contra cuotas reales). Ajustables en el panel → Consumo.
 // Cada plan da más que el anterior; Max no tiene tope de mensajes.
 export const DEFAULT_PLAN_LIMITS: Record<PlanId, PlanLimits> = {
-  free: { messagesPerDay: 80, messagesPerWeek: 500, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
-  pro: { messagesPerDay: 500, messagesPerWeek: 3000, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
-  coding: { messagesPerDay: 900, messagesPerWeek: 5500, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
-  max: { messagesPerDay: 1500, messagesPerWeek: 10000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
+  free: { messagesPerDay: 150, messagesPerWeek: 1000, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
+  pro: { messagesPerDay: 900, messagesPerWeek: 5500, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
+  coding: { messagesPerDay: 1500, messagesPerWeek: 9000, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
+  max: { messagesPerDay: 2500, messagesPerWeek: 15000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
 };
 
 /**

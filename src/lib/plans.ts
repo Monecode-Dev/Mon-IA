@@ -3,11 +3,11 @@ import type { Plan } from "./types";
 // Nombres y precios acordados con el creador. El backend aplica las mismas reglas de acceso.
 export const PLANS: Plan[] = [
   { id: "free", name: "Gratis", monthlyPriceQ: 0, models: ["Mon-5.5", "Mon-5.3-flash", "Mon-6.3-smart"],
-    features: ["Chat con texto y archivos", "80 mensajes al día", "Esfuerzo bajo y medio", "5 imágenes al día en Mon Pics", "Historial sincronizado"] },
+    features: ["Chat con texto y archivos", "150 mensajes al día", "Esfuerzo bajo y medio", "5 imágenes al día en Mon Pics", "Historial sincronizado"] },
   { id: "pro", name: "Pro", monthlyPriceQ: 12, models: ["Mon-7.5", "Mon-2.4-Picture"],
-    features: ["Incluye todo lo de Gratis", "500 mensajes al día", "Mon-2.4-Picture: mira tus fotos y te ayuda con imágenes", "40 imágenes al día en Mon Pics", "Esfuerzo alto", "Mensajes y respuestas más largos"] },
+    features: ["Incluye todo lo de Gratis", "900 mensajes al día", "Mon-2.4-Picture: mira tus fotos y te ayuda con imágenes", "40 imágenes al día en Mon Pics", "Esfuerzo alto", "Mensajes y respuestas más largos"] },
   { id: "coding", name: "Coding", monthlyPriceQ: 17, models: ["Mon-7.7", "Mon-6.8-Code"],
-    features: ["Incluye todo lo de Pro", "Mon Code: crea páginas, apps y juegos", "Modelos especiales para programar", "900 mensajes al día"] },
+    features: ["Incluye todo lo de Pro", "Mon Code: crea páginas, apps y juegos", "Modelos especiales para programar", "1500 mensajes al día"] },
   { id: "max", name: "Max", monthlyPriceQ: 23, models: ["Mon-10.2-Thinking", "Mon-9.8-code"],
     features: ["Incluye todo lo anterior", "Mensajes ilimitados", "Esfuerzo máximo", "100 imágenes al día en Mon Pics", "Todos los modelos de Mon, incluido el que razona a fondo"] }
 ];
@@ -59,10 +59,10 @@ export const MODEL_INFO: Record<string, string> = {
 export interface PlanLimits { messagesPerDay: number; messagesPerWeek: number; maxInputChars: number; maxOutputTokens: number; unlimitedMessages: boolean; imagesPerDay: number }
 /** Copia de los valores iniciales del servidor (functions/src/plans.ts). Lo guardado en config/planLimits los reemplaza. */
 export const DEFAULT_PLAN_LIMITS: Record<(typeof ORDER)[number], PlanLimits> = {
-  free: { messagesPerDay: 80, messagesPerWeek: 500, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
-  pro: { messagesPerDay: 500, messagesPerWeek: 3000, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
-  coding: { messagesPerDay: 900, messagesPerWeek: 5500, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
-  max: { messagesPerDay: 1500, messagesPerWeek: 10000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
+  free: { messagesPerDay: 150, messagesPerWeek: 1000, maxInputChars: 12000, maxOutputTokens: 2048, unlimitedMessages: false, imagesPerDay: 5 },
+  pro: { messagesPerDay: 900, messagesPerWeek: 5500, maxInputChars: 32000, maxOutputTokens: 6144, unlimitedMessages: false, imagesPerDay: 40 },
+  coding: { messagesPerDay: 1500, messagesPerWeek: 9000, maxInputChars: 40000, maxOutputTokens: 8192, unlimitedMessages: false, imagesPerDay: 40 },
+  max: { messagesPerDay: 2500, messagesPerWeek: 15000, maxInputChars: 48000, maxOutputTokens: 8192, unlimitedMessages: true, imagesPerDay: 100 }
 };
 
 /** Niveles de esfuerzo (igual que el servidor: server/effort.ts). */

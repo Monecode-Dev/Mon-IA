@@ -33,7 +33,9 @@ export type SiteArea = "lab" | "learn";
 /** Lo dice la página. Una versión anterior no lo manda: ahí un encargo es un cambio y lo demás es una pregunta. */
 export const siteArea = (v: unknown, job = ""): SiteArea => (v === "lab" || v === "learn" ? v : job ? "lab" : "learn");
 const SITE_QUOTAS: Record<string, SiteQuota> = {
-  "codyslearn.vercel.app": { perVisitor: 35, perNetwork: 300, cap: 500 }
+  "codyslearn.vercel.app": { perVisitor: 35, perNetwork: 300, cap: 500 },
+  // Ya Quedó pregunta desde su servidor (todos llegan por pocas conexiones) y ya lleva la cuenta por plan: hasta 400 al día en Familiar++.
+  "yaquedo-app.vercel.app": { perVisitor: 400, perNetwork: 2000, cap: 2000 }
 };
 export const siteQuota = (domain: unknown): SiteQuota | null => (typeof domain === "string" && Object.prototype.hasOwnProperty.call(SITE_QUOTAS, domain) ? SITE_QUOTAS[domain] : null);
 /** Tope del sitio que vale hoy. `own` = el dueño guardó sus ajustes después de que existiera el cupo propio: manda su cifra. */

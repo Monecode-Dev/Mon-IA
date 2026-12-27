@@ -30,8 +30,9 @@ describe("Mon Agente", () => {
 
 describe("cupo propio de Codyslearn", () => {
   const q = siteQuota("codyslearn.vercel.app")!;
-  it("solo cambia Codyslearn", () => {
+  it("solo cambia Codyslearn y Ya Quedó", () => {
     expect(q).toEqual({ perVisitor: 35, perNetwork: 300, cap: 500 });
+    expect(siteQuota("yaquedo-app.vercel.app")).toEqual({ perVisitor: 400, perNetwork: 2000, cap: 2000 });
     for (const d of ["mitienda.com", "monbase.vercel.app", "www.codyslearn.vercel.app", "constructor", "", undefined]) expect(siteQuota(d)).toBeNull();
     expect(effectiveCap(null, 45, false, 80)).toBe(45); expect(effectiveCap(null, 100, false, 80)).toBe(80); // las demás, como siempre
   });

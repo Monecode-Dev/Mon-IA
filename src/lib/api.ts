@@ -98,6 +98,8 @@ export interface MediaStep { provider: VideoProvider; model: string }
 export interface GeminiModel { id: string; name: string; methods: string[]; video: boolean; image: boolean; audio: boolean }
 export interface MediaSettings { video: { enabled: boolean; provider: VideoProvider; veoModel: string; falModel: string; runwayModel: string; real?: boolean }; music: { enabled: boolean; falModel: string }; perDay: { guest: number; free: number; paid: number };
   videoChain: MediaStep[]; editChain: string[]; editEnabled: boolean; musicChain: string[]; imageChain: string[]; remixChain: string[]; tools: { model3d: string[]; judge: string[]; research: string[] } }
+/** Cuenta bancaria donde el creador recibe las transferencias. */
+export interface PayAccount { bank: string; kind: string; name: string; number: string; note: string }
 export const call = {
   updateProfile: (d: { displayName?: string; username?: string; personal?: { on: boolean; nickname: string; work: string; about: string; style: string } }) => fn<typeof d, { ok: true }>("updateProfile")(d),
   deleteChat: (chatId: string) => fn<{ chatId: string }, { ok: true }>("deleteChat")({ chatId }),
@@ -134,6 +136,9 @@ export const call = {
   reviewAd: (id: string, status: AdItem["status"], note = "") => post<{ ok: true }>("reviewAd", { id, status, note }),
   publicAds: () => post<{ ads: AdItem[] }>("publicAds", {}),
   adEvent: (id: string, kind: "view" | "click") => post<{ ok: boolean }>("adEvent", { id, kind }),
+  payInfo: () => post<{ account: PayAccount | null; amountQ?: number; code?: string; reference?: string }>("payInfo", {}),
+  setPayReference: (reference: string) => post<{ ok: boolean }>("setPayReference", { reference }),
+  adminSetPayAccount: (d: PayAccount) => post<{ ok: boolean }>("adminSetPayAccount", d),
   requestFamilyPlan: (d: { plan: string; memberAccounts: string[]; paymentReference: string }) => post<{ id: string }>("requestFamilyPlan", d),
   grantAdminRole: (uid: string) => fn<{ uid: string }, { ok: true }>("grantAdminRole")({ uid }),
   setAdmin: (d: { uid: string; admin: boolean }) => fn<typeof d, { ok: true }>("adminSetAdmin")(d),

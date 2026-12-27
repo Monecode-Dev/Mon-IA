@@ -1,6 +1,6 @@
 import AutoConfigBar from "./admin/AutoConfigBar";
 import { useCallback, useEffect, useState } from "react";
-import { collection, deleteDoc, doc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, Timestamp } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, Timestamp } from "firebase/firestore";
 import { Gamepad2, X } from "lucide-react";
 import { db } from "../lib/firebase";
 import { useModelMap, useProviders } from "../lib/adminData";
@@ -26,13 +26,13 @@ import ModsAdmin from "./admin/ModsAdmin";
 import PlatformAdmin from "./admin/PlatformAdmin";
 import Operator from "./admin/Operator";
 import UsageAdmin from "./admin/Usage";
-import { call, explainError } from "../lib/api";
+import { call, explainError, type PayAccount } from "../lib/api";
 import { ALL_MODELS, PLANS } from "../lib/plans";
 import { STATUS_LABEL, safeUrl, splitList, toGame, useGames } from "../lib/games";
 import type { Game, GameStatus, ManualPaymentRequest, ProviderDoc, Route, UserProfile } from "../lib/types";
 
-export type AdminTab = "platform" | "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "siteai" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlearns" | "mods" | "monlocal" | "games" | "payments" | "ads" | "users" | "codes";
-const TABS: [AdminTab, string][] = [["platform", "Plataforma"], ["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlearns", "Monlearns"], ["mods", "Mods"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"], ["siteai", "IA en páginas web"]];
+export type AdminTab = "platform" | "manual" | "config" | "notices" | "support" | "presentation" | "apps" | "pubs" | "siteai" | "search" | "knowledge" | "chats" | "usage" | "providers" | "models" | "pics" | "media" | "monlearns" | "mods" | "monlocal" | "games" | "payments" | "account" | "ads" | "users" | "codes";
+const TABS: [AdminTab, string][] = [["platform", "Plataforma"], ["manual", "Manual y instalación"], ["config", "Configuración"], ["notices", "Avisos"], ["support", "Ayuda y soporte"], ["presentation", "Presentación"], ["search", "Buscar"], ["knowledge", "Enciclopedia"], ["chats", "Conversaciones"], ["usage", "Consumo"], ["providers", "Proveedores IA"], ["models", "Modelos Mon"], ["pics", "Mon Pics"], ["media", "Modelos por función"], ["monlearns", "Monlearns"], ["mods", "Mods"], ["monlocal", "MonLocal"], ["games", "Juegos"], ["payments", "Pagos"], ["account", "Mi cuenta"], ["ads", "Anuncios"], ["users", "Usuarios"], ["codes", "Códigos"], ["apps", "Apps publicadas"], ["pubs", "Publicaciones"], ["siteai", "IA en páginas web"]];
 
 export default function AdminPanel({ onClose, initialTab }: { onClose: () => void; initialTab?: AdminTab }) {
   const [tab, setTab] = useState<AdminTab>(initialTab ?? "manual");
@@ -50,7 +50,7 @@ export default function AdminPanel({ onClose, initialTab }: { onClose: () => voi
         {tab === "knowledge" && <Encyclopedia/>}
         {tab === "chats" && <Operator target={target} setTarget={setTarget} chatsOf={chatsOf} setChatsOf={setChatsOf}/>}
         {tab === "usage" && <UsageAdmin onOpenUserChats={openUserChats}/>}
-        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin onGo={setTab}/>}{tab === "monlearns" && <MonlearnsAdmin/>}{tab === "mods" && <ModsAdmin/>}{tab === "platform" && <PlatformAdmin/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
+        {tab === "providers" && <Providers/>}{tab === "models" && <ModelMap/>}{tab === "pics" && <MonPicsAdmin/>}{tab === "media" && <MediaAdmin onGo={setTab}/>}{tab === "monlearns" && <MonlearnsAdmin/>}{tab === "mods" && <ModsAdmin/>}{tab === "platform" && <PlatformAdmin/>}{tab === "monlocal" && <MonLocalAdmin/>}{tab === "games" && <GamesAdmin/>}{tab === "payments" && <Payments/>}{tab === "account" && <PayAccountAdmin/>}{tab === "ads" && <AdsAdmin/>}{tab === "users" && <Users onOpenUserChats={openUserChats}/>}{tab === "codes" && <Codes/>}
       </div></div></div>;
 }
 
@@ -262,6 +262,24 @@ function GamesAdmin() {
   </div>;
 }
 
+/** «Mi cuenta»: a dónde transfiere la gente que pide un plan. */
+function PayAccountAdmin() {
+  const [v, setV] = useState<PayAccount | null>(null); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!db) return; void getDoc(doc(db, "config", "payAccount")).then(s => { const d = s.data() ?? {}; const t = (k: string) => (typeof d[k] === "string" ? d[k] as string : ""); setV({ bank: t("bank"), kind: t("kind"), name: t("name"), number: t("number"), note: t("note") }); }, e => setMsg(explainError(e))); }, []);
+  if (!v) return <p className="muted" role="status">{msg || "Cargando…"}</p>;
+  const set = (p: Partial<PayAccount>) => { setMsg(""); setV({ ...v, ...p }); };
+  async function save() { setBusy(true); try { await call.adminSetPayAccount(v!); setMsg(v!.number.trim() ? "Cuenta guardada. La verán quienes soliciten un plan." : "Cuenta quitada. Nadie verá datos para transferir."); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); } }
+  return <div><h3>Mi cuenta</h3><p className="muted">Aquí te transfieren directo. Solo la ven las personas con una solicitud de plan pendiente. Cuando llegue el dinero, confírmalo en la pestaña de pagos.</p>
+    <div className="notice">Pon únicamente el número para recibir depósitos. Nunca escribas tu clave, tu PIN ni los datos de tu tarjeta.</div>
+    <div className="grid3"><label className="field">Banco<input value={v.bank} maxLength={60} onChange={e => set({ bank: e.target.value })}/></label>
+      <label className="field">Tipo<select value={v.kind} onChange={e => set({ kind: e.target.value })}><option value="">Elige</option><option>Monetaria</option><option>Ahorro</option></select></label>
+      <label className="field">Número de cuenta<input value={v.number} maxLength={34} inputMode="numeric" autoComplete="off" onChange={e => set({ number: e.target.value })}/></label></div>
+    <label className="field">A nombre de<input value={v.name} maxLength={80} onChange={e => set({ name: e.target.value })}/></label>
+    <label className="field">Nota para quien paga (opcional)<input value={v.note} maxLength={200} onChange={e => set({ note: e.target.value })}/></label>
+    <div className="row"><button className="primary" disabled={busy} onClick={() => void save()}>Guardar mi cuenta</button></div>
+    {msg && <div className="notice" role="status">{msg}</div>}</div>;
+}
+
 function Payments() {
   const [items, setItems] = useState<ManualPaymentRequest[]>([]); const [msg, setMsg] = useState("");
   const [form, setForm] = useState<Record<string, { plan: string; amount: string; note: string }>>({});
@@ -281,7 +299,7 @@ function Payments() {
     {items.map(r => { const f = form[r.id] ?? { plan: r.requestedPlan, amount: String(r.amountQ), note: "" }; const set = (p: Partial<typeof f>) => setForm(o => ({ ...o, [r.id]: { ...f, ...p } }));
       return <div className="panel" key={r.id}><div><b>{r.uid}</b> pidió <b>{r.isFamily ? `Plan Familiar ${r.requestedPlan}` : r.requestedPlan}</b> (Q{r.amountQ}) · {r.createdAt?.toDate().toLocaleString("es-GT")}</div>
         {r.isFamily && <div className="muted tiny">Cuentas del grupo ({r.familyUids?.length ?? 1}): {(r.familyUids ?? [r.uid]).join(" · ")}</div>}
-        <div className="muted tiny">Referencia: {r.paymentReference || "—"}</div>
+        <div className="muted tiny">Código: MON-{r.id.slice(0, 6).toUpperCase()} · Referencia: {r.paymentReference || "—"}</div>
         <div className="grid3"><label className="field">Plan a activar<select value={f.plan} onChange={e => set({ plan: e.target.value })}>{PLANS.filter(p => p.id !== "free").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <label className="field">Monto recibido (Q)<input type="number" min={0} value={f.amount} onChange={e => set({ amount: e.target.value })}/></label>
           <label className="field">Nota<input value={f.note} maxLength={300} onChange={e => set({ note: e.target.value })}/></label></div>

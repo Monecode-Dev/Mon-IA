@@ -45,6 +45,19 @@ export function pendingLinkCode(): string {
 }
 function clearLinkCode() { try { localStorage.removeItem(LINK_KEY); } catch { /* sin almacenamiento */ } }
 
+/** Datos para transferir. Se piden al servidor solo cuando hay una solicitud pendiente. */
+function PayBox({ request }: { request: string }) {
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof call.payInfo>> | null>(null); const [ref, setRef] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { let on = true; call.payInfo().then(r => { if (on) { setInfo(r); setRef(r.reference ?? ""); } }).catch(e => { if (on) setMsg(explainError(e)); }); return () => { on = false; }; }, [request]);
+  const a = info?.account; if (!a) return msg ? <div className="notice">{msg}</div> : null;
+  async function send() { setBusy(true); try { await call.setPayReference(ref); setMsg("Listo. Tu plan se activa cuando se confirme que el dinero llegó."); } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); } }
+  return <div className="panel"><h3>Haz tu transferencia</h3><p className="muted">Transfiere <b>Q{info?.amountQ}</b> y pon el código <b>{info?.code}</b> en la descripción.</p>
+    <ul className="plain-list"><li>Banco: <b>{a.bank}</b></li>{a.kind && <li>Tipo: <b>{a.kind}</b></li>}<li>A nombre de: <b>{a.name}</b></li><li>Cuenta: <b>{a.number}</b> <button className="ghost small" onClick={() => { void navigator.clipboard.writeText(a.number).then(() => setMsg("Número de cuenta copiado."), () => setMsg("No se pudo copiar. Selecciona el número.")); }}><Copy size={12}/> Copiar</button></li></ul>
+    {a.note && <p>{a.note}</p>}
+    <label className="field">Número de boleta o transferencia<input value={ref} maxLength={120} onChange={e => setRef(e.target.value)}/></label>
+    <div className="row"><button className="primary" disabled={busy || !ref.trim()} onClick={() => void send()}>Ya transferí</button></div>{msg && <div className="notice" role="status">{msg}</div>}</div>;
+}
+
 export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsage }: { user: User | null; activePlan: string; expires?: number; onLogin: () => void; usage?: MyUsage | null; reloadUsage?: () => void }) {
   const [reqs, setReqs] = useState<ManualPaymentRequest[]>([]);
   const [familyPlan, setFamilyPlan] = useState<"pro" | "coding" | "max">("pro");
@@ -104,7 +117,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
       setFamilyRef(""); reloadUsage?.();
     } catch (e) { setMsg(explainError(e)); } finally { setBusy(false); }
   }
-  const hasPending = reqs.some(r => r.status === "pending");
+  const pendingId = reqs.find(r => r.status === "pending")?.id ?? ""; const hasPending = !!pendingId;
   const familyActive = !!usage?.family;
 
   return <section className="content-view"><h1>Planes Mon</h1>
@@ -113,6 +126,7 @@ export function PlansView({ user, activePlan, expires, onLogin, usage, reloadUsa
       <p className="muted">{LINK_PROMOS[linkCode] ? `Te da ${LINK_PROMOS[linkCode]}. ` : ""}Inicia sesión con Google y se canjea solo.</p>
       <button className="primary" onClick={onLogin}>Continuar con Google</button></div>}
     {msg && linkCode === "" && autoTried && <div className="notice">{msg}</div>}
+    {user && !user.isAnonymous && pendingId && <PayBox key={pendingId} request={pendingId}/>}
     <div className="panel family-plan">
       <div className="family-plan-head"><span className="family-icon"><Users size={20}/></span><div><h2>Plan Familiar</h2><p className="muted tiny">Hasta 4 cuentas comparten los límites del plan que elijas.</p></div>
         <span className="badge">Un solo límite compartido</span></div>

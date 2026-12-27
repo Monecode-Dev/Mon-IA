@@ -26,6 +26,8 @@ function send(res: ServerResponse, status: number, body: unknown) {
 }
 // Freno contra ráfagas: si una misma IP manda demasiadas solicitudes en un minuto (en esta instancia), se frena un momento.
 const FLOOD_LIMIT = 600; const FLOOD_SITE_LIMIT = 30;
+/** Páginas que preguntan desde su servidor: toda su gente comparte unas pocas conexiones. Su cupo diario sigue valiendo. */
+const SERVER_SITES: Record<string, number> = { "https://yaquedo-app.vercel.app": 240 };
 const flood = new Map<string, { at: number; n: number }>();
 function tooMany(key: string, limit: number): boolean {
   const now = Date.now(); const e = flood.get(key);
@@ -171,7 +173,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       } catch { throw new HttpsError("unauthenticated", "Tu sesión venció. Vuelve a iniciar sesión."); }
     }
     const ip = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket?.remoteAddress || "";
-    if (ip && (tooMany(`a:${ip}`, FLOOD_LIMIT) || ((crossSite || device) && tooMany(`s:${ip}`, FLOOD_SITE_LIMIT))))
+    if (ip && (tooMany(`a:${ip}`, FLOOD_LIMIT) || ((crossSite || device) && tooMany(`s:${ip}`, Object.prototype.hasOwnProperty.call(SERVER_SITES, origin) ? SERVER_SITES[origin] : FLOOD_SITE_LIMIT))))
       throw new HttpsError("resource-exhausted", "Vas muy rápido. Espera un momento y vuelve a intentarlo.", { kind: "rate_limited" });
     let data: Record<string, unknown> = (body?.data ?? {}) as Record<string, unknown>;
     if (device) {

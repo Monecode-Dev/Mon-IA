@@ -1507,6 +1507,31 @@ export const getMyUsage = onCall(async request => {
   };
 });
 
+/** Cuenta donde se reciben las transferencias. Vive en config/payAccount: solo la leen el administrador y el servidor. */
+const cleanPayAccount = (v: unknown) => { const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>; const t = (k: string, n: number) => str(o[k], n).replace(/\s+/g, " ").trim(); return { bank: t("bank", 60), kind: t("kind", 30), name: t("name", 80), number: t("number", 34), note: t("note", 200) }; };
+export const adminSetPayAccount = onCall(async request => {
+  const uid = requireAdminClaim(request); const account = cleanPayAccount(request.data);
+  if (account.number && !/^[0-9A-Za-z -]{4,34}$/.test(account.number)) throw new HttpsError("invalid-argument", "El número de cuenta solo lleva números, letras y guiones.");
+  if (account.number && (!account.bank || !account.name)) throw new HttpsError("invalid-argument", "Pon también el banco y a nombre de quién está la cuenta.");
+  await db.doc("config/payAccount").set({ ...account, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid });
+  await audit("pay_account_changed", uid, { on: !!account.number }); // el número no se copia al registro
+  return { ok: true };
+});
+const pendingPayment = async (uid: string) => (await db.collection("manualPaymentRequests").where("uid", "==", uid).get()).docs.find(d => d.data().status === "pending");
+/** Solo la ve quien tiene una solicitud pendiente: así el número no queda a la vista de todos. */
+export const payInfo = onCall(async request => {
+  const uid = requireAuth(request); if (isGuest(request)) throw new HttpsError("permission-denied", "Inicia sesión con Google para solicitar un plan.");
+  const pending = await pendingPayment(uid); if (!pending) return { account: null };
+  const account = cleanPayAccount((await db.doc("config/payAccount").get()).data());
+  return { account: account.number ? account : null, amountQ: Number(pending.data().amountQ), code: `MON-${pending.id.slice(0, 6).toUpperCase()}`, reference: str(pending.data().paymentReference, 120) };
+});
+export const setPayReference = onCall(async request => {
+  const uid = requireAuth(request); const reference = str(request.data?.reference, 120).trim(); if (!reference) throw new HttpsError("invalid-argument", "Escribe el número de boleta o transferencia.");
+  const pending = await pendingPayment(uid); if (!pending) throw new HttpsError("not-found", "No tienes una solicitud pendiente.");
+  await db.runTransaction(async tx => { const now = await tx.get(pending.ref); if (now.data()?.status !== "pending") throw new HttpsError("failed-precondition", "Esa solicitud ya se revisó."); tx.update(pending.ref, { paymentReference: reference }); });
+  return { ok: true };
+});
+
 export const requestFamilyPlan = onCall(async request => {
   const uid = requireAuth(request);
   if (isGuest(request)) throw new HttpsError("permission-denied", "Inicia sesión con Google para solicitar un plan familiar.");
