@@ -27,7 +27,7 @@ function send(res: ServerResponse, status: number, body: unknown) {
 // Freno contra ráfagas: si una misma IP manda demasiadas solicitudes en un minuto (en esta instancia), se frena un momento.
 const FLOOD_LIMIT = 600; const FLOOD_SITE_LIMIT = 30;
 /** Páginas que preguntan desde su servidor: toda su gente comparte unas pocas conexiones. Su cupo diario sigue valiendo. */
-const SERVER_SITES: Record<string, number> = { "https://yaquedo-app.vercel.app": 240 };
+const SERVER_SITES: Record<string, number> = { "https://yaquedo-app.vercel.app": 240, "https://liceo-sarapiqui-oficial.vercel.app": 240 };
 const flood = new Map<string, { at: number; n: number }>();
 function tooMany(key: string, limit: number): boolean {
   const now = Date.now(); const e = flood.get(key);

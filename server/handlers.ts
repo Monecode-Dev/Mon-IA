@@ -49,7 +49,7 @@ import { directionNote, hasOwnStyle, pickLook, rememberLook, videoLength, type V
 import { mentionedHandles, mergeLearns, parseCoopPlan, routeModel, usableLearns, type MonLearn } from "./monlearns.js";
 import { DESCRIBE_PHOTOS, MAX_STUDIO_IMAGES, VOICE_SYSTEM, cleanFileText, cleanStudioImages, parseVoiceScript, refsPrompt, type VoiceKind, type VoiceLine } from "./studioRefs.js";
 import { DEVICE_MAX_GOAL, DEVICE_MAX_SENSORS, DEVICE_MAX_TEXT, MAX_DEVICES_PER_USER, cleanDeviceText, devicePrompt, deviceUserMessage, isDeviceBoard, isDeviceKey, nextDeviceMemory, normalizeDeviceCap, normalizeDeviceName, normalizeReplyLength, parseActionSpec, parseDeviceReply } from "./deviceai.js";
-import { JOB_MAX_CALLS, JOB_TOKENS, JOB_TOKENS_SMALL, effectiveCap, shareable, shareText, siteJobId, siteQuota, siteArea, siteUsageOf, visitorId, type SiteArea, type SiteQuota, type SiteUsages, MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
+import { JOB_MAX_CALLS, JOB_TOKENS, JOB_TOKENS_SMALL, effectiveCap, cleanInstructions, siteBrandPrompt, shareable, shareText, siteJobId, siteQuota, siteArea, siteUsageOf, visitorId, type SiteArea, type SiteQuota, type SiteUsages, MAX_SITES_PER_USER, SITE_PER_VISITOR, SITE_TOOL_LABEL, SiteInputError, cleanTools, isSiteTool, normalizeDomain, normalizeSiteCap, originMatches, parseSiteMessages, siteDisplay, siteSystemPrompt, type SiteTool, AGENT_PER_MESSAGE, agentAllowed, cleanAgentContext, siteAgentPrompt } from "./siteai.js";
 import { COSTLY, FEATURE_IDS, FEATURE_LABEL, canUse, featureMessage, normalizeFeatures, type FeatureId, type FeaturesConfig } from "./features.js";
 import { MEMORY_MAX_ITEMS, applyMemoryTags, cleanMemText, memoryAllowed, memoryContext, newMemId, normalizeMemory, stripMemoryTags, type MemoryChanges, type MemoryState } from "./memory.js";
 import { FLOW_MAX_AI_STEPS, aiSteps, flowOrder, graphContext, normalizeFlows, normalizeGraph, pickGraphNodes, stepInput, stepSystem, type Flow, type Graph } from "./graphflow.js";
@@ -4537,14 +4537,14 @@ async function refundQuota(siteId: string, visitor: string, ip: string, job: str
 }
 const MANY = "Hoy mucha gente usó Mon IA aquí y se acabaron los mensajes de todos.";
 
-async function reserveSiteAi(siteId: string, ip: string, cap: number, nowMs: number): Promise<"ok" | "cap" | "visitor"> {
+async function reserveSiteAi(siteId: string, ip: string, cap: number, nowMs: number, perVisitor = SITE_PER_VISITOR): Promise<"ok" | "cap" | "visitor"> {
   const day = dayKey(nowMs);
   const aRef = db.doc(`siteAiUsage/${siteId}_d${day}`);
   const vRef = db.doc(`siteAiUsage/${siteId}_v${ipHash(ip || "?")}_d${day}`);
   return db.runTransaction(async tx => {
     const [a, v] = await Promise.all([tx.get(aRef), tx.get(vRef)]);
     if (Number(a.data()?.calls ?? 0) >= cap) return "cap" as const;
-    if (Number(v.data()?.calls ?? 0) >= SITE_PER_VISITOR) return "visitor" as const;
+    if (Number(v.data()?.calls ?? 0) >= perVisitor) return "visitor" as const;
     tx.set(aRef, { siteId, day, calls: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(vRef, { siteId, day, calls: FieldValue.increment(1) }, { merge: true });
     return "ok" as const;
@@ -4577,11 +4577,14 @@ export const siteAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 60 }, async
   const ip = request.ip ?? "";
   const quota = tool === "pics" ? null : siteQuota(site.data.domain);
   if (quota) return siteReply({ site, quota, tool, agent, access, ip, nowMs, data: request.data ?? {} });
-  const slot = await reserveSiteAi(site.id, ip, normalizeSiteCap(site.data.dailyCap, access.limits.messagesPerDay), nowMs);
+  // Una página con cupo de imágenes las cuenta aparte: no le quitan mensajes ni se topan por conexión.
+  const picsQuota = tool === "pics" ? siteQuota(site.data.domain)?.pics ?? 0 : 0;
+  const slotId = picsQuota ? `${site.id}_pics` : site.id;
+  const slot = await reserveSiteAi(slotId, ip, picsQuota || normalizeSiteCap(site.data.dailyCap, access.limits.messagesPerDay), nowMs, picsQuota || SITE_PER_VISITOR);
   if (slot !== "ok") throw new HttpsError("resource-exhausted", slot === "cap"
     ? "El asistente de esta página ya respondió todo lo de hoy. Vuelve mañana."
     : "Ya usaste todas tus respuestas de hoy en esta página. Vuelve mañana.", { kind: "site_limit" });
-  const refundSlot = () => refundSiteAi(site.id, ip, nowMs).catch(() => undefined);
+  const refundSlot = () => refundSiteAi(slotId, ip, nowMs).catch(() => undefined);
 
   if (tool === "pics") {
     if (!cfg.images.enabled) { await refundSlot(); throw new HttpsError("failed-precondition", SITE_BUSY, { kind: "feature_off" }); }
@@ -4659,15 +4662,16 @@ async function siteReply(o: { site: { id: string; data: FirebaseFirestore.Docume
   const planModels = modelsForPlan(access.plan).filter(m => isAppAiModel(m, modelsForPlan(access.plan)));
   const model = (tool === "code" ? planModels.find(m => /code/i.test(m)) : undefined) ?? (planModels.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : planModels[0] ?? DEFAULT_MODEL);
   const name = String(site.data.name ?? ""), domain = String(site.data.domain ?? "");
+  const own = quota.brand && !agent ? cleanInstructions(o.data.instructions) : "";
   const run = (maxTokens: number, wait = true) => runRoutes({
     model, maxTokens, whole: !!job, fallbackModels: planModels, temperature: tool === "code" ? CODE_TEMPERATURE : CHAT_TEMPERATURE,
-    messages: [{ role: "system", content: agent ? siteAgentPrompt(name, domain, cleanAgentContext(o.data.context)) : siteSystemPrompt(tool, name, domain) }, ...messages],
+    messages: [{ role: "system", content: agent ? siteAgentPrompt(name, domain, cleanAgentContext(o.data.context)) : own ? siteBrandPrompt(quota.brand!, name, domain, own) : siteSystemPrompt(tool, name, domain) }, ...messages],
     // Con aviso: si todos están llenos solo por este minuto, el mensaje espera en la fila en vez de fallar.
     ...(wait ? { onStatus: () => undefined } : {})
   });
   const kindOf = (e: unknown) => (e instanceof HttpsError ? (e.details as { kind?: string } | undefined)?.kind : undefined);
   try {
-    const r = await run(agent || job ? JOB_TOKENS : tool === "code" ? 3000 : 1200, !job)
+    const r = await run(agent || job ? JOB_TOKENS : tool === "code" || own ? 3000 : 1200, !job)
       .catch(e => { if (job && !(e instanceof PartialAnswer) && kindOf(e) === "providers") return run(JOB_TOKENS_SMALL); throw e; });
     if (savedRef && shareable(r.answer, r.cut === true)) await savedRef.set({ siteId: site.id, text: r.answer, updatedAt: FieldValue.serverTimestamp() }).catch(err => console.warn("No se guardó la explicación", (err as Error).message));
     return { text: r.answer, ...(r.cut ? { cut: true } : {}), ...usageOut(slot.usage, area) };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_CONTEXT_MAX, agentAllowed, cleanAgentContext, effectiveCap, siteJobId, parseSiteMessages, siteAgentPrompt, siteArea, siteQuota, siteUsageOf, visitorId } from "./siteai.js";
+import { AGENT_CONTEXT_MAX, agentAllowed, cleanAgentContext, effectiveCap, siteJobId, parseSiteMessages, siteAgentPrompt, cleanInstructions, siteBrandPrompt, SITE_INSTRUCTIONS_MAX, siteArea, siteQuota, siteUsageOf, visitorId } from "./siteai.js";
 
 describe("Mon Agente", () => {
   it("solo se permite con Mon Code activado", () => {
@@ -51,5 +51,21 @@ describe("cupo propio de Codyslearn", () => {
   it("códigos de persona y de encargo", () => {
     expect(visitorId("a".repeat(22))).toHaveLength(22); expect(visitorId("corto")).toBe(""); expect(visitorId("../../users/x-aaaaaaaa")).toBe("");
     expect(siteJobId("abc123def456")).toBe("abc123def456"); expect(siteJobId("a.b.c.d.e.f")).toBe(""); expect(siteJobId("__proto__")).toBe("");
+  });
+});
+
+describe("Liceo Sarapiquí", () => {
+  const d = "liceo-sarapiqui-oficial.vercel.app";
+  it("tiene 100 mensajes al día aunque su clave dijera 45, y las imágenes van aparte", () => {
+    const q = siteQuota(d)!;
+    expect(effectiveCap(q, 45, false, 45)).toBe(100);
+    expect(siteUsageOf(q, 100, { lab: 0, learn: 99, network: 99, site: 99 }, 9).learn.left).toBe(1);
+    expect(siteUsageOf(q, 100, { lab: 0, learn: 100, network: 100, site: 100 }, 9).learn.left).toBe(0);
+    expect(q.pics).toBe(100); expect(siteQuota("codyslearn.vercel.app")!.pics).toBeUndefined(); expect(siteQuota("codyslearn.vercel.app")!.brand).toBeUndefined();
+  });
+  it("se presenta como Escolar IA y no como Mon IA", () => {
+    const p = siteBrandPrompt("Escolar IA", "Liceo", d, "Ayuda con las tareas.");
+    expect(p).toContain("Eres Escolar IA"); expect(p).toContain("Ayuda con las tareas."); expect(p).not.toContain("Mon IA");
+    expect(cleanInstructions("a\u0000b")).toBe("a b"); expect(cleanInstructions(3)).toBe(""); expect(cleanInstructions("x".repeat(90000))).toHaveLength(SITE_INSTRUCTIONS_MAX);
   });
 });
