@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppWindow, Check, Cpu, Download, ExternalLink, HardDrive, Loader2, MonitorDown, Smartphone } from "lucide-react";
 import { useInstall } from "../lib/installPrompt";
-import { ANDROID_DIVE_DOWNLOAD, ANDROID_MON_DOWNLOAD, MONLOCAL_DOWNLOAD, isAndroid, isWindows } from "../lib/downloads";
+import { ANDROID_DIVE_DOWNLOAD, ANDROID_MON_DOWNLOAD, MONLOCAL_DOWNLOAD, androidMonReady, isAndroid, isWindows } from "../lib/downloads";
 import { checkMonLocal } from "../lib/monLocal";
 import { detectEngines } from "../lib/localEngines";
 import { installOllama } from "../lib/installs";
@@ -20,7 +20,7 @@ export default function InstallCenter({ app = true, onOpenTab }: { app?: boolean
   const inst = useInstall();
   const [have, setHave] = useState<string[]>([]); const [sup, setSup] = useState<PhoneSupport | null>(null);
   const [mon, setMon] = useState(false); const [ollama, setOllama] = useState(false);
-  const [waiting, setWaiting] = useState(false);
+  const [waiting, setWaiting] = useState(false); const [monApk, setMonApk] = useState(false);
   const [busy, setBusy] = useState(""); const [note, setNote] = useState(""); const [msg, setMsg] = useState("");
   const abort = useRef<AbortController | null>(null);
   const desktop = !phone();
@@ -32,6 +32,7 @@ export default function InstallCenter({ app = true, onOpenTab }: { app?: boolean
     setMon(!!m?.ok); setOllama(m?.engine === "Ollama" || e.some(x => x.id === "ollama" && x.ok)); if (m?.ok) setWaiting(false);
   }, [desktop]);
   useEffect(() => { void refresh(); void phoneSupport().then(setSup).catch(() => undefined); return () => abort.current?.abort(); }, [refresh]);
+  useEffect(() => { if (isAndroid()) void androidMonReady().then(setMonApk); }, []);
   // Mientras instalas MonLocal, se revisa solo si ya abrió.
   useEffect(() => { if (!waiting) return; const t = setInterval(() => void refresh(), 4000); return () => clearInterval(t); }, [waiting, refresh]);
 
@@ -60,7 +61,7 @@ export default function InstallCenter({ app = true, onOpenTab }: { app?: boolean
     {desktop && <Row icon={<Cpu size={18}/>} title="Ollama" ok={ollama} desc="Motor gratis para modelos grandes en tu computadora">
       {busy === "ollama" ? wait : mon ? <button className="secondary small" disabled={!!busy} onClick={() => void engine()}><Download size={13}/> Instalar</button>
         : <a className="btn secondary small" href="https://ollama.com/download" target="_blank" rel="noopener noreferrer"><ExternalLink size={13}/> Descargar</a>}</Row>}
-    {isAndroid() && <Row icon={<Smartphone size={18}/>} title="Mon IA asistente" desc="Responde a «Hey Mon» desde cualquier app y controla el teléfono y tu tele Samsung"><a className="btn secondary small" href={ANDROID_MON_DOWNLOAD}><Download size={13}/> Instalar</a></Row>}
+    {monApk && <Row icon={<Smartphone size={18}/>} title="Mon IA asistente" desc="Responde a «Hey Mon» desde cualquier app y controla el teléfono y tu tele Samsung"><a className="btn secondary small" href={ANDROID_MON_DOWNLOAD}><Download size={13}/> Instalar</a></Row>}
     {isAndroid() && <Row icon={<Smartphone size={18}/>} title="Mon Dive para Android" desc="Mon IA ve tu pantalla y te guía"><a className="btn secondary small" href={ANDROID_DIVE_DOWNLOAD}><Download size={13}/> Instalar</a></Row>}
     {desktop && onOpenTab && <Row icon={<Cpu size={18}/>} title="Herramientas de Arduino" desc="Para programar tu placa por USB"><button className="secondary small" onClick={() => onOpenTab("arduino")}>Abrir</button></Row>}
   </ul>{msg && <p className="tiny" role="status">{msg}</p>}</div>;
