@@ -1,0 +1,4 @@
+<resources>
+    <style name="Mon" parent="android:Theme.Material.NoActionBar"><item name="android:windowBackground">#060A18</item><item name="android:statusBarColor">#060A18</item><item name="android:navigationBarColor">#060A18</item><item name="android:colorAccent">#7CC4FF</item></style>
+    <style name="Mon.Clear" parent="android:Theme.Translucent.NoTitleBar"/>
+</resources>

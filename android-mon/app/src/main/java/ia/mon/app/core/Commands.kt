@@ -66,7 +66,7 @@ object Commands {
         t = t.split(" ").let { w -> (listOf(INFINITIVE[w[0]] ?: w[0]) + w.drop(1)).joinToString(" ") }
         if (Regex("^(?:para|callate|silencio|cancela|cancelar|detente|olvidalo|nada|ya no|adios|chao)$").matches(t) && !(tvRecent && t == "silencio")) return Command.Stop
         // Dos órdenes en una («abre YouTube y busca gatos») las resuelve la IA paso a paso.
-        if (Regex(" (?:y|e) (?:luego |despues )?(?:busca|pon|abre|escribe|manda|envia|toca|dile|reproduce|sube|baja|apaga|enciende|llama)\\b").containsMatchIn(t)) return null
+        if (Regex(" (?:y|e) (?:luego |despues )?(?:busca|pon|abre|escribe|manda|envia|toca|dile|reproduce|sube|baja|apaga|enciende|llama|entra|ve|dime|cierra|quita|activa|desactiva|cambia|borra|mira|lee|dale|sigue|crea|comparte|responde|contesta)(?:le|lo|la|me)?\\b").containsMatchIn(t)) return null
         val tv = TV.containsMatchIn(t)
         if (tv) { val r = t.replace(TV, " ").replace(Regex("\\s+"), " ").trim(); return tv(r, true) }
         if (tvRecent) tv(t, false)?.let { return it }
@@ -134,7 +134,7 @@ object Commands {
     }
 
     private fun alarm(t: String): Command? {
-        val m = Regex("^(?:pon |crea |programa )?(?:una |la )?(?:alarma|despertador|despiertame)(?: para)?(?: a)?(?: las?)? (.+)$").find(t) ?: return null
+        val m = Regex("^(?:(?:pon|con|por|sono|crea|programa) )?(?:una? |la )?(?:alarma|despertador|despiertame)(?: para)?(?: a)?(?: las?)? (.+)$").find(t) ?: return null
         val x = Regex("^($NUM)(?::(\\d{2})| y (media|cuarto|$NUM)| menos (cuarto|$NUM)| ($NUM))?(?: en punto)?(?: (?:de|en|por) la (mañana|tarde|noche)| (am|pm|a m|p m))?$").find(m.groupValues[1]) ?: return null
         val g = x.groupValues; var h = number(g[1]) ?: return null; var min = 0
         when { g[2].isNotEmpty() -> min = g[2].toInt(); g[3] == "media" -> min = 30; g[3] == "cuarto" -> min = 15; g[3].isNotEmpty() -> min = number(g[3]) ?: return null; g[5].isNotEmpty() -> min = number(g[5]) ?: return null }

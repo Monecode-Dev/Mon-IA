@@ -45,8 +45,8 @@ class SamsungTvTest {
     }
     @Test fun `avisa si en la tele no dieron permiso`() { allow = false; start(); val c = tv(); val e = assertThrows(TvException::class.java) { c.connect(c.info("127.0.0.1")!!) }; assertTrue(e.message!!.contains("no dio permiso")); assertFalse(e.offline) }
     @Test fun `otra maquina no puede hacerse pasar por la tele`() {
-        start(); val c = tv(); val paired = c.connect(c.info("127.0.0.1")!!); c.close(); wss.shutdown(); secure()
-        val e = assertThrows(TvException::class.java) { SamsungTv(rest.port, wss.port, 1, 1500, 1500).key(paired, "KEY_MUTE") }; assertTrue(e.message!!, e.message!!.contains("identificación")); assertTrue(paths.count { it.startsWith("WS") } == 1)
+        start(); val c = tv(); val paired = c.connect(c.info("127.0.0.1")!!); c.close(); val before = wss; secure()
+        val e = assertThrows(TvException::class.java) { SamsungTv(rest.port, wss.port, 1, 1500, 1500).key(paired, "KEY_MUTE") }; assertTrue(e.message!!, e.message!!.contains("identificación")); assertTrue(paths.count { it.startsWith("WS") } == 1); runCatching { before.shutdown() }
     }
     @Test fun `abre apps y avisa si no esta instalada`() { start(); val c = tv(); val t = c.info("127.0.0.1")!!; c.launch(t, "youtube"); assertTrue(paths.last().startsWith("POST /api/v2/applications/111299001912")); assertTrue(assertThrows(TvException::class.java) { c.launch(t, "netflix") }.message!!.contains("no está instalada")) }
     @Test fun `apagar una tele apagada no la enciende`() { power = "standby"; start(); val c = tv(); val t = c.connect(c.info("127.0.0.1")!!); c.off(t); Thread.sleep(200); assertTrue(got.isEmpty()); c.on(t); wait(1); assertEquals("KEY_POWER", got.single().getJSONObject("params").getString("DataOfCmd")); c.close() }

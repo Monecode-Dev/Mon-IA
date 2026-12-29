@@ -1,8 +1,8 @@
-name: Apps descargables (MonLocal y Mon Dive Android)
+name: Apps descargables (MonLocal, Mon Dive y Mon IA para Android)
 
 on:
   push:
-    paths: ["monlocal/**", "android-dive/**", ".github/workflows/apps.yml"]
+    paths: ["monlocal/**", "android-dive/**", "android-mon/**", ".github/workflows/apps.yml"]
   workflow_dispatch:
 
 permissions:
@@ -43,10 +43,36 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: mon-dive-android, path: Mon-Dive-Android.apk, retention-days: 30 }
 
+  mon-android:
+    name: Mon IA asistente para Android (APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+      - name: Pruebas
+        run: gradle -p android-mon testDebugUnitTest --no-daemon
+      # La firma es privada: esta app controla el teléfono. Sin los secretos MON_KEYSTORE_B64 y MON_KEYSTORE_PASSWORD solo se prueba.
+      - name: Construir y firmar el APK
+        env:
+          B64: "${{ secrets.MON_KEYSTORE_B64 }}"
+          MON_KEYSTORE_PASSWORD: "${{ secrets.MON_KEYSTORE_PASSWORD }}"
+        run: |
+          if [ -z "$B64" ]; then echo "::notice::Falta la firma: no se publica el APK de Mon IA."; exit 0; fi
+          printf '%s' "$B64" | base64 -d > "$RUNNER_TEMP/mon.jks"
+          MON_KEYSTORE="$RUNNER_TEMP/mon.jks" gradle -p android-mon assembleRelease --no-daemon
+          rm "$RUNNER_TEMP/mon.jks"
+          cp android-mon/app/build/outputs/apk/release/app-release.apk Mon-IA-Android.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: mon-android, path: Mon-IA-Android.apk, retention-days: 30, if-no-files-found: ignore }
+
   release:
     name: Publicar las descargas
     if: github.ref == 'refs/heads/main'
-    needs: [monlocal-windows, mon-dive-android]
+    needs: [monlocal-windows, mon-dive-android, mon-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,3 +86,4 @@ jobs:
           cp out/mon-dive-android/Mon-Dive-Android.apk Mon-Dive-Android.apk
           gh release view descargas -R "$REPO" >/dev/null 2>&1 || gh release create descargas -R "$REPO" --title "Descargas de Mon IA" --notes "MonLocal para Windows (Mon Dive con control del equipo, terminal y modelos locales) y Mon Dive para Android (compartir la pantalla en vivo)." --latest=false
           gh release upload descargas MonLocal-Setup.exe Mon-Dive-Android.apk -R "$REPO" --clobber
+          if [ -f out/mon-android/Mon-IA-Android.apk ]; then cp out/mon-android/Mon-IA-Android.apk . && gh release upload descargas Mon-IA-Android.apk -R "$REPO" --clobber; fi

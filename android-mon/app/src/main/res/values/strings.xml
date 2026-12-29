@@ -1,0 +1,4 @@
+<resources>
+    <string name="hands_short">Mon toca y escribe por ti cuando se lo pides</string>
+    <string name="hands">Permite que Mon IA vea los botones y textos de la pantalla, los toque y escriba, solo cuando le pides algo con tu voz. Mientras hace una tarea, el texto de la pantalla se envía a Mon IA para decidir el siguiente paso; las contraseñas nunca. Antes de enviar, llamar, comprar o borrar te pide un «sí».</string>
+</resources>

@@ -46,7 +46,7 @@ class CoreTest {
     }
     @Test fun `alarmas`() {
         assertEquals(Command.Alarm(7, 30), said("pon una alarma a las siete y media")); assertEquals(Command.Alarm(18, 0), said("pon una alarma a las 6 de la tarde")); assertEquals(Command.Alarm(6, 45), said("despiértame a las siete menos cuarto"))
-        assertEquals(Command.Alarm(5, 20), said("pon alarma para las 5:20 de la mañana")); assertEquals(Command.Alarm(0, 0), said("pon una alarma a las doce de la noche")); assertNull(said("pon una alarma a las 27"))
+        assertEquals(Command.Alarm(5, 20), said("pon alarma para las 5:20 de la mañana")); assertEquals(Command.Alarm(0, 0), said("pon una alarma a las doce de la noche")); assertNull(said("pon una alarma a las 27")); assertNull(said("quita la alarma de las siete")); assertEquals(Command.Alarm(7, 0), said("con una alarma a las siete"))
     }
     @Test fun `lo que lleva dos pasos o conversa va a la IA`() { for (t in listOf("abre youtube y busca gatos", "¿quién es Kunan?", "cuéntame un chiste", "manda un mensaje a Ana que diga hola", "", "¿qué hago si se apaga la tele?")) assertNull(t, said(t)) }
     @Test fun `solo un si claro es permiso`() {

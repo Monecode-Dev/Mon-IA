@@ -25,16 +25,17 @@ object WakePhrase {
         if (a in HELLO && b == "mon") return if (c == "ia" || c == "ía") 3 else if (c == "i" && w.getOrNull(i + 3) == "a") 4 else 2
         if (a == "hey" && b == "mona") return 2
         if (a == "mon" && (b == "ia" || b == "ía")) return 2
-        if (a == "mon" && b == "i" && (c == "a" || c == "ya")) return 3
+        if (a == "mon" && b == "i" && c == "a") return 3
         return 0
     }
     /** La llamada solo vale al empezar a hablar: al principio de lo que se oye o tras una pausa. */
-    fun find(all: List<Word>): Wake? {
+    fun find(all: List<Word>, fresh: Boolean = true): Wake? {
         val texts = all.map { it.text }
         for (i in all.indices) {
             val n = lengthAt(texts, i); if (n == 0) continue
             val before = all.getOrNull(i - 1)
             if (before != null && before.text != "[unk]" && all[i].start - before.end < 0.3) continue
+            if (before == null && !fresh && all[i].start < 0.3) continue // el audio venía cortado de una frase más larga
             val last = all[i + n - 1]
             return Wake(last.end, i + n < all.size)
         }

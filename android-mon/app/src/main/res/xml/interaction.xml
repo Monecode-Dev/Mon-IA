@@ -1,0 +1,3 @@
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="ia.mon.app.MonSessionService" android:recognitionService="ia.mon.app.MonRecognitionService"
+    android:settingsActivity="ia.mon.app.MainActivity" android:supportsAssist="true" android:supportsLaunchVoiceAssistFromKeyguard="true"/>
