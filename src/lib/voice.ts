@@ -2,6 +2,7 @@
 // escritos). Si el servidor no tiene transcripción (sin clave de Groq, modo local o error), usa el reconocimiento de
 // voz del navegador (Chrome, Edge, Safari).
 import { call } from "./api";
+import { VoiceMeter } from "./voiceMeter";
 
 type SR = { lang: string; continuous: boolean; interimResults: boolean; start(): void; stop(): void; abort(): void;
   onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
@@ -52,11 +53,11 @@ async function recordAndTranscribe(h: DictationHandlers, opts: DictationOptions)
   const parts: Blob[] = []; let cancelled = false; let finished = false;
   // Nivel del micrófono para la animación.
   const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  const ctx = Ctx ? new Ctx() : null; let raf = 0;
+  const ctx = Ctx ? new Ctx() : null; let raf = 0; const meter = new VoiceMeter(); const began = performance.now();
   if (ctx) {
     const an = ctx.createAnalyser(); an.fftSize = 256; ctx.createMediaStreamSource(stream).connect(an);
     const buf = new Uint8Array(an.frequencyBinCount);
-    const tick = () => { an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128)); h.onLevel?.(Math.min(1, peak / 64)); raf = requestAnimationFrame(tick); };
+    const tick = () => { an.getByteTimeDomainData(buf); let peak = 0; let sum = 0; for (const v of buf) { peak = Math.max(peak, Math.abs(v - 128)); sum += (v - 128) ** 2; } meter.add(Math.sqrt(sum / buf.length) / 128, performance.now()); h.onLevel?.(Math.min(1, peak / 64)); raf = requestAnimationFrame(tick); };
     tick();
   }
   // Modo rápido: el navegador escribe en vivo mientras se graba (sirve de texto inmediato y de respaldo).
@@ -79,6 +80,8 @@ async function recordAndTranscribe(h: DictationHandlers, opts: DictationOptions)
     try { live?.stop(); } catch { /* ya cerrado */ }
     cleanup(); if (finished) return; finished = true;
     if (cancelled || !parts.length) { h.onEnd(); return; }
+    // Solo hubo silencio: no se transcribe (el modelo inventaría palabras) ni gasta un dictado.
+    if (!liveText && meter.spoke(performance.now() - began) === false) { h.onError("No se oyó nada. Prueba otra vez hablando más cerca."); h.onEnd(); return; }
     h.onTranscribing?.();
     try {
       const blob = new Blob(parts, { type: rec.mimeType || mime || "audio/webm" });

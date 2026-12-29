@@ -20,6 +20,12 @@ describe("transcribe", () => {
     expect(String(sent!.get("prompt"))).toContain("Pingüi");
     expect((sent!.get("file") as File).name).toBe("dictado.webm");
   });
+  it("en silencio no inventa nombres del Clan", async () => {
+    let sent: FormData | null = null;
+    vi.stubGlobal("fetch", vi.fn(async (_: string, init: RequestInit) => { sent = init.body as FormData; return new Response(JSON.stringify({ text: " Clan Pez, Kunan, ehgs", segments: [{ text: " Clan Pez, Kunan, ehgs", no_speech_prob: 0.72, avg_logprob: -1.1, compression_ratio: 0.8 }] }), { status: 200 }); }));
+    expect(await h.transcribe(user({ audio: AUDIO, lang: "es" }, "voz4"))).toEqual({ text: "" });
+    expect(sent!.get("response_format")).toBe("verbose_json");
+  });
   it("rechaza audio no válido, sin sesión y el límite diario de invitados", async () => {
     await expect(h.transcribe(user({ audio: "data:text/html;base64,PGI+" }))).rejects.toThrow(/Audio no válido/);
     await expect(h.transcribe(user({ audio: `data:audio/webm;base64,${"A".repeat(h.MAX_AUDIO_CHARS)}` }))).rejects.toThrow(/Audio no válido/);

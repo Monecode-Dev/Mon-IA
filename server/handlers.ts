@@ -12,6 +12,7 @@ import {
   type ProviderConfig, type QuotaLimits, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
+import { realSpeech, type SttSegment } from "./phantom.js";
 import { LINKS_PER_DAY, LINK_MS, isLinkValue, linkId, linkUsable } from "./phoneLink.js";
 import { LocalCounter, LocalPauses, isTooLarge, routeKey } from "./routeMemory.js";
 import { HISTORY_CHARS, HISTORY_MESSAGES, fitHistory, slimMessages, type HistoryItem } from "./history.js";
@@ -3908,7 +3909,8 @@ export const transcribe = onCall(async request => {
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(audio.body)], { type: audio.type }), `dictado.${audio.ext}`);
   form.append("model", "whisper-large-v3-turbo");
-  form.append("response_format", "json");
+  form.append("response_format", "verbose_json"); // trae qué tan seguro está el modelo de que alguien habló
+  form.append("temperature", "0");
   form.append("prompt", STT_HINT);
   if (lang) form.append("language", lang);
   const groq = PROVIDER_DEFS.find(p => p.id === "groq")!;
@@ -3919,8 +3921,8 @@ export const transcribe = onCall(async request => {
     const detail = (await res.text().catch(() => "")).slice(0, 200);
     throw new HttpsError(res.status === 429 ? "resource-exhausted" : "unavailable", res.status === 429 ? "El servicio de voz está saturado; prueba en un minuto." : "La transcripción por voz falló. Inténtalo de nuevo.");
   }
-  const text = String(((await res.json()) as { text?: unknown }).text ?? "").trim().slice(0, 20_000);
-  return { text };
+  const out = (await res.json()) as { text?: unknown; segments?: unknown };
+  return { text: realSpeech(String(out.text ?? ""), Array.isArray(out.segments) ? out.segments as SttSegment[] : undefined, STT_HINT).slice(0, 20_000) };
 });
 
 // ───────────────────────── Audio a partir de texto (archivos MP3 que la IA entrega) ─────────────────────────
