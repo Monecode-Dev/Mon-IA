@@ -5,27 +5,41 @@ import org.json.JSONObject
 
 /** Una palabra reconocida, con el momento en que empieza y termina (segundos). */
 data class Word(val text: String, val start: Double, val end: Double)
-/** La llamada encontrada: dónde termina y si después se dijo algo más («Hey Mon, apaga la tele»). */
-data class Wake(val end: Double, val more: Boolean)
+/** La llamada encontrada: dónde termina, si después se dijo algo más («Hey Mon, apaga la tele») y si llamaron a Jarvis. En «Mon, bloquea…» el verbo ya viene entendido. */
+data class Wake(val end: Double, val more: Boolean, val jarvis: Boolean = false, val verb: String = "")
 
-/** «Hey Mon» y «Mon IA». El reconocedor solo puede oír estas frases y unas palabras parecidas, que evitan que «montaña» o «ramón» lo despierten. */
+/** «Hey Mon», «Mon IA», «Jarvis» y «Mon» seguido de una orden. El reconocedor solo puede oír estas frases y unas palabras parecidas, que evitan que «montaña» o «ramón» lo despierten. */
 object WakePhrase {
-    val PHRASES = listOf("hey mon", "ey mon", "oye mon", "ok mon", "hola mon", "mon ia", "mon i a", "mon ía")
-    private val DECOYS = ("montaña monte monitor montón ramón mónica moneda monedas mono mona limón jamón jabón salmón camión demonio armonía ceremonia amoniaco montar montamos mucho mundo millón corazón razón común sermón mamá amor man no me mi muy más hay hoy ahí ay ya yo tú que qué de la el los las un una unos en y a es está son por para con se te lo le al del si sí como cómo pero hermano harina bonito tres dos uno tele casa oye hey hola bueno mira ven vamos tengo tiene esto eso ese esa monja mover moto modo momento mañana").split(" ")
+    private val HELLO = setOf("hey", "ey", "oye", "ok", "hola")
+    /** «Mon activo», «Mon apaga la tele»: el nombre a secas solo vale si le sigue una de estas. Las cortas («pon», «sube») se confunden: «ramón, pon la mesa». */
+    private val ORDERS = setOf("activo", "pasivo", "bloquea", "apaga", "enciende", "prende", "abre", "busca", "escucha")
+    val PHRASES = HELLO.map { "$it mon" } + listOf("mon modo activo", "mon modo pasivo", "mon ia", "mon i a", "mon ía", "jarvis") + HELLO.map { "$it jarvis" } + ORDERS.map { "mon $it" }
+    private val DECOYS = ("montaña monte monitor montón ramón mónica moneda monedas mono mona limón jamón jabón salmón camión demonio armonía ceremonia amoniaco montar montamos mucho mundo millón corazón razón común sermón mamá amor man no me mi muy más hay hoy ahí ay ya yo tú que qué de la el los las un una unos en y a es está son por para con se te lo le al del si sí como cómo pero hermano harina bonito tres dos uno tele casa oye hey hola bueno mira ven vamos tengo tiene esto eso ese esa monja mover moto modo momento mañana simón pon sube baja llama dime modo basta suave cuidado " +
+        "jarabe javier jardín servicio travis elvis harvey carlos martes vis bis volumen teléfono luz " + ORDERS.joinToString(" ")).split(" ").distinct()
     val GRAMMAR: String = JSONArray(PHRASES + DECOYS + "[unk]").toString()
 
     fun words(resultJson: String): List<Word> {
         val a = runCatching { JSONObject(resultJson).optJSONArray("result") }.getOrNull() ?: return emptyList()
         return (0 until a.length()).map { i -> a.getJSONObject(i).let { Word(it.getString("word"), it.getDouble("start"), it.getDouble("end")) } }
     }
-    private val HELLO = setOf("hey", "ey", "oye", "ok", "hola")
     /** Cuántas palabras ocupa la llamada si empieza en i (0 = no es). */
-    private fun lengthAt(w: List<String>, i: Int): Int {
+    private fun lengthAt(w: List<String>, i: Int): Int = maxOf(standard(w, i), mine.maxOfOrNull { m -> if (m.size == 1) (if (w.size == 1 && w[i] == m[0]) 1 else 0) else if (w.subList(i, minOf(w.size, i + m.size)) == m) m.size else 0 } ?: 0)
+    /** Cómo le suena «Hey Mon» dicho por esta persona. Se aprende en la app con unas repeticiones. Una sola palabra solo vale si se dijo sin nada más. */
+    @Volatile var mine: Set<List<String>> = emptySet()
+    /** De varias repeticiones saca las formas que el oído todavía no aceptaba. */
+    fun learn(takes: List<List<String>>): Set<List<String>> = takes.map { t -> t.filter { it != "[unk]" } }.filter { it.size in 1..3 && standard(it, 0) == 0 && it.any(SOUNDS::contains) }
+        .groupingBy { it }.eachCount().filter { (w, n) -> n >= 2 || (w.size > 1 && "mon" in w) }.keys
+    fun known(take: List<String>): Boolean { val w = take.filter { it != "[unk]" }; return w.indices.any { standard(w, it) > 0 } }
+    private val SOUNDS = setOf("mon", "mona", "monte", "montón", "simón", "ramón", "limón", "salmón", "jamón", "mono", "común", "amor")
+    private fun standard(w: List<String>, i: Int): Int {
         val a = w.getOrNull(i); val b = w.getOrNull(i + 1); val c = w.getOrNull(i + 2)
+        if (a == "jarvis") return 1
+        if (a in HELLO && b == "jarvis") return 2
         if (a in HELLO && b == "mon") return if (c == "ia" || c == "ía") 3 else if (c == "i" && w.getOrNull(i + 3) == "a") 4 else 2
         if (a == "hey" && b == "mona") return 2
         if (a == "mon" && (b == "ia" || b == "ía")) return 2
         if (a == "mon" && b == "i" && c == "a") return 3
+        if (a == "mon" && (b in ORDERS || (b == "modo" && (c == "activo" || c == "pasivo")))) return 1
         return 0
     }
     /** La llamada solo vale al empezar a hablar: al principio de lo que se oye o tras una pausa. */
@@ -34,16 +48,23 @@ object WakePhrase {
         for (i in all.indices) {
             val n = lengthAt(texts, i); if (n == 0) continue
             val before = all.getOrNull(i - 1)
-            if (before != null && before.text != "[unk]" && all[i].start - before.end < 0.3) continue
+            if (before != null && before.text != "[unk]" && all[i].start - before.end < 0.2) continue
             if (before == null && !fresh && all[i].start < 0.3) continue // el audio venía cortado de una frase más larga
-            val last = all[i + n - 1]
-            return Wake(last.end, i + n < all.size)
+            val verb = all.getOrNull(i + n)?.takeIf { n == 1 && texts[i] == "mon" }; val m = if (verb == null) n else n + 1; val last = all[i + m - 1]
+            return Wake(last.end, i + m < all.size, "jarvis" in texts.subList(i, i + n), verb?.text.orEmpty())
         }
         return null
     }
-    fun inPartial(text: String): Boolean { val w = text.split(" "); return w.indices.any { lengthAt(w, it) > 0 } }
-    /** Quita la llamada de un texto dictado: «hey mon apaga la tele» → «apaga la tele». */
-    fun strip(text: String): String = text.trim().replace(Regex("^(?:(?:hey|ey|oye|ok|okay|hola)[\\s,]+)?(?:mon|moon|mom)(?:[\\s,]+(?:ia|i\\.?a\\.?|ía|i a))?(?=[\\s,.!?]|$)[\\s,.!?]*", RegexOption.IGNORE_CASE), "").trim()
+    /** Lo que se va oyendo: null si aún no está la llamada; si está, cuántas palabras vienen después. */
+    fun inPartial(text: String): Int? { val w = text.split(" ").filter { it.isNotEmpty() }; for (i in w.indices) { val n = lengthAt(w, i); if (n > 0) return w.size - i - n }; return null }
+
+    private const val JARVIS = "(?:jarvis|yarvis|jarbis|yarbis|harvis|jervis|yervis|garvis|charvis|jarvís|járvis)"
+    private val NAME = Regex("^(?:(?:hey|ey|oye|ok|okay|hola)[\\s,]+)?$JARVIS(?=[\\s,.!?]|$)[\\s,.!?]*", RegexOption.IGNORE_CASE)
+    private val CALL = Regex("^(?:(?:(?:hey|ey|jey|hei|ei|he|hay|ay|oye|ok|okay|hola)[\\s,]+)?(?:mon|món|moon|mom)|(?:hey|ey|jey)[\\s,]+(?:man|mona|mont)|(?:si|sí|hey|ey|hei|ei|ai|hai|jai|jei|jey|rei|rai|ray)m[oó]nd?)(?:[\\s,]+(?:ia|i\\.?a\\.?|ía|i a))?(?=[\\s,.!?]|$)[\\s,.!?]*", RegexOption.IGNORE_CASE)
+    /** A quién llaman al empezar: true a Jarvis, false a Mon, null a nadie. «Simón» también limpia el texto, pero no cambia de personaje: podría ser un nombre. */
+    fun who(text: String): Boolean? = if (NAME.containsMatchIn(text.trim())) true else if (CALL.containsMatchIn(text.trim()) && !text.trim().startsWith("sim", true)) false else null
+    /** Quita la llamada de un texto dictado: «hey mon apaga la tele» → «apaga la tele». El dictado escribe «Hey Mon» como «Simón», «Raymond» o «hey man». */
+    fun strip(text: String): String = text.trim().replace(NAME, "").replace(CALL, "").trim()
 }
 
 /** Separa la voz del ruido de fondo, para no gastar batería escuchando silencio. */
@@ -54,7 +75,7 @@ class Loudness {
         if (n <= 0) return false
         var sum = 0.0; for (i in 0 until n) sum += pcm[i].toDouble() * pcm[i]
         val rms = Math.sqrt(sum / n)
-        floor = (if (rms < floor) floor * 0.7 + rms * 0.3 else floor * 0.995 + rms * 0.005).coerceIn(30.0, 1500.0)
-        return rms > maxOf(floor * 1.8, 90.0)
+        floor = (if (rms < floor) floor * 0.7 + rms * 0.3 else floor * 0.995 + rms * 0.005).coerceIn(15.0, 1500.0)
+        return rms > maxOf(floor * 1.6, 45.0)
     }
 }

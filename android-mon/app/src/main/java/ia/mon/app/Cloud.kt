@@ -19,7 +19,7 @@ data class Msg(val role: String, val content: String)
 object Cloud {
     const val WEB = "https://mon-ia-system.vercel.app"
     private const val KEY = "AIzaSyDL1Gg_QX-QcVRdrrA7c4z-K6zYcCgxodc" // clave pública de Firebase, la misma que recibe cualquier navegador
-    private const val MODEL = "Mon-5.5"
+    private const val FAST = "Mon-5.3-flash"; private const val MODEL = "Mon-5.5" // el rápido contesta; si falla o la tarea se alarga, el general
     private val http = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).build()
     private val json = "application/json".toMediaType()
     private var idToken = ""; private var expires = 0L
@@ -46,7 +46,13 @@ object Cloud {
     }
     /** Solo en pruebas: respuestas preparadas en vez de la IA. */
     var script: ArrayDeque<String>? = null
-    fun ask(system: String, messages: List<Msg>): String = script?.let { android.util.Log.i("MonPrueba", messages.last().content); it.removeFirst() } ?: fn("appAI", JSONObject().put("model", MODEL).put("appName", "Mon asistente").put("system", system).put("maxTokens", 500)
+    fun ask(system: String, messages: List<Msg>, fast: Boolean = true): String {
+        if (!fast || script != null) return ask(MODEL, system, messages)
+        val t = System.currentTimeMillis(); return try { ask(FAST, system, messages) } catch (e: CloudException) { if (!linked || System.currentTimeMillis() - t > 20_000) throw e; ask(MODEL, system, messages) }
+    }
+    /** Deja la sesión lista mientras la persona todavía habla. */
+    fun warm() { if (linked) runCatching { token() } }
+    private fun ask(model: String, system: String, messages: List<Msg>): String = script?.let { android.util.Log.i("MonPrueba", messages.last().content); it.removeFirst() } ?: fn("appAI", JSONObject().put("model", model).put("appName", "Mon asistente").put("system", system).put("maxTokens", 500)
         .put("messages", JSONArray(messages.takeLast(30).dropWhile { it.role != "user" }.map { JSONObject().put("role", it.role).put("content", it.content) })), token()).getString("text")
 
     private fun fn(name: String, data: JSONObject, token: String?): JSONObject {

@@ -114,14 +114,16 @@ object Speech {
             var rest = s
             while (rest.length > max) { val cut = rest.lastIndexOf(", ", max).takeIf { it > 50 }?.plus(1) ?: rest.lastIndexOf(' ', max).takeIf { it > 40 } ?: max; out.add(rest.substring(0, cut).trim()); rest = rest.substring(cut).trim() }
             if (rest.none { it.isLetterOrDigit() }) continue
-            if (out.isNotEmpty() && out.last().length + rest.length < 100) out[out.size - 1] = out.last() + " " + rest else out.add(rest)
+            if (out.isNotEmpty() && !(out.size == 1 && out[0].length > 12) && out.last().length + rest.length < 100) out[out.size - 1] = out.last() + " " + rest else out.add(rest)
         }
+        // La primera parte sale sola y corta: así empieza a hablar antes.
+        out.firstOrNull()?.takeIf { it.length > 70 }?.let { f -> val cut = Regex("[,;:] ").findAll(f).map { it.range.first + 1 }.firstOrNull { it in 20..90 }; if (cut != null) { out[0] = f.substring(0, cut); out.add(1, f.substring(cut).trim()) } }
         return out
     }
 }
 
-/** Los personajes de Codyslearn: tono de su voz original y ajustes de su voz humana (los mismos de la web). */
+/** Los personajes de Codyslearn, más Jarvis: tono de su voz original y ajustes de su voz humana (los mismos de la web). */
 enum class Mascot(val title: String, val desc: String, val pitch: Float, val tone: Float, val pace: Float, val life: Float) {
     CODY("Cody", "Curioso y paciente", 1.3f, 1.05f, 0.96f, 0.7f), PHONY("Phony", "Acelerado y fiestero", 1.6f, 1.16f, 0.9f, 0.8f), TABSY("Tabsy", "Tranquila y clara", 1.15f, 1f, 1f, 0.667f),
-    CALC("Calc", "Seria y grave", 0.8f, 0.9f, 1.02f, 0.55f), ARDUY("Arduy", "Inventora y muy aguda", 1.75f, 1.12f, 0.94f, 0.75f), SISTEMA("Voz del teléfono", "La voz normal en español", 1f, 1f, 1f, 0.667f)
+    JARVIS("Jarvis", "Sereno y elegante", 0.72f, 0.86f, 0.98f, 0.5f), CALC("Calc", "Seria y grave", 0.8f, 0.9f, 1.02f, 0.55f), ARDUY("Arduy", "Inventora y muy aguda", 1.75f, 1.12f, 0.94f, 0.75f), SISTEMA("Voz del teléfono", "La voz normal en español", 1f, 1f, 1f, 0.667f)
 }

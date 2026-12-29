@@ -76,21 +76,22 @@ object Speaker {
     }
 
     /** Habla y espera a terminar. Si se cancela la corrutina, se calla. */
-    suspend fun say(text: String, who: Mascot = Prefs.voice, human: Boolean = Prefs.human) {
+    suspend fun say(text: String, who: Mascot = if (Prefs.jarvis) Mascot.JARVIS else Prefs.voice, human: Boolean = Prefs.human) {
         val clean = Speech.clean(text); if (clean.none { it.isLetterOrDigit() }) return
         val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build(); audio.requestAudioFocus(focus)
         try {
             var said = 0; val parts = Speech.phrases(clean)
-            if (human && who != Mascot.SISTEMA && HumanVoice.ready) try { person(parts, who) { said = it }; return } catch (e: CancellationException) { throw e } catch (e: Throwable) { android.util.Log.w("Mon", "voz humana", e) }
+            if (human && who != Mascot.SISTEMA && HumanVoice.ready && System.currentTimeMillis() > slowUntil) try { person(parts, who) { said = it }; return } catch (e: CancellationException) { throw e } catch (e: Throwable) { android.util.Log.w("Mon", "voz humana", e) }
             if (prepare()) for (p in parts.drop(said)) device(p, who)
         } finally { audio.abandonAudioFocusRequest(focus) }
     }
+    @Volatile private var slowUntil = 0L
     private val maker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    fun warm() { if (Prefs.human && HumanVoice.ready) maker.launch { runCatching { HumanVoice.load() } } }
+    fun warm() { maker.launch { runCatching { prepare() } }; if (Prefs.human && HumanVoice.ready) maker.launch { runCatching { HumanVoice.load() } } }
     /** Cada frase se prepara mientras suena la anterior. Si el teléfono es muy lento, sigue la voz original en vez de quedarse callado. */
     private suspend fun person(parts: List<String>, who: Mascot, done: (Int) -> Unit) {
         val made = parts.mapIndexed { i, p -> maker.async(start = if (i == 0) CoroutineStart.DEFAULT else CoroutineStart.LAZY) { HumanVoice.say(p, who) } }
-        try { for (i in made.indices) { val pcm = withTimeoutOrNull(8000) { made[i].await() } ?: throw IllegalStateException("voz humana muy lenta"); made.getOrNull(i + 1)?.start(); play(pcm, (HumanVoice.RATE * who.tone).toInt()); done(i + 1) } } finally { made.forEach { it.cancel() } }
+        try { for (i in made.indices) { val pcm = withTimeoutOrNull(4500) { made[i].await() } ?: run { slowUntil = System.currentTimeMillis() + 10 * 60_000; throw IllegalStateException("voz humana muy lenta") }; made.getOrNull(i + 1)?.start(); play(pcm, (HumanVoice.RATE * who.tone).toInt()); done(i + 1) } } finally { made.forEach { it.cancel() } }
     }
     private suspend fun play(pcm: FloatArray, rate: Int) = withContext(Dispatchers.IO) {
         val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()

@@ -34,7 +34,7 @@ class HandsService : AccessibilityService() {
     }
     private fun add(items: ArrayList<Item>, n: AccessibilityNodeInfo, label: String) {
         val id = items.size + 1; val cls = n.className?.toString().orEmpty(); val kind = when { n.isEditable -> "campo"; n.isCheckable -> if (n.isChecked) "casilla marcada" else "casilla"; cls.contains("Button") -> "botón"; else -> "elemento" }
-        items.add(Item(id, label, kind, n.isEditable, true, n.isPassword)); nodes[id] = n to label
+        items.add(Item(id, label, kind, n.isEditable, true, n.isPassword, if (n.isEditable) (n.hintText?.toString().orEmpty() + " " + n.viewIdResourceName?.substringAfterLast('/').orEmpty()).trim() else "")); nodes[id] = n to label
     }
     private fun insideAction(n: AccessibilityNodeInfo): Boolean { var p = n.parent; var k = 0; while (p != null && k++ < 6) { if (p.isClickable && p.childCount < 12 && !p.isScrollable) return true; p = p.parent }; return false }
     private fun own(n: AccessibilityNodeInfo) = if (n.isPassword) "" else (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() } ?: n.hintText?.toString()).orEmpty()
@@ -49,15 +49,21 @@ class HandsService : AccessibilityService() {
     /** El elemento sigue siendo el mismo que la persona aprobó: si la pantalla cambió, no se toca nada. */
     private fun same(id: Int): AccessibilityNodeInfo? { val (n, was) = nodes[id] ?: return null; return n.takeIf { it.refresh() && it.isVisibleToUser && root()?.packageName == it.packageName && label(it) == was } }
     @Synchronized fun tap(id: Int): Boolean { var n: AccessibilityNodeInfo? = same(id) ?: return false; while (n != null) { if (n.isClickable || n.isCheckable) return n.performAction(AccessibilityNodeInfo.ACTION_CLICK); n = n.parent }; return false }
-    @Synchronized fun type(id: Int, text: String): Boolean { val n = same(id) ?: return false; if (!n.isEditable || n.isPassword) return false; n.performAction(AccessibilityNodeInfo.ACTION_FOCUS); return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }) }
+    @Synchronized fun type(id: Int, text: String): Boolean { val n = same(id) ?: return false; if (!n.isEditable || n.isPassword) return false; n.performAction(AccessibilityNodeInfo.ACTION_FOCUS); return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }).also { if (it) nodes[id] = n to text } }
+    /** Toca en cualquier ventana, también las del sistema, lo que se llame así. Solo se usa para el menú de apagado, después de un «sí». */
+    fun press(name: Regex): Boolean = windows.any { w -> fun dig(n: AccessibilityNodeInfo, d: Int): Boolean { if (d > 30) return false; if (name.matches(own(n).trim())) { var p: AccessibilityNodeInfo? = n; while (p != null) { if (p.isClickable) return p.performAction(AccessibilityNodeInfo.ACTION_CLICK); p = p.parent } }; for (i in 0 until n.childCount) if (n.getChild(i)?.let { dig(it, d + 1) } == true) return true; return false }; w.root?.let { dig(it, 0) } == true }
+    /** Buscar o intro del teclado. Existe desde Android 11. */
+    @Synchronized fun enter(id: Int): Boolean { val n = same(id) ?: return false; return n.isEditable && android.os.Build.VERSION.SDK_INT >= 30 && n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
     fun scroll(down: Boolean): Boolean {
         val all = ArrayList<AccessibilityNodeInfo>(); fun find(n: AccessibilityNodeInfo, d: Int) { if (d > 40) return; if (n.isScrollable && n.isVisibleToUser) all.add(n); for (i in 0 until n.childCount) n.getChild(i)?.let { find(it, d + 1) } }
         root()?.let { find(it, 0) }; val r = Rect(); return all.sortedByDescending { it.getBoundsInScreen(r); r.height().toLong() * r.width() }.any { it.performAction(if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) }
     }
+    @Volatile var working = false; private set
     /** Mientras Mon usa el teléfono se ve este aviso; tocarlo lo detiene. */
-    fun showPill(on: Boolean) = mainExecutor.execute {
+    fun showPill(on: Boolean) { working = on; pillNow(on) }
+    private fun pillNow(on: Boolean) = mainExecutor.execute {
         val wm = getSystemService(WindowManager::class.java); pill?.let { runCatching { wm.removeView(it) } }; pill = null; if (!on) return@execute
-        val d = resources.displayMetrics.density; val v = TextView(this).apply { text = "Mon está usando el teléfono · Parar"; setTextColor(0xFF060A18.toInt()); textSize = 14f; setPadding((18 * d).toInt(), (11 * d).toInt(), (18 * d).toInt(), (11 * d).toInt()); background = Ui.round(0xFF7CC4FF.toInt(), 24 * d); setOnClickListener { Assistant.stop() } }
+        val d = resources.displayMetrics.density; val v = TextView(this).apply { text = (if (Prefs.jarvis) "Jarvis" else "Mon") + " está usando el teléfono · Parar"; setTextColor(Ui.BG); textSize = 14f; setPadding((18 * d).toInt(), (11 * d).toInt(), (18 * d).toInt(), (11 * d).toInt()); background = Ui.press(this@HandsService, Ui.ACCENT, 0); setOnClickListener { Assistant.stop() } }
         runCatching { wm.addView(v, WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (40 * d).toInt() }); pill = v }
     }
     companion object { @Volatile var me: HandsService? = null; private set }

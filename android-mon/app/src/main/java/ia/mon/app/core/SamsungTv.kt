@@ -27,10 +27,10 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
 enum class TvKind { TIZEN, OLD, UNSUPPORTED }
-data class Tv(val ip: String, val id: String, val name: String, val model: String = "", val mac: String = "", val kind: TvKind = TvKind.TIZEN, val tls: Boolean = true, val token: String = "", val cert: String = "") {
-    fun toJson(): String = JSONObject().put("ip", ip).put("id", id).put("name", name).put("model", model).put("mac", mac).put("kind", kind.name).put("tls", tls).put("token", token).put("cert", cert).toString()
+data class Tv(val ip: String, val id: String, val name: String, val model: String = "", val mac: String = "", val kind: TvKind = TvKind.TIZEN, val tls: Boolean = true, val token: String = "", val cert: String = "", val frame: Boolean = false) {
+    fun toJson(): String = JSONObject().put("ip", ip).put("id", id).put("name", name).put("model", model).put("mac", mac).put("kind", kind.name).put("tls", tls).put("token", token).put("cert", cert).put("frame", frame).toString()
     companion object {
-        fun fromJson(s: String?): Tv? = runCatching { JSONObject(s!!).let { Tv(it.getString("ip"), it.getString("id"), it.getString("name"), it.optString("model"), it.optString("mac"), TvKind.valueOf(it.getString("kind")), it.optBoolean("tls", true), it.optString("token"), it.optString("cert")) } }.getOrNull()
+        fun fromJson(s: String?): Tv? = runCatching { JSONObject(s!!).let { Tv(it.getString("ip"), it.getString("id"), it.getString("name"), it.optString("model"), it.optString("mac"), TvKind.valueOf(it.getString("kind")), it.optBoolean("tls", true), it.optString("token"), it.optString("cert"), it.optBoolean("frame")) } }.getOrNull()
     }
 }
 class TvException(message: String, val offline: Boolean = false) : Exception(message)
@@ -55,7 +55,7 @@ class SamsungTv(private val http: Int = 8001, private val secure: Int = 8002, pr
         if (!(d.optString("type") + d.optString("modelName") + o.optString("type") + d.optString("name")).contains("samsung", true)) return null
         val model = d.optString("model"); val year = model.substringBefore('_').toIntOrNull() ?: 16
         val name = d.optString("name").ifEmpty { o.optString("name") }.replace("&quot;", "\"").replace(Regex("^\\[TV]\\s*"), "").ifEmpty { "Tele Samsung" }
-        return Tv(ip, d.optString("id").ifEmpty { o.optString("id") }.ifEmpty { ip }, name.take(60), d.optString("modelName").take(40), d.optString("wifiMac"), if (year in 14..15) TvKind.UNSUPPORTED else TvKind.TIZEN, d.optString("TokenAuthSupport") == "true" || year >= 18)
+        return Tv(ip, d.optString("id").ifEmpty { o.optString("id") }.ifEmpty { ip }, name.take(60), d.optString("modelName").take(40), d.optString("wifiMac"), if (year in 14..15) TvKind.UNSUPPORTED else TvKind.TIZEN, d.optString("TokenAuthSupport") == "true" || year >= 18, frame = d.optString("FrameTVSupport") == "true")
     }
     fun isOn(tv: Tv): Boolean? {
         if (tv.kind == TvKind.OLD) return if (open(tv.ip, old, 800)) true else null
@@ -150,14 +150,19 @@ class SamsungTv(private val http: Int = 8001, private val secure: Int = 8002, pr
         throw if (offline) TvException("No encuentro la tele en el wifi. Revisa que esté encendida.", true) else TvException("Esa app no está instalada en la tele.")
     }
     /** Apaga sin volver a encenderla por error: la tecla de encendido cambia de un estado al otro. */
-    fun off(tv: Tv): Tv { if (isOn(tv) != true) return tv; return key(tv, if (tv.kind == TvKind.OLD) "KEY_POWEROFF" else "KEY_POWER") }
+    @Synchronized fun off(tv: Tv): Tv {
+        if (isOn(tv) != true) return tv
+        // Las «The Frame» con un toque pasan a mostrar cuadros: para apagarlas se mantiene pulsado.
+        if (tv.frame && tv.kind == TvKind.TIZEN) { val now = connect(tv); for (c in listOf("Press", "Release")) { send(JSONObject().put("Cmd", c).put("DataOfCmd", "KEY_POWER").put("Option", "false").put("TypeOfRemote", "SendRemoteKey")); if (c == "Press") Thread.sleep(3200) }; return now }
+        return key(tv, if (tv.kind == TvKind.OLD) "KEY_POWEROFF" else "KEY_POWER")
+    }
     /** Enciende. Devuelve la tele si ya responde o null si no despertó. */
-    fun on(tv: Tv, waitMs: Long = 12_000): Tv? {
-        when (isOn(tv)) { true -> return tv; false -> return runCatching { key(tv, "KEY_POWER") }.getOrNull(); null -> Unit }
+    fun on(tv: Tv, waitMs: Long = 15_000): Tv? {
+        when (isOn(tv)) { true -> return tv; false -> runCatching { return key(tv, "KEY_POWER") }; null -> Unit }
         val packet = magic(tv.mac) ?: return null; val end = System.currentTimeMillis() + waitMs
         close()
         while (System.currentTimeMillis() < end) {
-            runCatching { DatagramSocket().use { s -> s.broadcast = true; for (to in listOf("255.255.255.255", tv.ip.substringBeforeLast('.') + ".255", tv.ip)) runCatching { s.send(DatagramPacket(packet, packet.size, InetAddress.getByName(to), 9)) } } }
+            runCatching { DatagramSocket().use { s -> s.broadcast = true; for (to in listOf("255.255.255.255", tv.ip.substringBeforeLast('.') + ".255", tv.ip)) for (port in intArrayOf(9, 7)) runCatching { s.send(DatagramPacket(packet, packet.size, InetAddress.getByName(to), port)) } } }
             Thread.sleep(700)
             when (isOn(tv)) { true -> return tv; false -> return runCatching { key(tv, "KEY_POWER") }.getOrNull(); null -> Unit }
         }

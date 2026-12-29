@@ -28,10 +28,10 @@ class MonSessionService : VoiceInteractionSessionService() { override fun onNewS
 /** La tarjeta que aparece encima de cualquier app mientras hablas con Mon. */
 class MonSession(c: Context) : VoiceInteractionSession(c) {
     private var scope: CoroutineScope? = null
-    override fun onCreateContentView(): android.view.View = Ui.card(context) { Assistant.stop(); hide() }.also { card = it }
+    override fun onCreateContentView(): android.view.View = Ui.Card(context) { Assistant.stop(); hide() }.also { card = it }
     private var card: Ui.Card? = null
     override fun onShow(args: Bundle?, flags: Int) {
-        super.onShow(args, flags); MonInteractionService.session = this; scope?.cancel()
+        super.onShow(args, flags); MonInteractionService.session = this; scope?.cancel(); card?.enter()
         scope = CoroutineScope(Dispatchers.Main).also { s -> s.launch { Assistant.view.collect { card?.show(it) } } }
         if (args?.getBoolean("voz") != true) Assistant.open()
     }
@@ -43,7 +43,7 @@ class MonSession(c: Context) : VoiceInteractionSession(c) {
 class AssistActivity : Activity() {
     private val scope = MainScope()
     override fun onCreate(s: Bundle?) {
-        super.onCreate(s); val card = Ui.card(this) { Assistant.stop(); finish() }; setContentView(card); Assistant.open()
+        super.onCreate(s); val card = Ui.Card(this) { Assistant.stop(); finish() }; setContentView(card); card.enter(); Assistant.open()
         scope.launch { var began = false; Assistant.view.collect { card.show(it); if (it.mood != Mood.QUIET) began = true else if (began) finish() } }
     }
     override fun onDestroy() { scope.cancel(); super.onDestroy() }

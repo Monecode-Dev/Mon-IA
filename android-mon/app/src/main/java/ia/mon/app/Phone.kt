@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.Settings
 import android.view.KeyEvent
 import ia.mon.app.core.*
 import java.net.Inet4Address
@@ -33,6 +34,13 @@ object Phone {
         return if (go(pm.getLaunchIntentForPackage(pkg) ?: return null)) apps.first { it.second == pkg }.first else null
     }
     fun run(k: Command): String = when (k) {
+        is Command.Search -> { val q = Uri.encode(k.query); val (pkg, url) = when (k.app) { "youtube" -> "com.google.android.youtube" to "https://www.youtube.com/results?search_query=$q"; "spotify" -> "com.spotify.music" to "spotify:search:$q"; "maps" -> "com.google.android.apps.maps" to "geo:0,0?q=$q"; "play store" -> "com.android.vending" to "market://search?q=$q"; else -> null to "https://www.google.com/search?q=$q" }
+            val i = { Intent(Intent.ACTION_VIEW, Uri.parse(url)) }; if ((pkg != null && go(i().setPackage(pkg))) || go(i())) "Busco ${k.query}." else "No pude abrir ${k.app}." }
+        is Command.Go -> { val q = Uri.encode(k.place); if (go(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$q"))) || go(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q")))) "Te muestro cómo llegar a ${k.place}." else "No encontré una app de mapas." }
+        is Command.Panel -> { val (a, name) = when (k) { Command.Panel.WIFI -> Settings.ACTION_WIFI_SETTINGS to "el wifi"; Command.Panel.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS to "el bluetooth"; Command.Panel.SCREEN -> Settings.ACTION_DISPLAY_SETTINGS to "los ajustes de pantalla"; Command.Panel.SOUND -> Settings.ACTION_SOUND_SETTINGS to "los ajustes de sonido"; Command.Panel.BATTERY -> Intent.ACTION_POWER_USAGE_SUMMARY to "los ajustes de batería"; Command.Panel.ALL -> Settings.ACTION_SETTINGS to "los ajustes" }
+            if (go(Intent(a)) || go(Intent(Settings.ACTION_SETTINGS))) "Aquí tienes $name." else "No pude abrir los ajustes." }
+        is Command.Sum -> k.answer
+        Command.Ask.HELP -> Guide.SPOKEN
         is Command.OpenApp -> openApp(k.name)?.let { "Abro $it." } ?: "No encuentro la app ${k.name}."
         is Command.Alarm -> if (go(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, k.hour).putExtra(AlarmClock.EXTRA_MINUTES, k.minute).putExtra(AlarmClock.EXTRA_SKIP_UI, true))) "Listo, alarma a ${time(k.hour, k.minute)}." else "No encontré una app de reloj que ponga alarmas."
         is Command.Timer -> if (go(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, k.seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, true))) "Temporizador en marcha." else "No encontré una app de reloj con temporizador."
@@ -60,13 +68,21 @@ object Phone {
     fun call(number: String): Boolean = go(Intent(if (App.me.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
 }
 
+/** El emisor de infrarrojo de algunos teléfonos (Xiaomi, Huawei y otros). Hay que apuntarlo a la tele. */
+object Ir {
+    private val m by lazy { App.me.getSystemService(android.hardware.ConsumerIrManager::class.java) }
+    val has get() = runCatching { m?.hasIrEmitter() == true }.getOrDefault(false)
+    fun send(key: String, times: Int = 1): Boolean = Infrared.pattern(key)?.let { p -> runCatching { repeat(times.coerceIn(1, 30)) { m!!.transmit(Infrared.HZ, p); Thread.sleep(60) } }.isSuccess } ?: false
+    fun run(k: Command): String? { val ok = when (k) { is Command.TvPower -> send(if (k.on) "ON" else "OFF", 2); is Command.TvKey -> send(k.key, k.times); is Command.TvChannel -> k.number.all { val x = send("KEY_$it"); Thread.sleep(250); x } && send("KEY_ENTER"); else -> false }
+        return if (ok) "Le mandé la señal a la tele. Si no hizo caso, apunta el teléfono hacia ella." else null }
+}
 /** La tele guardada. Si cambió de dirección en el wifi, la busca de nuevo. */
 object TvLink {
     val tv = SamsungTv()
     fun myIp(): String? { val m = App.me.getSystemService(ConnectivityManager::class.java); return m.allNetworks.filter { m.getNetworkCapabilities(it)?.let { c -> c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) } == true }.firstNotNullOfOrNull { n -> m.getLinkProperties(n)?.linkAddresses?.map { it.address }?.filterIsInstance<Inet4Address>()?.firstOrNull()?.hostAddress } }
     fun run(k: Command): String {
-        val t = Prefs.tv ?: return "Todavía no conecto tu tele. Abre la app Mon IA y toca Buscar mi tele."
-        if (myIp() == null) return "Conecta el teléfono al mismo wifi que la tele."
+        val t = Prefs.tv ?: return (if (Ir.has) Ir.run(k) else null) ?: "Todavía no conecto tu tele. Abre la app Mon IA y toca Buscar mi tele."
+        if (myIp() == null) return (if (Ir.has) Ir.run(k) else null) ?: "Conecta el teléfono al mismo wifi que la tele."
         return try { again(t, k) { act(it, k) } } catch (e: TvException) { e.message!! }
     }
     private fun again(t: Tv, k: Command, f: (Tv) -> String): String = try { f(t) } catch (e: TvException) {
@@ -80,7 +96,7 @@ object TvLink {
         is Command.TvChannel -> { keep(tv.channel(t, k.number)); "Canal ${k.number}." }
         is Command.TvText -> { keep(tv.text(t, k.text)); "Listo." }
         is Command.TvApp -> { tv.launch(t, k.app); "Abro ${k.app} en la tele." }
-        is Command.TvPower -> if (!k.on) { if (tv.isOn(t) == true) { keep(tv.off(t)); "Apago la tele." } else "La tele ya está apagada." } else tv.on(t)?.let { keep(it); "Tele encendida." } ?: "No pude encenderla. Muchas teles Samsung solo se dejan encender por wifi si activas Encendido con el móvil en sus ajustes de red."
+        is Command.TvPower -> if (!k.on) { if (tv.isOn(t) == true) { keep(tv.off(t)); "Apago la tele." } else (if (Ir.has) Ir.run(k) else null) ?: "La tele ya está apagada." } else tv.on(t)?.let { keep(it); "Tele encendida." } ?: (if (Ir.has) Ir.run(k) else null) ?: "No respondió. Con la tele encendida, entra en sus ajustes: General, Red, Configuración avanzada, y activa Encender con el móvil. Si no sale esa opción, ese modelo no se deja encender por wifi."
         else -> ""
     }
     private fun keep(t: Tv) { if (t != Prefs.tv) Prefs.tv = t }

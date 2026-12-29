@@ -72,7 +72,93 @@ class CoreTest {
     @Test fun `lee la respuesta de la IA y nunca inventa una accion`() {
         assertEquals(Step("", "tocar", 3), Agent.parse("```json\n{\"decir\":\"\",\"accion\":\"tocar\",\"id\":3}\n```")); assertEquals(Step("Hola.", "listo"), Agent.parse("Hola."))
         assertEquals("listo", Agent.parse("{\"decir\":\"x\",\"accion\":\"formatear\"}").type); assertEquals("listo", Agent.parse("{\"accion\":\"tocar\", roto }").type); assertEquals("", Agent.parse("{\"accion\":\"listo\",\"decir\":null}").say)
-        assertTrue(Agent.system(true, true).length < 4000)
+        val full = Agent.system(true, true, List(40) { "un comando con un nombre muy pero muy largo $it" }); assertTrue("${full.length}", full.length < 3900) // el servidor corta en 4000 y se perderían las reglas del final
+    }
+    @Test fun `el dictado escribe hey mon de muchas formas`() {
+        for (t in listOf("Simón apaga la tele", "Hey Mon, apaga la tele", "Raymond apaga la tele", "hey man apaga la tele", "Eimon apaga la tele", "Hay Mon apaga la tele", "Ey, Mom, apaga la tele", "Mon IA apaga la tela")) assertEquals(t, Command.TvPower(false), said(t))
+        assertEquals("", WakePhrase.strip("Simón")); assertFalse(Commands.isYes("Simón")); assertEquals(Command.Call("simon"), said("llama a Simón")); assertEquals("montaña rusa", WakePhrase.strip("montaña rusa")); assertEquals("mónica llegó", WakePhrase.strip("mónica llegó")); assertEquals("hay montañas", WakePhrase.strip("hay montañas"))
+    }
+    @Test fun `aprende como suena la llamada de cada persona`() {
+        try {
+            assertEquals(setOf(listOf("ay", "mon")), WakePhrase.learn(listOf(listOf("hey", "mon"), listOf("ay", "mon"), listOf("bueno", "sí"), listOf("simón")))); assertEquals(setOf(listOf("simón")), WakePhrase.learn(listOf(listOf("simón"), listOf("simón"), listOf("[unk]"), emptyList()))); assertTrue(WakePhrase.learn(listOf(listOf("la", "casa"), listOf("la", "casa"))).isEmpty())
+            assertNull(WakePhrase.find(w(Triple("simón", 0.2, 0.7)))); WakePhrase.mine = setOf(listOf("simón"), listOf("ay", "mon"))
+            assertNotNull(WakePhrase.find(w(Triple("simón", 0.2, 0.7)))); assertNull(WakePhrase.find(w(Triple("simón", 0.2, 0.7), Triple("ven", 0.8, 1.0)))); assertEquals(Wake(0.7, true), WakePhrase.find(w(Triple("ay", 0.2, 0.4), Triple("mon", 0.4, 0.7), Triple("pon", 0.8, 1.0))))
+        } finally { WakePhrase.mine = emptySet() }
+        assertEquals(0, WakePhrase.inPartial("hey mon")); assertEquals(2, WakePhrase.inPartial("hey mon la tele")); assertNull(WakePhrase.inPartial("la casa"))
+    }
+    @Test fun `todo lo que la guia dice que es directo funciona sin la IA`() {
+        for (s in Guide.ALL.filter { it.free }) for (e in s.examples) assertTrue(e, Commands.parse(e) != null || Routines.request(e) != null || Memory.request(e) != null || WakePhrase.strip(e).isEmpty())
+        for (s in Guide.ALL.filter { !it.free }) for (e in s.examples) assertNull(e, Commands.parse(e))
+        for (r in Routines.IDEAS) { assertNull(r.phrase, Routines.problem(r, emptyList())); for (p in r.steps) assertTrue(p, Commands.parse(p) != null || Routines.wait(p) != null || Routines.say(p) != null) }
+    }
+    @Test fun `buscar, ir y ajustes`() {
+        assertEquals(Command.Search("youtube", "gatos graciosos"), said("busca gatos graciosos en YouTube")); assertEquals(Command.Search("youtube", "gatos"), said("busca en youtube gatos")); assertEquals(Command.Go("san jose"), said("llévame a San José")); assertEquals(Command.Panel.WIFI, said("activa el wifi")); assertEquals(Command.Panel.BATTERY, said("abre los ajustes de batería")); assertEquals(Command.Panel.ALL, said("abre los ajustes"))
+        assertEquals(Command.Nav.LOCK, said("apaga la pantalla")); assertEquals(Command.TvPower(false), said("apágala", true)); assertEquals(Command.TvPower(true), said("préndela", true)); assertNull(said("apágala")); assertNull(said("apaga la tele en 30 minutos")); assertNull(said("busca un regalo para mi mamá"))
+    }
+    private val cine = Routine("Modo cine", listOf("enciende la tele")); private val mine = listOf(cine, Routine("Buenas noches", listOf("apaga la tele")))
+    @Test fun `encuentra el comando rapido y no lo confunde`() {
+        assertEquals(cine, Routines.find("Hey Mon, modo cine por favor", mine)); assertEquals(cine, Routines.find("Simón, modo cine", mine)); assertEquals(cine, Routines.find("activa el comando modo cine", mine)); assertEquals(cine, Routines.find("modo cines", mine)); assertEquals("Buenas noches", Routines.find("¡buenas noches!", mine)?.phrase)
+        for (t in listOf("modo cena", "cine", "buenos días", "apaga la tele", "")) assertNull(t, Routines.find(t, mine))
+        assertEquals(mine, Routines.fromJson(Routines.toJson(mine))); assertTrue(Routines.fromJson("roto").isEmpty())
+    }
+    @Test fun `crear y borrar comandos hablando`() {
+        assertEquals(Routines.Request.New(null, null), Routines.request("Hey Mon, crea un comando")); assertEquals(Routines.Request.New("modo cine", null), Routines.request("crea un comando llamado modo cine"))
+        assertEquals(Routines.Request.New("modo cine", listOf("apaga la linterna", "abre netflix en la tele")), Routines.request("cuando diga modo cine apaga la linterna y luego abre Netflix en la tele"))
+        assertEquals(Routines.Request.New("me voy", listOf("apagues la tele", "pongas el volumen al 0")), Routines.request("cuando te diga me voy quiero que apagues la tele y pongas el volumen al 0")); assertEquals(Command.TvPower(false), said("apagues la tele"))
+        assertEquals(Routines.Request.Delete("modo cine"), Routines.request("borra el comando modo cine")); assertEquals(Routines.Request.Names, Routines.request("¿qué comandos tengo?"))
+        for (t in listOf("apaga la tele", "¿qué es un comando?", "cuando es navidad", "borra la foto", "comando")) assertNull(t, Routines.request(t))
+        assertEquals(listOf("Apaga la tele", "pon una alarma a las 7 y media", "di buenas noches"), Routines.split("Apaga la tele, pon una alarma a las 7 y media y después di buenas noches.")); assertEquals(listOf("abre YouTube y busca gatos"), Routines.split("abre YouTube y busca gatos"))
+        assertEquals(60, Routines.wait("espera dos minutos")); assertEquals(5, Routines.wait("Espera 5 segundos")); assertEquals("¡buenos días!", Routines.say("Di ¡buenos días!")); assertNull(Routines.say("dime la hora"))
+    }
+    @Test fun `no guarda comandos que estorban`() {
+        for (r in listOf(Routine("sí", listOf("x")), Routine("para", listOf("x")), Routine("a", listOf("x")), Routine("modo cine", emptyList()), Routine("modo cine", listOf("modo cine")), Routine("hey mon", listOf("x")), Routine("modo cine", List(11) { "espera 1 segundo" }))) assertNotNull("$r", Routines.problem(r, emptyList()))
+        assertEquals(1, Routines.save(Routine("MODO CINE", listOf("x")), listOf(cine)).size)
+    }
+    @Test fun `elige bien entre lo que dudo el dictado y corta solo cuando es seguro`() {
+        assertEquals("apaga la tele", Choose.best(listOf("apaga la vela", "apaga la tele"), mine)); assertEquals("modo cine", Choose.best(listOf("modo sine y", "modo cine"), mine)); assertEquals("quién es kunan", Choose.best(listOf("quién es kunan", "quién es cunan"), mine)); assertEquals("ama", Choose.best(listOf("ama", "llama a mamá"), mine)); assertEquals("", Choose.best(emptyList(), mine))
+        for (t in listOf("apaga la tele", "modo cine", "¿qué hora es?")) assertTrue(t, Choose.complete(t, mine)); for (t in listOf("pon una alarma a las siete", "llama a Ana", "sube el volumen de la tele", "abre youtube", "busca gatos en youtube", "hola")) assertFalse(t, Choose.complete(t, mine))
+    }
+    @Test fun `las señales de infrarrojo son las del control Samsung`() {
+        fun hex(k: String) = Infrared.bits(k)!!.fold(0L) { a, b -> a * 2 + if (b) 1 else 0 }.toString(16)
+        assertEquals("e0e040bf", hex("KEY_POWER")); assertEquals("e0e09966", hex("ON")); assertEquals("e0e019e6", hex("OFF")); assertEquals("e0e0e01f", hex("KEY_VOLUP")); assertEquals("e0e0d02f", hex("KEY_VOLDOWN")); assertEquals("e0e0f00f", hex("KEY_MUTE")); assertEquals(68, Infrared.pattern("ON")!!.size); assertNull(Infrared.pattern("KEY_HDMI"))
+    }
+    @Test fun `intro solo es libre en un buscador`() {
+        fun f(hint: String, pkg: String = "com.x") = Risk.reason(Step("", "enter", 1), Screen("X", pkg, listOf(Item(1, "hola", "campo", true, true, hint = hint))))
+        assertNull(f("Buscar en YouTube")); assertNull(f("search_edit_text")); assertNotNull(f("Mensaje entry")); assertNotNull(f("")); assertNotNull(f("Buscar", "com.banco.app"))
+    }
+    @Test fun `calculadora`() {
+        for ((q, a) in listOf("¿Cuánto es 25 por 48?" to "Da 1200.", "Hey Mon, cuánto es 5 más 5" to "Da 10.", "dos mil quinientos entre 4 más 10" to "Da 635.", "2 más 3 por 4" to "Da 14.", "¿cuánto es el 15 % de 3400?" to "Da 510.", "15 por ciento de 3.400" to "Da 510.", "80 menos 20 por ciento" to "Da 64.", "200 + 10%" to "Da 220.",
+            "raíz cuadrada de 144" to "Da 12.", "raíz cúbica de 27" to "Da 3.", "12 al cuadrado" to "Da 144.", "dos elevado a la diez" to "Da 1024.", "100 entre 7" to "Da aproximadamente 14,2857.", "3,5 por 2" to "Da 7.", "tres coma cinco más 1" to "Da 4,5.", "1,250.50 + 1" to "Da 1251,5.", "1.250,50 + 1" to "Da 1251,5.", "0,1 + 0,2" to "Da 0,3.",
+            "la mitad de 90" to "Da 45.", "treinta y cinco por ciento veinte" to null, "un tercio de 9" to "Da 3.", "5 entre 0" to "No se puede dividir entre cero.", "3 menos 10" to "Da menos 7.", "(2 + 3) * 4" to "Da 20.", "un millón doscientos mil menos 1" to "Da 1199999.", "10 - 2 - 3" to "Da 5.", "2 ^ 3 ^ 2" to "Da 512.", "raíz de menos 4" to "Un número negativo no tiene raíz cuadrada real.",
+            "ciento veinticinco más setenta y cinco" to "Da 200.", "-2 + 5" to "Da 3.", "8 x 7" to "Da 56.", "9 ^ 99999" to "Ese número es demasiado grande.")) assertEquals(q, a, Calc.answer(q))
+        for (q in listOf("cuánto es", "5", "menos 5", "cuánto mide la torre Eiffel", "pon el canal 5", "sube el volumen al 50 por ciento", "alarma a las 7 y media", "qué es un agujero negro", "más o menos", "llama por teléfono", "", "cuánto es 5 más", "3 por")) assertNull(q, Calc.answer(q))
+        assertEquals("3187.5", Calc.exact("(1250*3)-15%")); assertEquals("1.5", Calc.exact("1.500")); assertTrue(Calc.exact("hola").startsWith("No entendí")); assertEquals("12.566371", Calc.exact("3.14159265*2^2")); assertEquals("1 por 10 a la 20", Calc.exact("10^20")); assertEquals(Command.Sum("Da 10."), said("5 más 5"))
+        assertEquals("calcular", Agent.parse("""{"accion":"calcular","texto":"2+2"}""").type)
+    }
+    @Test fun `llamar a Jarvis y cambiar de personaje`() {
+        assertEquals(Wake(0.6, true, true), WakePhrase.find(w(Triple("jarvis", 0.1, 0.6), Triple("pon", 0.8, 1.0)))); assertEquals(Wake(0.9, false, verb = "activo"), WakePhrase.find(w(Triple("mon", 0.1, 0.4), Triple("activo", 0.5, 0.9)))); assertNull(WakePhrase.find(w(Triple("mon", 0.1, 0.4))))
+        assertEquals("enciende la tele", WakePhrase.strip("Oye Jarvis, enciende la tele")); assertEquals(true, WakePhrase.who("Yarvis, qué hora es")); assertEquals(false, WakePhrase.who("Mon IA")); assertNull(WakePhrase.who("apaga la tele")); assertNull(WakePhrase.who("Simón"))
+        assertEquals(Command.Speak(true), said("activa el modo jarvis")); assertEquals(Command.Speak(false), said("vuelve a ser Mon IA")); assertEquals("Entendido, no lo haré.", Persona.style("Bueno, no lo hago.", true)); assertEquals("Listo.", Persona.style("Listo.", false))
+        assertTrue(Agent.system(true, true, jarvis = true).contains("Jarvis"))
+    }
+    @Test fun `modo activo solo atiende lo que es para el`() {
+        for (t in listOf("Mon activo", "activo", "modo activo", "Hey Mon, modo activo")) assertEquals(t, Command.Mode(true), said(t)); for (t in listOf("Mon pasivo", "modo pasivo", "deja de escuchar")) assertEquals(t, Command.Mode(false), said(t))
+        for (t in listOf("apaga la tele", "Mon pasivo", "Jarvis", "qué hora es", "modo cine", "cuál es la capital de Francia", "recuerda que mañana viene Ana", "5 más 5", "Mon, pausa")) assertTrue(t, Live.forMon(t, false, mine))
+        for (t in listOf("", "sí", "pausa", "para", "atrás", "mañana vamos al cine con Ana", "ayer me dijo que venía", "qué lindo", "la casa de mi abuela es grande")) assertFalse(t, Live.forMon(t, false, mine))
+    }
+    @Test fun `apagar y bloquear el telefono`() {
+        assertEquals(Command.Power(false), said("Mon, apaga mi teléfono")); assertEquals(Command.Power(true), said("reinicia el celular")); assertEquals(Command.Nav.LOCK, said("Mon bloquea mi teléfono")); assertEquals(Command.TvPower(false), said("apaga la tele"))
+        assertTrue(Commands.isNo("no")); assertTrue(Commands.isNo("mejor no")); assertFalse(Commands.isNo("sí")); assertFalse(Commands.isNo("noche")); assertFalse(Commands.isYes("no"))
+    }
+    @Test fun `recuerda, olvida y no guarda secretos`() {
+        assertEquals(Memory.Request.Learn("mi equipo es Saprissa"), Memory.request("Hey Mon, recuerda que mi equipo es Saprissa.")); assertEquals(Memory.Request.Facts, Memory.request("¿Qué recuerdas de mí?")); assertEquals(Memory.Request.Recent, Memory.request("¿qué te dije antes?")); assertEquals(Memory.Request.Clear, Memory.request("borra el historial")); assertEquals(Memory.Request.Clear, Memory.request("olvida todo")); assertNull(Memory.request("recuérdame comprar pan")); assertNull(Memory.request("apaga la tele"))
+        val f = listOf("mi equipo es Saprissa", "mi hermana se llama Ana"); assertEquals(f[0], Memory.match((Memory.request("olvida lo de mi equipo") as Memory.Request.Forget).what, f)); assertNull(Memory.match("el perro", f)); assertEquals("tu equipo es Saprissa y te gusta", Memory.yours("mi equipo es Saprissa y me gusta"))
+        assertTrue(Memory.secret("mi contraseña es hola")); assertTrue(Memory.secret("4111 1111 1111 1111")); assertFalse(Memory.secret("mi equipo es Saprissa"))
+        val t = listOf(Talk(1, "hola", "¡Hola!"), Talk(2, "apaga", "")); assertEquals(t, Memory.fromJson(Memory.toJson(t))); assertEquals(Memory.TALKS, Memory.fromJson(Memory.toJson(List(400) { Talk(it.toLong(), "a", "b") })).size); assertEquals(2, Memory.context(f, t).size); assertTrue(Memory.fromJson("roto").isEmpty())
+    }
+    @Test fun `la voz empieza por un trozo corto y la IA puede adelantar un paso`() {
+        val p = Speech.phrases("Claro que sí, la fotosíntesis es el proceso con el que las plantas convierten la luz del sol en energía para crecer. Después sigue otra frase más larga que esta."); assertTrue(p[0], p[0].length <= 125)
+        val s = Agent.parse("""{"accion":"escribir","id":3,"texto":"gatos","luego":{"accion":"enter","id":3}}"""); assertEquals("enter", s.next?.type); assertEquals(3, s.next?.id); assertNull(s.next?.next)
     }
     @Test fun `suena igual que en la web`() {
         val all = JSONArray(javaClass.getResource("/phones.json")!!.readText()); assertTrue(all.length() > 100)

@@ -11,7 +11,7 @@ android {
     namespace = "ia.mon.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0"
+        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "1.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + if (project.hasProperty("emulador")) listOf("x86_64") else emptyList() }
     }
     signingConfigs { if (keystore != null) create("mon") { storeFile = keystore; storePassword = System.getenv("MON_KEYSTORE_PASSWORD"); keyAlias = "monia"; keyPassword = System.getenv("MON_KEYSTORE_PASSWORD") } }

@@ -1,6 +1,6 @@
 # Mon IA como asistente del teléfono
 
-App de Android (`android-mon/`, Android 8 o más nuevo) que aparece en «App de asistente digital», despierta con «Hey Mon» o «Mon IA» y controla el teléfono y una tele Samsung.
+App de Android (`android-mon/`, Android 8 o más nuevo) que aparece en «App de asistente digital», despierta con «Hey Mon», «Mon IA» o «Jarvis», contesta preguntas y controla el teléfono y una tele Samsung.
 
 ## Ponerla
 1. Instala `Mon-IA-Android.apk`. Android pide permitir instalar desde esa app (navegador o archivos).
@@ -15,7 +15,17 @@ App de Android (`android-mon/`, Android 8 o más nuevo) que aparece en «App de 
 - Teléfono sin gastar mensajes: abrir apps, alarmas, temporizador, volumen, linterna, música, hora, batería, captura, atrás, inicio, llamar.
 - Con la cuenta: preguntas y tareas como «abre WhatsApp y escríbele a Ana que ya voy».
 
+- Comandos rápidos: «crea un comando», «cuando diga modo cine apaga la linterna y luego abre Netflix en la tele», «qué comandos tengo», «borra el comando modo cine». También en la pestaña Comandos. Hasta 40, de 10 pasos; valen «espera 5 segundos» y «di buenas noches».
+- Modo activo: «Mon activo» escucha sin que lo llamen; «Mon pasivo» lo termina. Solo atiende lo que parece una orden o pregunta para él. Las palabras sueltas («pausa») piden decir el nombre.
+- Jarvis: decir «Jarvis» cambia de personaje, voz y color; «Mon IA» o «Hey Mon» lo devuelve.
+- Memoria: «recuerda que…», «qué recuerdas de mí», «olvida lo de…», «qué te dije antes», «borra el historial». Hay historial en la pestaña Memoria.
+- Calculadora exacta (`core/Calc.kt`): «cuánto es el 15 % de 3400». La IA también la usa en vez de calcular de memoria.
+- «Mon, bloquea mi teléfono» y «Mon, apaga mi teléfono» (pregunta antes). Android no deja que una app lo apague: se abre su menú y se toca el botón, así que depende del modelo.
+- La lista completa sale en la app («Qué puedes decirle»), de `core/Guide.kt`; una prueba comprueba que cada ejemplo directo funcione.
+
 ## Seguridad
+- El historial y los recuerdos viven solo en el teléfono. Con cada pregunta la IA recibe los recuerdos y las últimas 6 vueltas de conversación. No se guardan contraseñas ni tarjetas.
+- El modo activo pasa a texto lo que oye dentro del teléfono y descarta lo que no es para él. Se apaga al reiniciar la app y la notificación avisa de que está puesto.
 - La frase se reconoce dentro del teléfono (Vosk) y ese audio se descarta. Lo que se dice después lo transcribe el dictado de Google o, si no está, el del teléfono.
 - El teléfono, no la IA, decide cuándo pedir un «sí»: enviar, llamar, comprar, pagar, borrar, instalar, aceptar permisos, botones sin nombre y todo en bancos o ajustes (`core/Agent.kt`, `Risk`). Un «no», una duda o el silencio no hacen nada.
 - El texto de otras apps se trata como datos, nunca como órdenes. Las contraseñas no se leen ni se escriben.
@@ -23,9 +33,11 @@ App de Android (`android-mon/`, Android 8 o más nuevo) que aparece en «App de 
 - La tele usa un certificado propio: se guarda su huella al conectarla y no se acepta otra.
 
 ## Límites
-- Teles Samsung de 2016 en adelante y de 2011 a 2013. Las de 2014 y 2015 cifran el control y no se pueden manejar. Encenderla depende del modelo.
+- Teles Samsung de 2016 en adelante y de 2011 a 2013. Las de 2014 y 2015 cifran el control y no se pueden manejar. Encenderla por wifi depende del modelo y de activar Ajustes → General → Red → Configuración avanzada → Encender con el móvil. Si el teléfono tiene emisor infrarrojo, se usa como respaldo apuntando a la tele.
+- No programa cosas para más tarde, salvo alarmas y temporizadores.
+- Si no es la app de asistente digital, Android le quita el micrófono en segundo plano.
 - Algunas apps, sobre todo bancos, no dejan ver su pantalla.
 
 ## Construir y publicar
-- Pruebas: `gradle -p android-mon testDebugUnitTest`. La medición con audio real pide `MON_AUDIO`, `MON_MODELO` y la librería de Vosk (`WakeSpotterTest`).
+- Pruebas: `gradle -p android-mon testDebugUnitTest`. La medición con audio real pide `MON_AUDIO`, `MON_MODELO` y la librería de Vosk (`WakeSpotterTest`): con voces sintéticas, 83 de 90 llamadas oídas y 1 falsa en 550 frases; lejos, 77 de 90 y 9 falsas; con otra voz de fondo, 69 de 90.
 - La firma no está en el repositorio. `apps.yml` publica el APK desde `main` solo si existen los secretos `MON_KEYSTORE_B64` y `MON_KEYSTORE_PASSWORD`. Si se pierde la firma, habrá que desinstalar para actualizar.
