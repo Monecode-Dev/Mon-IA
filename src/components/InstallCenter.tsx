@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppWindow, Check, Cpu, Download, ExternalLink, HardDrive, Loader2, MonitorDown, Smartphone } from "lucide-react";
 import { useInstall } from "../lib/installPrompt";
-import { ANDROID_DIVE_DOWNLOAD, MONLOCAL_DOWNLOAD, isAndroid, isWindows } from "../lib/downloads";
+import { ANDROID_DIVE_DOWNLOAD, ANDROID_MON_DOWNLOAD, MONLOCAL_DOWNLOAD, isAndroid, isWindows } from "../lib/downloads";
 import { checkMonLocal } from "../lib/monLocal";
 import { detectEngines } from "../lib/localEngines";
 import { installOllama } from "../lib/installs";
@@ -60,6 +60,7 @@ export default function InstallCenter({ app = true, onOpenTab }: { app?: boolean
     {desktop && <Row icon={<Cpu size={18}/>} title="Ollama" ok={ollama} desc="Motor gratis para modelos grandes en tu computadora">
       {busy === "ollama" ? wait : mon ? <button className="secondary small" disabled={!!busy} onClick={() => void engine()}><Download size={13}/> Instalar</button>
         : <a className="btn secondary small" href="https://ollama.com/download" target="_blank" rel="noopener noreferrer"><ExternalLink size={13}/> Descargar</a>}</Row>}
+    {isAndroid() && <Row icon={<Smartphone size={18}/>} title="Mon IA asistente" desc="Responde a «Hey Mon» desde cualquier app y controla el teléfono y tu tele Samsung"><a className="btn secondary small" href={ANDROID_MON_DOWNLOAD}><Download size={13}/> Instalar</a></Row>}
     {isAndroid() && <Row icon={<Smartphone size={18}/>} title="Mon Dive para Android" desc="Mon IA ve tu pantalla y te guía"><a className="btn secondary small" href={ANDROID_DIVE_DOWNLOAD}><Download size={13}/> Instalar</a></Row>}
     {desktop && onOpenTab && <Row icon={<Cpu size={18}/>} title="Herramientas de Arduino" desc="Para programar tu placa por USB"><button className="secondary small" onClick={() => onOpenTab("arduino")}>Abrir</button></Row>}
   </ul>{msg && <p className="tiny" role="status">{msg}</p>}</div>;

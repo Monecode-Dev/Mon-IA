@@ -12,6 +12,7 @@ import {
   type ProviderConfig, type QuotaLimits, type Route, type Usage
 } from "./router.js";
 import { ProviderError, listModels, streamChat, type ChatMsg } from "./adapters.js";
+import { LINKS_PER_DAY, LINK_MS, isLinkValue, linkId, linkUsable } from "./phoneLink.js";
 import { LocalCounter, LocalPauses, isTooLarge, routeKey } from "./routeMemory.js";
 import { HISTORY_CHARS, HISTORY_MESSAGES, fitHistory, slimMessages, type HistoryItem } from "./history.js";
 import { allowedEndpoint, newVapidKeys, sendEmptyPush, validVapid, type VapidKeys } from "./push.js";
@@ -3998,6 +3999,34 @@ export const speak = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
     throw new HttpsError("unavailable", "No se pudo crear el audio ahora. Prueba otra vez en un momento.");
   }
   return out;
+});
+
+// ───────────────────────── Vincular la app de Android ─────────────────────────
+// Ver phoneLink.ts. phoneLinks y phoneLinkUsage solo los toca el servidor (las reglas niegan todo lo que no nombran).
+/** La persona, con su sesión en la web, acepta vincular la app que mandó este reto. */
+export const phoneLinkStart = onCall(async request => {
+  const uid = requireAuth(request);
+  if (isGuest(request)) throw new HttpsError("unauthenticated", "Inicia sesión con Google para vincular la app.", { kind: "login_required" });
+  const challenge = request.data?.challenge;
+  if (!isLinkValue(challenge)) throw new HttpsError("invalid-argument", "Ese enlace no es válido. Vuelve a la app Mon IA y toca «Vincular» otra vez.");
+  if ((await db.doc(`users/${uid}`).get()).data()?.suspended === true) throw new HttpsError("permission-denied", "Tu cuenta está suspendida.");
+  const nowMs = Date.now(); const code = randomBytes(32).toString("base64url"); const use = db.doc(`phoneLinkUsage/${uid}_d${dayKey(nowMs)}`);
+  const ok = await db.runTransaction(async tx => {
+    if (Number((await tx.get(use)).data()?.count ?? 0) >= LINKS_PER_DAY) return false;
+    tx.set(use, { uid, count: FieldValue.increment(1) }, { merge: true });
+    tx.set(db.doc(`phoneLinks/${linkId(code)}`), { uid, challenge, expiresAtMs: nowMs + LINK_MS }); return true;
+  });
+  if (!ok) throw new HttpsError("resource-exhausted", "Vinculaste la app muchas veces hoy. Prueba mañana.");
+  return { code };
+});
+/** La app cambia el código y su secreto por una sesión. El código se borra al usarlo, aunque el secreto no coincida. */
+export const phoneLinkFinish = onCall(async request => {
+  const { code, verifier } = request.data ?? {}; const bad = () => new HttpsError("permission-denied", "El vínculo venció o ya se usó. Vuelve a tocar «Vincular» en la app.");
+  if (!isLinkValue(code) || !isLinkValue(verifier)) throw bad();
+  const ref = db.doc(`phoneLinks/${linkId(code)}`);
+  const doc = await db.runTransaction(async tx => { const d = (await tx.get(ref)).data(); if (d) tx.delete(ref); return d; });
+  if (!linkUsable(doc, verifier, Date.now())) throw bad();
+  return { token: await adminAuth.createCustomToken(String(doc!.uid)) };
 });
 
 // ───────────────────────── Ayuda y soporte ─────────────────────────

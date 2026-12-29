@@ -53,6 +53,7 @@ const StoreView = lazy(() => import("./components/StoreView"));
 const PulseView = lazy(() => import("./components/Pulse"));
 const OpenLab = lazy(() => import("./components/OpenLab"));
 const MonGames = lazy(() => import("./components/MonGames"));
+const PhoneLink = lazy(() => import("./components/PhoneLink"));
 const VoiceMode = lazy(() => import("./components/VoiceMode"));
 const MonDiveView = lazy(() => import("./components/MonDiveView"));
 const MonStudy = lazy(() => import("./components/MonStudy"));
@@ -391,6 +392,9 @@ export default function App() {
     }
     if (sp.has("nuevo")) { chats.setActiveId(null); setTab("chat"); sp.delete("nuevo"); window.history.replaceState(null, "", `${window.location.pathname}${sp.size ? `?${sp}` : ""}`); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // La app de Android abre ?vincular=<reto>: se quita de la dirección y se pide permiso a la persona.
+  const [linkChallenge, setLinkChallenge] = useState(() => new URLSearchParams(window.location.search).get("vincular") ?? "");
+  useEffect(() => { const sp = new URLSearchParams(window.location.search); if (sp.has("vincular")) { sp.delete("vincular"); window.history.replaceState(null, "", `${window.location.pathname}${sp.size ? `?${sp}` : ""}`); } }, []);
   // Seguir en otro dispositivo: banner con lo que hacías en el otro, y QR para pasar esta conversación.
   const handoff = useHandoff(!!user && cloud, chats.activeId, activeChat?.title ?? "", !!activeChat?.temporary);
   const [handoffQr, setHandoffQr] = useState(false);
@@ -501,6 +505,7 @@ export default function App() {
     <MonBrowserWindow signedIn={!!actor && !guest} onLogin={loginOrDemo} onToChat={t => { setTab("chat"); setTimeout(() => window.dispatchEvent(new CustomEvent("mon-chat-prefill", { detail: t })), 60); }}/>
     {localSetup && <Suspense fallback={null}><LocalSetupDialog aiMode={aiMode} setAiMode={setAiMode} onClose={() => setLocalSetup(false)} onChat={() => { setLocalSetup(false); setTab("chat"); }} onOpenTab={t => { setLocalSetup(false); openTab(t); }}/></Suspense>}
     {secretBox && <Suspense fallback={null}><SecretVault intent={secretBox.intent} fromVoice={secretBox.fromVoice} signedIn={!!actor && !guest} onLogin={() => { setSecretBox(null); loginOrDemo(); }} onClose={() => setSecretBox(null)}/></Suspense>}
+    {linkChallenge && <Suspense fallback={null}><PhoneLink challenge={linkChallenge} account={guest ? "" : user?.email ?? user?.displayName ?? (user ? "tu cuenta" : "")} onLogin={() => void doLogin()} onClose={() => setLinkChallenge("")}/></Suspense>}
     {voiceOpen && <Suspense fallback={null}><VoiceMode onClose={() => setVoiceOpen(false)} send={async (t, img) => { if (await catchSecret(t, img, true)) { setVoiceOpen(false); return true; } return chats.send(t, false, img); }} messages={chats.messages} sending={chats.sending} streaming={chats.streaming} status={chats.status} onStop={chats.stop} signedIn={!!actor} onLogin={loginOrDemo} cloudAllowed={can("voiceCloud")}
       onCommand={c => voiceCmdRef.current(c)} startMini={voiceStart.mini} startCamera={voiceStart.camera}/></Suspense>}
     <ModsLayer uid={actor && !guest ? actor.uid : null}/>
