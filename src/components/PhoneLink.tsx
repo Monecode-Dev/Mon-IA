@@ -13,7 +13,7 @@ export default function PhoneLink({ challenge, account, onLogin, onClose }: { ch
       const to = `monia://vinculado?code=${encodeURIComponent(code)}`; setBack(to); window.location.href = to;
     } catch (e) { setError(e); } finally { setBusy(false); }
   }
-  return <div className="modal-wrap"><div className="modal" role="dialog" aria-modal="true" aria-labelledby="phone-link-title">
+  return <div className="modal-wrap"><div className="modal phone-link" role="dialog" aria-modal="true" aria-labelledby="phone-link-title">
     <h3 id="phone-link-title"><Smartphone size={18}/> Vincular la app Mon IA</h3>
     <ErrorCard error={error} onClose={() => setError(null)} compact/>
     {back ? <><p>Listo. Si no volviste sola a la app, toca el botón.</p><div className="row"><a className="primary button-link" href={back}>Volver a la app</a><button className="ghost" onClick={onClose}>Cerrar</button></div></>

@@ -45,9 +45,11 @@ object HumanVoice {
         } finally { part.delete() }
     }
     @Synchronized fun remove() { session?.close(); session = null; file.delete() }
+    private fun env() = OrtEnvironment.getEnvironment().also { it.setTelemetry(false) }
+    /** Deja la voz cargada para que la primera frase salga antes. */
+    @Synchronized fun load(): OrtSession = session ?: env().createSession(file.path, OrtSession.SessionOptions().apply { setIntraOpNumThreads(minOf(4, Runtime.getRuntime().availableProcessors())) }).also { session = it }
     @Synchronized fun say(text: String, who: Mascot): FloatArray {
-        val env = OrtEnvironment.getEnvironment()
-        val s = session ?: env.createSession(file.path, OrtSession.SessionOptions().apply { setIntraOpNumThreads(minOf(4, Runtime.getRuntime().availableProcessors())) }).also { session = it }
+        val env = env(); val s = load()
         val ids = Phones.ids(Phones.phones(text)); val inputs = mapOf("input" to OnnxTensor.createTensor(env, LongBuffer.wrap(ids), longArrayOf(1, ids.size.toLong())), "input_lengths" to OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(ids.size.toLong())), longArrayOf(1)),
             "scales" to OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArrayOf(who.life, who.pace * who.tone, 0.8f)), longArrayOf(3)))
         try { s.run(inputs).use { r -> val b = (r[0] as OnnxTensor).floatBuffer; return FloatArray(b.remaining()).also { b.get(it) } } } finally { inputs.values.forEach { it.close() } }
@@ -83,9 +85,12 @@ object Speaker {
             if (prepare()) for (p in parts.drop(said)) device(p, who)
         } finally { audio.abandonAudioFocusRequest(focus) }
     }
-    private suspend fun person(parts: List<String>, who: Mascot, done: (Int) -> Unit) = coroutineScope {
-        val made = parts.mapIndexed { i, p -> async(Dispatchers.Default, if (i == 0) CoroutineStart.DEFAULT else CoroutineStart.LAZY) { HumanVoice.say(p, who) } }
-        try { for (i in made.indices) { val pcm = made[i].await(); made.getOrNull(i + 1)?.start(); play(pcm, (HumanVoice.RATE * who.tone).toInt()); done(i + 1) } } finally { made.forEach { it.cancel() } }
+    private val maker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    fun warm() { if (Prefs.human && HumanVoice.ready) maker.launch { runCatching { HumanVoice.load() } } }
+    /** Cada frase se prepara mientras suena la anterior. Si el teléfono es muy lento, sigue la voz original en vez de quedarse callado. */
+    private suspend fun person(parts: List<String>, who: Mascot, done: (Int) -> Unit) {
+        val made = parts.mapIndexed { i, p -> maker.async(start = if (i == 0) CoroutineStart.DEFAULT else CoroutineStart.LAZY) { HumanVoice.say(p, who) } }
+        try { for (i in made.indices) { val pcm = withTimeoutOrNull(8000) { made[i].await() } ?: throw IllegalStateException("voz humana muy lenta"); made.getOrNull(i + 1)?.start(); play(pcm, (HumanVoice.RATE * who.tone).toInt()); done(i + 1) } } finally { made.forEach { it.cancel() } }
     }
     private suspend fun play(pcm: FloatArray, rate: Int) = withContext(Dispatchers.IO) {
         val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()

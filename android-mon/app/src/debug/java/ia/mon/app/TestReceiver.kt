@@ -14,6 +14,7 @@ class TestReceiver : BroadcastReceiver() {
         val o = JSONObject(String(Base64.decode(i.getStringExtra("x"), 0)))
         fun list(k: String) = o.optJSONArray(k)?.let { a: JSONArray -> ArrayDeque((0 until a.length()).map { a.getString(it) }) }
         Cloud.script = list("ia"); Ear.script = list("oye") ?: ArrayDeque()
+        if (o.has("tele")) { thread { runCatching { TvLink.tv.connect(TvLink.tv.info(o.getString("tele"))!!, true) }.onSuccess { Prefs.tv = it; Log.i("MonPrueba", "tele ${it.name} clave ${it.token}") }.onFailure { Log.i("MonPrueba", "tele FALLÓ", it) } }; return }
         if (o.has("orden")) Assistant.wake(o.getString("orden"))
         if (o.has("mira")) HandsService.me?.let { h -> Log.i("MonPrueba", "ventanas ${h.windows.map { "${it.type} ${it.isActive} ${it.root?.packageName}" }} raiz ${h.rootInActiveWindow?.packageName} flags ${h.serviceInfo?.flags}") }
         if (o.has("mira")) HandsService.me?.look()?.let { Log.i("MonPrueba", Agent.describe(it)) } ?: Log.i("MonPrueba", "sin manos")

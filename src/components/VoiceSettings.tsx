@@ -25,7 +25,9 @@ export default function VoiceSettings({ cloudAllowed }: { cloudAllowed: boolean 
     }
     set({ human: true });
   }
-  const set = (p: Partial<VS>) => { const n = { ...v, ...p }; setV(n); saveVoice(n); };
+  // Parte de lo último guardado: durante la descarga la persona puede haber elegido otro personaje.
+  const now = useRef(v);
+  const set = (p: Partial<VS>) => { now.current = { ...now.current, ...p }; setV(now.current); saveVoice(now.current); };
   function test() {
     if (typeof speechSynthesis === "undefined") return;
     speechSynthesis.cancel();
@@ -44,7 +46,7 @@ export default function VoiceSettings({ cloudAllowed }: { cloudAllowed: boolean 
       <ul className="cast-list" aria-label="Personaje que habla">{MASCOTS.map(m => <li key={m.id} className={v.mascot === m.id ? "on" : ""}>
         <button className="cast-pick" aria-pressed={v.mascot === m.id} onClick={() => { set({ mascot: m.id }); hear(m.id); }}><span><b>{m.name}</b><small className="muted">{m.desc}</small></span>{v.mascot === m.id && <Check size={16}/>}</button>
         <button className="ghost small" aria-label={`Escuchar a ${m.name}`} onClick={() => hear(m.id)}><Volume2 size={15}/></button></li>)}</ul>
-      <div className="field"><span>Cómo suena</span>
+      <div className="field cast-how"><span>Cómo suena</span>
         <div className="seg" role="group" aria-label="Voz original o humana">
           <button className={v.human ? "" : "on"} onClick={() => void pickHuman(false)}>Original</button>
           <button className={v.human ? "on" : ""} disabled={!canHuman() || share !== null} onClick={() => void pickHuman(true)}>{share !== null ? <><Loader2 size={13} className="spin"/> Bajando {Math.round(share * 100)} %</> : saved ? "Humana" : <><Download size={13}/> Humana (63 MB)</>}</button>

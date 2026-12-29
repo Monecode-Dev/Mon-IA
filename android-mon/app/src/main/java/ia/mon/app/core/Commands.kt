@@ -49,7 +49,7 @@ object Commands {
         Regex("^(?:pausa|pausala|pon pausa|para el video|pausa (?:el video|la pelicula|la serie))$") to ("KEY_PAUSE" to "En pausa"),
         Regex("^(?:play|dale play|reproduce|sigue|continua|quita la pausa|pon play)$") to ("KEY_PLAY" to "Sigue"),
         Regex("^(?:adelanta|adelantar|avanza)$") to ("KEY_FF" to "Adelanto"), Regex("^(?:retrocede|atrasa|rebobina)$") to ("KEY_REWIND" to "Retrocedo"),
-        Regex("^(?:silencio|silencia|silenciala|mute|quita el sonido|quitale el sonido|pon el sonido|quita el silencio|quita el volumen)$") to ("KEY_MUTE" to "Listo, cambié el silencio"),
+        Regex("^(?:(?:pon(?:la|le|lo)? )?(?:en )?silencio|quitale el volumen|silencia|silenciala|mute|quita el sonido|quitale el sonido|pon el sonido|quita el silencio|quita el volumen)$") to ("KEY_MUTE" to "Listo, cambié el silencio"),
         Regex("^(?:sube (?:el |de )?canal|siguiente canal|canal siguiente|sube de canal|cambia (?:el|de) canal)$") to ("KEY_CHUP" to "Siguiente canal"),
         Regex("^(?:baja (?:el |de )?canal|canal anterior|baja de canal)$") to ("KEY_CHDOWN" to "Canal anterior"),
         Regex("^(?:cambia (?:la )?(?:entrada|fuente)|abre las (?:entradas|fuentes)|fuente|entrada)$") to ("KEY_SOURCE" to "Aquí están las entradas"))

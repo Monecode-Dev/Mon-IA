@@ -19,6 +19,7 @@ Aplicación web React + TypeScript + Vite con backend Node/Firebase y un compone
 - `firestore.rules`: reglas de acceso. `config/monLocalCatalog` contiene solo metadatos de modelos locales y es legible por clientes; escritura solo administradores.
 - `monlocal/`: aplicación Electron y puente HTTP loopback para Ollama, Arduino CLI, Mon Dive y Terminal local (PowerShell/bash/zsh con autorización nativa).
 - `monchrome/`: extensión Chrome Manifest V3 para Mon Dive (fase 4); instala y configura siguiendo `docs/MON-CHROME.md`.
+- `android-mon/`: app de Android que hace de asistente del teléfono («Hey Mon», voces, control del teléfono y tele Samsung). Guía: `docs/MON-ASISTENTE.md`.
 - `android/`: decisión arquitectónica documentada para la futura aplicación nativa; no es todavía un proyecto Android compilable.
 
 ## Requisitos

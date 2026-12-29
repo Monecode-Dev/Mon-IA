@@ -25,7 +25,7 @@ object Assistant {
     private fun set(m: Mood, mon: String? = null, you: String? = null) { val v = view.value; view.value = v.copy(mood = m, mon = mon ?: v.mon, you = you ?: v.you, level = 0f) }
 
     private fun start(order: String, beep: Boolean) {
-        val before = job; busy = true
+        val before = job; busy = true; Speaker.warm()
         job = scope.launch {
             before?.cancelAndJoin(); busy = true; view.value = View()
             if (System.currentTimeMillis() - lastTalk > 5 * 60_000) history.clear()

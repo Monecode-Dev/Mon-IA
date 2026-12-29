@@ -1,5 +1,11 @@
 # Estado del proyecto Mon IA (v1.9.11 — candidata con endurecimiento de Mon Chrome)
 
+## Mon IA como asistente del teléfono (29 dic 2026)
+- 🧪 **App para Android** (`android-mon/`): sale en «App de asistente digital», despierta con «Hey Mon» o «Mon IA» en segundo plano, hace órdenes directas y tareas de varios pasos con permiso, y controla teles Samsung por wifi. Probada en un Android 13 virtual y con una tele simulada; falta probarla en un teléfono y una tele reales. Guía: `docs/MON-ASISTENTE.md`.
+- 🧪 **«Hey Mon»**: con 5 voces sintéticas oyó 33 de 40 llamadas y se despertó por error 1 vez en 500 frases.
+- ✅ **Voces de Cody, Phony, Tabsy, Calc y Arduy** en el modo voz, original o humana (63 MB, una vez).
+- ✅ **Dictado en silencio**: ya no aparecen palabras inventadas («Clan Pez, Kunan»). El silencio no se envía y el servidor descarta el eco de los nombres.
+
 ## Mi cuenta, más mensajes y Ya Quedó (27 dic 2026)
 - ✅ **Mi cuenta** en el panel: banco, tipo, nombre y número para recibir transferencias (`config/payAccount`). Solo la ve quien tiene una solicitud de plan pendiente, con un código y un campo para la boleta. El plan se sigue activando a mano en Pagos.
 - ✅ **Más mensajes**: Gratis 150 al día y 1000 por semana, Pro 900 y 5500, Coding 1500 y 9000; Max sigue sin tope. Si en el panel ya hay límites guardados, mandan esos.

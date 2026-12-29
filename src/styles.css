@@ -2183,3 +2183,6 @@ body:has(.voice-mode) .mod-dock,body:has(.voice-mode) .mod-panel{display:none}
 .composer>textarea{flex:none}
 /* Voces de los personajes en los ajustes de voz */
 .cast-list{list-style:none;margin:4px 0 8px;padding:0;display:flex;flex-direction:column;gap:6px}.cast-list li{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:12px;padding:2px 6px 2px 2px}.cast-list li.on{border-color:var(--accent,#7cc4ff);background:color-mix(in srgb,var(--accent,#7cc4ff) 10%,transparent)}.cast-pick{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:4px 10px;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}.cast-pick span{display:flex;flex-direction:column}
+.cast-how{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.modal.phone-link{max-width:420px;padding:20px;gap:12px}.modal.phone-link h3{display:flex;align-items:center;gap:8px;margin:0}.modal.phone-link p{margin:0}
+@media (max-width:600px){.modal.phone-link{width:calc(100% - 24px)}}

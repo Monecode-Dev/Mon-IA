@@ -12,5 +12,9 @@
 | wllama (llama.cpp en WebAssembly) | Motor del modo Local Teléfono, dentro del navegador | Xuan Son Nguyen; licencia MIT. Incluye llama.cpp (MIT). |
 | Qwen2.5 0.5B / 1.5B Instruct (GGUF) | Modelos del modo Local Teléfono (se descargan desde Hugging Face, no van en la app) | Alibaba Qwen; Apache-2.0. |
 | LiteRT-LM (Android futuro) | Motor local Android propuesto | Proyecto Google AI Edge, Apache-2.0 según repositorio oficial. Aún no se integra en el APK. |
+| Vosk y modelo `vosk-model-small-es-0.42` | «Hey Mon» y dictado sin internet en la app de Android | Alpha Cephei; Apache-2.0. |
+| Piper `es_MX-claude-high` | Voz humana (se descarga desde Hugging Face) | Proyecto Piper voices; Apache-2.0. |
+| ONNX Runtime | Ejecuta la voz humana | Microsoft; MIT. |
+| OkHttp | Conexión con la tele y con Mon IA en Android | Square; Apache-2.0. |
 
 El nombre MonLocal, la integración y la interfaz son parte de Mon IA. Los motores, IDE, herramientas y modelos de terceros conservan sus autores y licencias originales.

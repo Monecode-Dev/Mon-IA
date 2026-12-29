@@ -37,7 +37,7 @@ class CoreTest {
     }
     @Test fun `si se hablaba de la tele, lo siguiente tambien es para ella`() {
         assertEquals("KEY_VOLUP", (said("sube más el volumen", true) as Command.TvKey).key); assertEquals("KEY_PAUSE", (said("pausa", true) as Command.TvKey).key); assertEquals("KEY_DOWN" to 3, (said("abajo tres veces", true) as Command.TvKey).let { it.key to it.times })
-        assertEquals(Command.Media.PAUSE, said("pausa")); assertEquals(Command.Volume(delta = 2), said("sube el volumen")); assertEquals(Command.OpenApp("whatsapp"), said("abre WhatsApp", true))
+        assertEquals("KEY_MUTE", (said("ponla en silencio", true) as Command.TvKey).key); assertEquals("KEY_MUTE", (said("pon la tele en silencio") as Command.TvKey).key); assertNull(said("abre ajustes y entra a batería")); assertEquals(Command.Media.PAUSE, said("pausa")); assertEquals(Command.Volume(delta = 2), said("sube el volumen")); assertEquals(Command.OpenApp("whatsapp"), said("abre WhatsApp", true))
     }
     @Test fun `ordenes del telefono`() {
         assertEquals(Command.Volume(percent = 50), said("pon el volumen al 50")); assertEquals(Command.Torch(true), said("prende la linterna")); assertEquals(Command.Torch(false), said("apaga la linterna"))
