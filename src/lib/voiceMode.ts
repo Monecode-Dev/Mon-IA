@@ -1,23 +1,26 @@
 // Modo voz: ajustes (guardados en este dispositivo) y cómo habla Mon IA.
 // Por defecto usa la voz del navegador (gratis). La voz natural de la nube la enciende el administrador porque gasta cuota.
 import { post } from "./api";
+import { isMascot, type MascotId } from "./mascots/cast";
 
 export interface VoiceSettings {
-  engine: "navegador" | "nube";
+  engine: "navegador" | "personaje" | "nube";
+  /** Personaje de Codyslearn (Cody, Phony, Tabsy, Calc, Arduy) y si usa la voz humana en vez de la original. */
+  mascot: MascotId; human: boolean;
   /** Voz del navegador (voiceURI) y voz de la nube (nombre del locutor). */
   voiceURI: string; speaker: string;
   rate: number; pitch: number;
   /** Seguir escuchando sola después de responder. */
   autoListen: boolean; subtitles: boolean;
 }
-export const DEFAULT_VOICE: VoiceSettings = { engine: "navegador", voiceURI: "", speaker: "diana", rate: 1.05, pitch: 1, autoListen: true, subtitles: true };
+export const DEFAULT_VOICE: VoiceSettings = { engine: "navegador", mascot: "cody", human: false, voiceURI: "", speaker: "diana", rate: 1.05, pitch: 1, autoListen: true, subtitles: true };
 export const CLOUD_SPEAKERS: { id: string; name: string }[] = [
   { id: "diana", name: "Diana (mujer)" }, { id: "javier", name: "Javier (hombre)" }, { id: "celeste", name: "Celeste (mujer joven)" },
   { id: "nestor", name: "Néstor (hombre joven)" }, { id: "estrella", name: "Estrella (voz infantil)" }, { id: "sirio", name: "Sirio (voz infantil)" }
 ];
 const KEY = "mon-voice";
 export function readVoice(): VoiceSettings {
-  try { const v = JSON.parse(localStorage.getItem(KEY) || "{}"); return { ...DEFAULT_VOICE, ...v, rate: clamp(Number(v.rate ?? DEFAULT_VOICE.rate), 0.6, 1.6), pitch: clamp(Number(v.pitch ?? DEFAULT_VOICE.pitch), 0.6, 1.5) }; }
+  try { const v = JSON.parse(localStorage.getItem(KEY) || "{}"); return { ...DEFAULT_VOICE, ...v, mascot: isMascot(v.mascot) ? v.mascot : DEFAULT_VOICE.mascot, human: v.human === true, rate: clamp(Number(v.rate ?? DEFAULT_VOICE.rate), 0.6, 1.6), pitch: clamp(Number(v.pitch ?? DEFAULT_VOICE.pitch), 0.6, 1.5) }; }
   catch { return DEFAULT_VOICE; }
 }
 export function saveVoice(v: VoiceSettings) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* sin almacenamiento */ } window.dispatchEvent(new CustomEvent("mon-voice")); }

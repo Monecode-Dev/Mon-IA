@@ -7,6 +7,7 @@ import type { ChatMessage } from "../lib/types";
 import { micError, startDictation, voiceSupported, type DictationSession } from "../lib/voice";
 import { canShareScreen, screenError, startScreen, type ScreenSession } from "../lib/screenShare";
 import { cloudAudio, readVoice, saveVoice, sentences, speakable, spanishVoices, type VoiceSettings as VS } from "../lib/voiceMode";
+import { mascotSpeak } from "../lib/mascots/cast";
 import { canUseCamera, cameraError, shrinkImageFile, startCamera, type CameraSession } from "../lib/cameraShare";
 import { parseVoiceCommand, VOICE_HELP, VOICE_HELP_SPOKEN, type VoiceCmd } from "../lib/voiceCommands";
 import { divePair, divePing, diveFrame, savedToken } from "../lib/androidDive";
@@ -123,13 +124,13 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
   const routeRef = useRef<(t: string) => Promise<boolean>>(async () => false);
   const alive = useRef(true);
   const spoken = useRef(""); const queue = useRef<string[]>([]); const speakingNow = useRef(false); const awaiting = useRef(false);
-  const audio = useRef<HTMLAudioElement | null>(null); const lastStream = useRef(""); const lastMsgId = useRef<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null); const hushMascot = useRef<(() => void) | null>(null); const lastStream = useRef(""); const lastMsgId = useRef<string | null>(null);
   const phaseRef = useRef(phase); phaseRef.current = phase;
   const settingsRef = useRef(settings); settingsRef.current = settings;
 
   // ───── Hablar ─────
   const stopSpeaking = useCallback(() => {
-    queue.current = []; speakingNow.current = false;
+    queue.current = []; speakingNow.current = false; hushMascot.current?.(); hushMascot.current = null;
     if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
     if (audio.current) { audio.current.pause(); audio.current = null; }
   }, []);
@@ -152,6 +153,7 @@ export default function VoiceMode({ onClose, send, messages, sending, streaming,
       }).catch(e => { setError((e as Error).message || "La voz de la nube no respondió: uso la del dispositivo."); settingsRef.current = { ...s, engine: "navegador" }; queue.current.unshift(next); speakingNow.current = false; pump(); });
       return;
     }
+    if (s.engine === "personaje") { hushMascot.current = mascotSpeak(next, s.mascot, s.human, s.rate, () => { hushMascot.current = null; done(); }); return; }
     if (typeof speechSynthesis === "undefined") { done(); return; }
     const u = new SpeechSynthesisUtterance(next);
     const voices = spanishVoices(); const voice = voices.find(v => v.voiceURI === s.voiceURI) ?? voices[0];
