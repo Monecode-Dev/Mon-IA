@@ -243,4 +243,5 @@ class CoreTest {
         java.io.File(dir, "ruta.osm").takeIf { it.exists() }?.let { f -> val c = org.json.JSONObject(java.io.File(dir, "osrm.json").readText()).getJSONArray("routes").getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates"); put("ruta", Holos.city("Ruta", 9.9366, -84.0648, 2000.0, f.readText(), (0 until c.length()).map { c.getJSONArray(it).let { p -> p.getDouble(1) to p.getDouble(0) } })!!) }
         java.io.File(dir, "foto.txt").takeIf { it.exists() }?.let { f -> val l = f.readLines(); val (w, h) = l[0].split(" ").map { it.toInt() }; put("foto", Holos.photos("Foto", listOf(Triple(w, h, l[1].split(" ").map { it.toInt() }.toIntArray())))) }
     }
+    @Test fun `varias ordenes con modos`() { assertEquals(2, Understand.several("apaga el modo avión y quita el modo gaming")?.size); assertEquals(2, Understand.several("prende la linterna y activa el modo gaming")?.size) }
 }

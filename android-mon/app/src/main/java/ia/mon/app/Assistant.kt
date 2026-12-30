@@ -104,7 +104,7 @@ object Assistant {
             Memory.request(said)?.let { return if (Phone.locked()) "Desbloquea el teléfono y te ayudo con eso." else recall(it) }
             Routines.find(said, Prefs.routines)?.let { return play(it) }
             if (Regex("^(?:cambia|cambiar|olvida|borra) (?:de |mi |el )?perfil(?: de .*)?$").matches(Commands.bare(said))) { Prefs.profiles = emptyMap(); return "Listo. La próxima vez te pregunto qué perfil usar." }
-        }
+        } else { Holos.request(said)?.let { return holo(it) }; Modes.request(said)?.let { q -> mode(q, said)?.let { return it } } } // también dentro de «esto y lo otro» y de los horarios
         val k = Understand.command(said, tvRecent)
         if (k == null && !inside) Understand.several(said)?.let { return play(Routine("Van varias cosas", it)) }
         if (k == null) return if (Phone.locked()) "Desbloquea el teléfono y te ayudo con eso." else think(said, inside)
