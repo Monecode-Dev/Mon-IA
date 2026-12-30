@@ -55,6 +55,16 @@ App de Android (`android-mon/`, Android 8 o más nuevo) que aparece en «App de 
 - La mano se sigue dentro del equipo con MediaPipe; la imagen de la cámara no se guarda ni se envía. Sin cámara, el poder se mueve con el dedo.
 - El código es compartido con la app de compu: `monpc/app` (`powers.js` motor, `estudio.js` pantalla, `mano.js` manos).
 
+## Mon IA para Windows (`monpc/`)
+
+App de Electron con el mismo motor de hologramas y poderes que el teléfono. Se queda junto al reloj; «Hey Mon», «Mon IA», «Jarvis» o Ctrl+Alt+M la llaman.
+
+- **Sin gastar IA**: abrir y cerrar apps, buscar en YouTube, Google, Netflix, Spotify…, volumen, música, captura, minimizar, bloquear, suspender, hora, cuentas, temporizadores, hologramas listos, mapas, rutas y poderes. Apagar, reiniciar y suspender piden un «sí».
+- **Con la cuenta vinculada**: conversar, hologramas y poderes inventados. La IA solo puede pedir acciones de la lista `SAFE` de `app/orders.js`; nunca apagar, cerrar ni bloquear.
+- **Oído**: Vosk dentro de la compu. Medido con las mismas grabaciones del teléfono: 37 de 39 llamadas y 3 falsas de 228 frases parecidas.
+- **Seguridad**: los programas de PowerShell son fijos y lo dicho llega solo como dato; solo se abren páginas https; la sesión se guarda cifrada con Windows (`safeStorage`).
+- **Construir**: `npm ci && node modelo.cjs && npx electron-builder --win nsis`. GitHub lo construye, lo abre con `--prueba` en Windows y deja `mon-pc-windows`. El instalador no lleva firma de editor, así que Windows avisa la primera vez.
+
 ## Seguridad
 - El historial y los recuerdos viven solo en el teléfono. Con cada pregunta la IA recibe los recuerdos y las últimas 6 vueltas de conversación. No se guardan contraseñas ni tarjetas.
 - El modo activo pasa a texto lo que oye dentro del teléfono y descarta lo que no es para él. Se apaga al reiniciar la app y la notificación avisa de que está puesto.

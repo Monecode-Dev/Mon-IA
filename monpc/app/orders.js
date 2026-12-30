@@ -4,7 +4,7 @@ const HELLO = ['hey', 'ey', 'oye', 'ok', 'hola']; const VERBS = ['activo', 'pasi
 /** Lo que oye mientras espera que lo llamen: las llamadas y palabras parecidas, para no confundir «monte» con «mon». */
 export const DECOYS = `montaña monte monitor montón ramón mónica moneda monedas mono mona limón jamón jabón salmón camión demonio armonía ceremonia amoniaco montar montamos mucho mundo millón corazón razón común sermón mamá amor man no me mi muy más hay hoy ahí ay ya yo tú que qué de la el los las un una unos en y a es está son por para con se te lo le al del si sí como cómo pero hermano harina bonito tres dos uno tele casa oye hey hola bueno mira ven vamos tengo tiene esto eso ese esa monja mover moto modo momento mañana simón pon sube baja llama dime modo basta suave cuidado jarabe javier jardín servicio travis elvis harvey carlos martes vis bis volumen teléfono luz`.split(' ')
 export const PHRASES = [...HELLO.flatMap(h => [`${h} mon`, `${h} jarvis`]), 'mon ia', 'mon modo activo', 'mon modo pasivo', 'jarvis', ...VERBS.map(v => `mon ${v}`)]
-const CALL = new RegExp(`(?:^| )(?:(?:${HELLO.join('|')}) (?:mon|jarvis)|mon ia|mon(?= (?:${VERBS.join('|')}|modo)(?: |$))|jarvis)(?= |$)`)
+const CALL = new RegExp(`(?:^| )(?:(?:${HELLO.join('|')}) (?:mon|jarvis)|mon ia|mon(?= (?:${VERBS.join('|')}|modo (?:activo|pasivo))(?: |$))|jarvis)(?= |$)`)
 /** Solo vale al empezar a hablar: así «el salmón abre» no lo despierta. zzz es algo que no se entendió. */
 export const called = text => { const t = plain(text); const m = CALL.exec(t); return !!m && (m.index === 0 || (/^(?:zzz )+$/.test(t.slice(0, m.index + 1)) && HELLO.includes(m[0].trim().split(' ')[0]))) }
 /** Lo dicho justo después de despertar: el oído libre escribe el nombre a su manera («hemón», «ey món»). */
