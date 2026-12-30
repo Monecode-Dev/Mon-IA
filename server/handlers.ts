@@ -34,7 +34,7 @@ import { builtInPromo, cleanPromoCode } from "./promos.js";
 import { applyDuetTags, duetContext, fmtLocal, loadDuet, stripDuetTags, updateDuet, validTz } from "./duet.js";
 import { DEFAULT_TEAM, OPEN_MAX, PARALLEL_MAX, RESULT_MAX, STALE_MS, TEAM_MAX, TEXT_MAX, briefContext, cleanMember, combineSystem, combineUser, jobId, jobSystem, jobUser, makeRoom, minimonsPrompt, normalizeMinimons, openCount, parseJobAnswer, parseMinimonTags, parseSplitPlan, pickMinimon, splitSystem, stripMinimonTags, workingCount, type MinimonJob, type MinimonState } from "./minimons.js";
 import { AGENT_LIMITS, MON_DUET_ID, agentInstruction, builtInAgent, sanitizeAgent, type Agent } from "./agents.js";
-import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
+import { APP_AI_GUIDE, APP_AI_PER_VISITOR, AppAiInputError, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppImage, parseAppMessages, withImage } from "./appai.js";
 import { CODE_PLAN_PHASE, CODE_REVIEW_PHASE, CODE_WORKFLOW, codeAuditPhase, codeMaxTokens, codeTaskText, langGuide, langPlanNote, projectMapText, readCodeLang, readCodeTask } from "./codeAgent.js";
 import { RunBusy, canRun, runAllowed, runProject } from "./codeRun.js";
 import { MONLOCAL_CHECKED, MONLOCAL_PRESETS, PHONE_FILES, buildMonLocal, publicCatalog as monLocalPublic, tagListed, type AliasConfig } from "./monLocalCatalog.js";
@@ -3729,7 +3729,7 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   if (!isAppAiModel(model, planModels)) throw new HttpsError("permission-denied", appId
     ? `La IA de esta app usa ${model}, que ya no está en el plan de su creador.`
     : `El modelo ${model || "(sin elegir)"} no está en tu plan. Elige otro para la IA del proyecto.`, { kind: appId ? "app_ai_model" : "plan_required" });
-  let messages; try { messages = parseAppMessages(data.messages, access.limits.maxInputChars); }
+  let messages; let image: string | null; try { messages = parseAppMessages(data.messages, access.limits.maxInputChars); image = appId ? null : parseAppImage(data.image); }
   catch (e) { if (e instanceof AppAiInputError) throw new HttpsError("invalid-argument", e.message); throw e; }
   const system = cleanSystem(data.system);
   const maxTokens = normalizeMaxTokens(data.maxTokens, access.limits.maxOutputTokens);
@@ -3747,10 +3747,10 @@ export const appAI = onCall({ secrets: ALL_SECRETS, timeoutSeconds: 120 }, async
   }
   try {
     const r = await runRoutes({
-      model, maxTokens, messages: buildAppMessages(appName, system, messages),
+      model, maxTokens, messages: withImage(buildAppMessages(appName, system, messages), image),
       fallbackModels: planModels.filter(m => isAppAiModel(m, planModels)), onDelta: delta => response?.sendChunk({ delta })
     });
-    return { text: r.answer, model: r.monModel, ...(appId ? {} : { usage: usageSummary(access.limits, reserved.day, reserved.week, access.unlimited, nowMs) }) };
+    return { text: r.answer, model: r.monModel, ...(image ? { seen: true } : {}), ...(appId ? {} : { usage: usageSummary(access.limits, reserved.day, reserved.week, access.unlimited, nowMs) }) };
   } catch (e) {
     await refundUserMessage(payer, nowMs, usageUid).catch(() => undefined);
     if (appId) await refundAppAi(appId, request.ip ?? "", nowMs).catch(() => undefined);

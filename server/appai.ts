@@ -47,6 +47,20 @@ export function parseAppMessages(raw: unknown, maxChars: number): { role: "user"
   return list;
 }
 
+/** Una captura para que la IA la vea (la app de Android, cuando juega por la persona). Solo JPEG, PNG o WebP dentro del mensaje: nunca un enlace. */
+export const APP_AI_MAX_IMAGE = 900_000;
+export function parseAppImage(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  if (typeof v !== "string" || v.length > APP_AI_MAX_IMAGE || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v)) throw new AppAiInputError("La imagen para la IA no es válida o pesa demasiado.");
+  return v;
+}
+/** Pone la imagen junto al último mensaje de la persona. */
+export function withImage(messages: ChatMsg[], image: string | null): ChatMsg[] {
+  if (!image) return messages;
+  const last = messages[messages.length - 1];
+  return [...messages.slice(0, -1), { role: "user", content: [{ type: "text", text: String(last.content) }, { type: "image_url", image_url: { url: image } }] }];
+}
+
 export function cleanSystem(v: unknown): string {
   return typeof v === "string" ? v.trim().slice(0, APP_AI_MAX_SYSTEM) : "";
 }
