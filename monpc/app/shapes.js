@@ -1,5 +1,5 @@
 // Las mismas figuras, mapas y fotos que la app del teléfono (android-mon/.../core/Holo.kt).
-import { plain } from './orders.js'
+import { plain } from './powers.js'
 const { sin, cos, abs, max, min, sqrt, PI } = Math; const T = 2 * PI
 const part = (name, tone = 0) => ({ name, tone, lines: [], dots: [] })
 const grid = (p, a, b, f, sa = 1, sb = 1) => { for (let i = 0; i <= a; i++) for (let j = 0; j <= b; j++) { const v = f(i / a, j / b); if (i < a && j % sb === 0) p.lines.push(...v, ...f((i + 1) / a, j / b)); if (j < b && i % sa === 0) p.lines.push(...v, ...f(i / a, (j + 1) / b)) } }

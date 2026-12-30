@@ -1,0 +1,10 @@
+// Mapas y rutas con OpenStreetMap. Solo sale el lugar pedido y, para una ruta, el punto de salida y el de llegada.
+const wait = ms => new Promise(r => setTimeout(r, ms))
+const get = async (url, body) => { const r = await fetch(url, { method: body ? 'POST' : 'GET', body, headers: { 'user-agent': 'MonIA-PC/1.0' }, signal: AbortSignal.timeout(25_000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() }
+exports.find = async (q, country = '') => { for (const cc of country ? [country, ''] : ['']) { const a = await get(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=es&q=${encodeURIComponent(q)}${cc ? `&countrycodes=${cc}` : ''}`); if (a.length) return { name: a[0].display_name.split(',')[0], full: a[0].display_name.split(',').slice(0, 3).join(','), lat: +a[0].lat, lon: +a[0].lon }; await wait(1000) } return null }
+exports.around = async (lat, lon, r) => {
+  const at = `(around:${Math.round(r * 1.1)},${lat},${lon})`; const what = r <= 700 ? `way[building]${at};way[highway]${at};` : r <= 2500 ? `way[highway~"^(motorway|trunk|primary|secondary|tertiary|residential)$"]${at};` : r <= 15000 ? `way[highway~"^(motorway|trunk|primary|secondary)$"]${at};` : null; if (!what) return []
+  // Son servidores públicos y a ratos están llenos: se prueba dos veces en cada uno.
+  for (let n = 0; n < 4; n++) { try { return (await get(n % 2 ? 'https://overpass.kumi.systems/api/interpreter' : 'https://overpass-api.de/api/interpreter', new URLSearchParams({ data: `[out:json][timeout:20];(${what});out tags geom 4000;` }))).elements || [] } catch {} if (n === 1) await wait(3000) } return []
+}
+exports.route = async (a, b) => { const o = (await get(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`)).routes?.[0]; if (!o) return null; const c = o.geometry.coordinates; const step = Math.max(1, Math.floor(c.length / 1500)); return { points: c.filter((_, i) => i % step === 0 || i === c.length - 1).map(([x, y]) => [y, x]), km: o.distance / 1000, min: o.duration / 60 } }

@@ -2,7 +2,7 @@ name: Apps descargables (MonLocal, Mon Dive y Mon IA para Android)
 
 on:
   push:
-    paths: ["monlocal/**", "android-dive/**", "android-mon/**", ".github/workflows/apps.yml"]
+    paths: ["monlocal/**", "android-dive/**", "android-mon/**", "monpc/**", ".github/workflows/apps.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,39 @@ jobs:
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
       - uses: actions/upload-artifact@v4
         with: { name: monlocal-windows, path: "monlocal/dist/*.exe", retention-days: 30 }
+
+  mon-pc-windows:
+    name: Mon IA para Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Pruebas y preparar la voz y las manos
+        working-directory: monpc
+        run: |
+          npm ci --no-audit --no-fund
+          node --test ordenes.test.mjs poderes.test.mjs
+          node modelo.cjs
+      - name: Construir el instalador
+        working-directory: monpc
+        run: npx electron-builder --win nsis --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - name: Abrir la app construida y probarla
+        working-directory: monpc
+        shell: pwsh
+        run: |
+          $env:MON_PRUEBA = (New-Item -ItemType Directory -Force prueba).FullName
+          $p = Start-Process "dist/win-unpacked/Mon IA.exe" -ArgumentList "--prueba" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host "No terminó a tiempo" }
+          if (Test-Path prueba/resultado.json) { Get-Content prueba/resultado.json }
+          if (-not (Test-Path prueba/resultado.json) -or -not (Get-Content prueba/resultado.json -Raw | ConvertFrom-Json).ok) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mon-pc-prueba, path: monpc/prueba, retention-days: 7, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: mon-pc-windows, path: "monpc/dist/Mon-IA-PC-Setup.exe", retention-days: 30 }
 
   mon-dive-android:
     name: Mon Dive para Android (APK)

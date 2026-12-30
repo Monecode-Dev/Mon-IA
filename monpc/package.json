@@ -11,14 +11,12 @@
     "test": "node --test",
     "dist:win": "electron-builder --win nsis --publish never"
   },
-  "dependencies": { "vosk-browser": "0.0.8" },
-  "devDependencies": { "electron": "45.6.1", "electron-builder": "26.18.1" },
+  "devDependencies": { "vosk-browser": "0.0.8", "electron": "45.6.1", "electron-builder": "26.18.1" },
   "build": {
     "appId": "ia.mon.pc",
     "productName": "Mon IA",
     "directories": { "output": "dist" },
-    "files": ["main.cjs", "preload.cjs", "windows.cjs", "app/**", "!node_modules/vosk-browser/dist/!(vosk.js)"],
-    "asarUnpack": ["app/es.tar.gz"],
+    "files": ["main.cjs", "preload.cjs", "windows.cjs", "cuenta.cjs", "mapas.cjs", "prueba.cjs", "app/**", "!node_modules"],
     "protocols": [{ "name": "Mon IA", "schemes": ["monia"] }],
     "win": { "target": ["nsis"], "artifactName": "Mon-IA-PC-Setup.${ext}", "icon": "app/icon.png" },
     "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true, "createDesktopShortcut": true, "createStartMenuShortcut": true }

@@ -1,0 +1,9 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mon IA</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self'; frame-src 'self'">
+<link rel="stylesheet" href="app.css"></head><body>
+<canvas id="holo"></canvas><video id="cam" playsinline muted hidden></video>
+<header><div><h1 id="title">Mon IA</h1><p id="info"></p><ul id="facts"></ul></div><div id="tools"></div></header>
+<aside id="side" hidden></aside>
+<main><p id="said" aria-live="polite"></p><p id="reply" role="status"></p><p id="state"></p>
+<form id="form"><button type="button" id="mic" aria-label="Hablarle">●</button><input id="input" autocomplete="off" maxlength="500" placeholder="Escríbeme o di «Hey Mon»" aria-label="Escribe una orden"><button class="main">Enviar</button></form></main>
+<iframe id="ear" src="oido.html" allow="microphone" hidden title="Oído"></iframe><script type="module" src="app.js"></script></body></html>

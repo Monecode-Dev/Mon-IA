@@ -13,6 +13,7 @@ fx.onEnd = status
 
 // ───── Voz ─────
 const sendWords = () => app.words?.(JSON.stringify(book.words()))
+window.monWords = sendWords
 /** Lo llaman el teléfono y la compu con lo que van oyendo. */
 window.monHear = (text, partial) => {
   if (!$('sheet').hidden) return; const r = hear(book, text, partial); if (!r) return; const id = r.do + (r.power?.id || r.set || ''); const now = Date.now(); if (id === last && now - lastAt < 1800) return; last = id; lastAt = now
