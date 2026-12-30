@@ -1,6 +1,5 @@
 package ia.mon.app
 
-import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
@@ -17,7 +16,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Abre la pantalla de hologramas en un Android simulado (sin gráficos 3D) para que no se cierre sola. */
-@RunWith(RobolectricTestRunner::class) @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.LEGACY) @Config(sdk = [34], application = Application::class)
+@RunWith(RobolectricTestRunner::class) @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.LEGACY) @Config(sdk = [34])
 class HoloScreenTest {
     private fun all(v: View): List<View> = listOf(v) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it)) } } ?: emptyList())
     @Test fun `abre, cambia de modelo, separa y cierra`() {
