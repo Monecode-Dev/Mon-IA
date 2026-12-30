@@ -11,7 +11,7 @@ android {
     namespace = "ia.mon.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "1.2"
+        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "1.3"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + if (project.hasProperty("emulador")) listOf("x86_64") else emptyList() }
     }
     signingConfigs { if (keystore != null) create("mon") { storeFile = keystore; storePassword = System.getenv("MON_KEYSTORE_PASSWORD"); keyAlias = "monia"; keyPassword = System.getenv("MON_KEYSTORE_PASSWORD") } }
@@ -53,4 +53,22 @@ val fetchVosk by tasks.registering {
     }
 }
 android.sourceSets.getByName("main").assets.srcDir(voskDir)
-tasks.named("preBuild") { dependsOn(fetchVosk) }
+
+// Los poderes y el holograma con la mano: la misma página que usa la app de compu, con MediaPipe (Apache 2.0) dentro para seguir la mano sin internet.
+val studioDir = layout.buildDirectory.dir("generated/estudio")
+val studio by tasks.registering {
+    val page = rootProject.file("../monpc/app"); val files = listOf("mano.html", "mano.js", "estudio.js", "estudio.css", "powers.js", "holo.js", "manual.js", "caja.html")
+    inputs.files(files.map { page.resolve(it) }); outputs.dir(studioDir)
+    doLast {
+        fun get(name: String, url: String, sha: String): File { val f = temporaryDir.resolve(name); fun hash() = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+            if (!f.exists() || hash() != sha) URI(url).toURL().openStream().use { i -> f.outputStream().use { i.copyTo(it) } }; check(hash() == sha) { "$name no coincide con su huella" }; return f }
+        val tgz = get("vision.tgz", "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.5.0.tgz", "a7c5ae711487d0d68b30d8d725d8fd468f89b3573a80d37d22879cab57db1350")
+        val task = get("hand_landmarker.task", "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1")
+        val out = studioDir.get().asFile.resolve("estudio"); out.deleteRecursively(); out.resolve("vision/wasm").mkdirs()
+        files.forEach { page.resolve(it).copyTo(out.resolve(it)) }; task.copyTo(out.resolve("vision/hand_landmarker.task"))
+        tarTree(resources.gzip(tgz)).forEach { if (it.name == "vision_bundle.mjs") it.copyTo(out.resolve("vision/${it.name}")) else if (it.name.startsWith("vision_wasm_module_internal")) it.copyTo(out.resolve("vision/wasm/${it.name}")) }
+        check(out.resolve("vision/wasm").list()!!.size == 2)
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(studioDir)
+tasks.named("preBuild") { dependsOn(fetchVosk, studio) }

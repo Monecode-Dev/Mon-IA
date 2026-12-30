@@ -110,11 +110,13 @@ Usa de 10 a 26 piezas, bien colocadas y proporcionadas, para que se reconozca a 
         return Holo(title, parts, facts, "© OpenStreetMap")
     }
 
-    sealed interface Request { data class Show(val what: String) : Request; data class Map(val where: String) : Request; data class Route(val to: String, val from: String?) : Request; data class Capture(val name: String) : Request; data object Close : Request; data object Explode : Request; data object Join : Request; data object Help : Request }
+    sealed interface Request { data class Show(val what: String) : Request; data class Map(val where: String) : Request; data class Route(val to: String, val from: String?) : Request; data class Capture(val name: String) : Request; data object Close : Request; data object Explode : Request; data object Join : Request; data object Help : Request; data class Powers(val idea: String? = null) : Request }
     private const val DO = "(?:arma|armame|haz|has|hazme|hasme|crea|creame|muestra|muestrame|pon|ponme|dame|enseñame|genera|proyecta|quiero|construye|construyeme|dibuja|dibujame)"
     private const val H = "(?:holograma|olograma|hologramas|ologramas|3d|tres de)"
     fun request(said: String): Request? {
         val t = Commands.bare(said); fun g(r: String) = Regex("^(?:$r)$").find(t)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }
+        if (Regex("^(?:(?:abre|activa|pon|muestra|muestrame|quiero|usa|usar) )?(?:los |mis |el |la )?(?:modo |enciclopedia de )?poderes(?: del? (?:el )?clan peluche)?$").matches(t)) return Request.Powers()
+        Regex("^(?:crea|creame|haz|hazme|inventa|inventame|programa|programame) (?:un |el )?(?:nuevo )?poder (?:de |que |con )?(.{3,200})$").find(t)?.let { return Request.Powers(it.groupValues[1]) }
         if (Regex("^(?:cierra|quita|apaga|borra) (?:el |la )?(?:$H|mapa)$").matches(t)) return Request.Close
         if (Regex("^(?:separa|separalo|desarma|desarmalo|explota|abre) ?(?:el $H|las piezas|lo)?$").matches(t)) return Request.Explode
         if (Regex("^(?:junta|juntalo|armalo|une|unelo|vuelve a armarlo) ?(?:el $H|las piezas)?$").matches(t)) return Request.Join

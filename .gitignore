@@ -25,3 +25,9 @@ android-mon/build
 android-mon/app/build
 android-mon/local.properties
 *.jks
+
+monpc/node_modules/
+monpc/dist/
+monpc/app/es.tar.gz
+monpc/app/vosk.js
+monpc/app/vision/

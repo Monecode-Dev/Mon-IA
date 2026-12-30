@@ -69,6 +69,10 @@ class MainActivity : Activity() {
         ear = text(hearing(), 14f, Ui.SOFT, 6).apply { gravity = Gravity.CENTER; minLines = 2 }; list.addView(ear)
         if (on && !mine) list.addView(text("Sin el paso «App de asistente digital», Android me quita el micrófono cuando sales de la app.", 14f, Ui.BAD, 4).apply { gravity = Gravity.CENTER })
         list.addView(LinearLayout(this).apply { for (j in listOf(false, true)) { val sel = Prefs.jarvis == j; addView(Button(context).apply { text = if (j) "Jarvis" else "Mon"; isAllCaps = false; textSize = 16f; isSelected = sel; setTextColor(if (sel) Ui.BG else Ui.TEXT); background = Ui.press(context, if (sel) Ui.ACCENT else 0xFF101E33.toInt(), if (sel) 0 else Ui.fade(Ui.ACCENT, 90)); minHeight = dp(50); stateListAnimator = null; setOnClickListener { Prefs.jarvis = j; draw(); hear(if (j) Mascot.JARVIS else Prefs.voice) } }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (j) marginStart = dp(10) }) } }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        panel("Poderes y hologramas") {
+            addView(text("Di «Hey Mon, poderes» o «hazme un holograma de una moto». Con la cámara salen de tu mano.", top = 4))
+            button("Abrir los poderes", true) { PowersActivity.open(null) }
+        }
         if (Ear.allowed()) panel("Cómo te escucho") {
             toggle("Escuchar siempre", "Espero a que me llames, también con otras apps abiertas", Prefs.listen) { Prefs.listen = it; if (it) WakeService.start(this@MainActivity) else { Assistant.mode(false); WakeService.stop(this@MainActivity) }; scope.launch { delay(500); draw() } }
             if (on) toggle("Modo activo", "Me hablas sin decir «Hey Mon». Por voz: «Mon activo» y «Mon pasivo»", Assistant.live) { Assistant.mode(it); draw() }

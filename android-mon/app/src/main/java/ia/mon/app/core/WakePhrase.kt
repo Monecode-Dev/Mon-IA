@@ -12,9 +12,9 @@ data class Wake(val end: Double, val more: Boolean, val jarvis: Boolean = false,
 object WakePhrase {
     private val HELLO = setOf("hey", "ey", "oye", "ok", "hola")
     /** «Mon activo», «Mon apaga la tele»: el nombre a secas solo vale si le sigue una de estas. Las cortas («pon», «sube») se confunden: «ramón, pon la mesa». */
-    private val ORDERS = setOf("activo", "pasivo", "bloquea", "apaga", "enciende", "prende", "abre", "busca", "escucha", "activa")
+    private val ORDERS = setOf("activo", "pasivo", "bloquea", "apaga", "enciende", "prende", "abre", "busca", "escucha", "activa", "poderes")
     val PHRASES = HELLO.map { "$it mon" } + listOf("mon modo activo", "mon modo pasivo", "mon modo", "mon todo en orden", "mon ia", "mon i a", "mon ía", "jarvis") + HELLO.map { "$it jarvis" } + ORDERS.map { "mon $it" }
-    private val DECOYS = ("montaña monte monitor montón ramón mónica moneda monedas mono mona limón jamón jabón salmón camión demonio armonía ceremonia amoniaco montar montamos mucho mundo millón corazón razón común sermón mamá amor man no me mi muy más hay hoy ahí ay ya yo tú que qué de la el los las un una unos en y a es está son por para con se te lo le al del si sí como cómo pero hermano harina bonito tres dos uno tele casa oye hey hola bueno mira ven vamos tengo tiene esto eso ese esa monja mover moto modo momento mañana simón pon sube baja llama dime modo basta suave cuidado " +
+    internal val DECOYS = ("montaña monte monitor montón ramón mónica moneda monedas mono mona limón jamón jabón salmón camión demonio armonía ceremonia amoniaco montar montamos mucho mundo millón corazón razón común sermón mamá amor man no me mi muy más hay hoy ahí ay ya yo tú que qué de la el los las un una unos en y a es está son por para con se te lo le al del si sí como cómo pero hermano harina bonito tres dos uno tele casa oye hey hola bueno mira ven vamos tengo tiene esto eso ese esa monja mover moto modo momento mañana simón pon sube baja llama dime modo basta suave cuidado " +
         "jarabe javier jardín servicio travis elvis harvey carlos martes vis bis volumen teléfono luz " + ORDERS.joinToString(" ")).split(" ").distinct()
     val GRAMMAR: String = JSONArray(PHRASES + DECOYS + "[unk]").toString()
 

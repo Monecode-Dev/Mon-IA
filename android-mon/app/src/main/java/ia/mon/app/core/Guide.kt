@@ -12,6 +12,7 @@ object Guide {
         Section("Recordatorios y horarios", true, listOf("Recuérdame comprar pan a las 5", "Recuérdame en 20 minutos sacar la ropa", "Todos los días a las 10 de la noche apaga la tele", "Cuando conecte el cargador, apaga el bluetooth", "Esta es mi casa", "Cuando llegue a casa, enciende la tele", "¿Qué tengo programado?", "Borra el recordatorio de comprar pan")),
         Section("Listas, notas y agenda", true, listOf("Agrega leche y pan a la lista de compras", "¿Qué hay en la lista?", "Anota esta idea", "Lee mis notas", "¿Qué tengo mañana?", "Modo presentación")),
         Section("Mensajes, clima y noticias", true, listOf("¿Quién me escribió?", "Responde a Ana", "¿Cómo está el clima?", "Dame las noticias", "¿Cómo va Saprissa?")),
+        Section("Poderes", true, listOf("Mon poderes", "Poderes del Clan Peluche", "Crea un poder de un dragón que escupe fuego")),
         Section("Hologramas", true, listOf("Hazme un holograma de una armadura", "Holograma de un corazón", "Hazme un mapa de San José en holograma", "Ruta a mi casa en holograma", "Toma fotos de mi taza para un holograma", "Holograma de mi taza", "Sepáralo", "Cierra el holograma")),
         Section("Modos especiales", true, listOf("Jarvis, ¿dónde estás?", "¿Qué canción es esta?", "Mon, modo gaming", "Quita el modo gaming", "Mon, activa seguridad", "Mon, todo en orden")),
         Section("Preguntas rápidas", true, listOf("¿Qué hora es?", "¿Qué fecha es?", "¿Cuánta batería tengo?", "¿Qué puedes hacer?")),

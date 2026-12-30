@@ -54,6 +54,7 @@ internal suspend fun Assistant.holo(q: Holos.Request): String {
         me.matches(t) -> { if (!Geo.allowed()) { Stage.screen?.requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 6); for (n in 1..40) { if (Geo.allowed()) break; delay(500) } }; if (!Geo.allowed()) null to "Sin permiso de ubicación no sé dónde estás. Actívalo en la app Mon IA." else Geo.here() to "No pude saber dónde estás. Revisa que la ubicación esté encendida." }
         else -> withContext(Dispatchers.IO) { Geo.find(t) } to "No encontré $t en el mapa." }
     return try { when (q) {
+        is Holos.Request.Powers -> { MonInteractionService.hide(); PowersActivity.open(null, q.idea); "" }
         Holos.Request.Close -> { Stage.close(); "" }
         Holos.Request.Explode -> if (Stage.screen == null) "No hay ningún holograma abierto." else { Stage.explode.value = true; "" }
         Holos.Request.Join -> if (Stage.screen == null) "No hay ningún holograma abierto." else { Stage.explode.value = false; "" }

@@ -1,0 +1,9 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Mon Poderes</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self'">
+<link rel="stylesheet" href="estudio.css"></head><body>
+<video id="cam" playsinline muted autoplay></video><canvas id="holo"></canvas><canvas id="solid"></canvas><canvas id="fx"></canvas>
+<header><div><h1 id="title">Mon Poderes</h1><p id="info">Di una palabra clave</p></div><button id="close" aria-label="Cerrar">✕</button></header>
+<p id="toast" role="status"></p>
+<nav id="bar"></nav>
+<section id="sheet" hidden><div class="top"><h2 id="sheetTitle"></h2><button id="back">Volver</button></div><div id="body"></div></section>
+<script type="module" src="estudio.js"></script></body></html>

@@ -26,10 +26,18 @@ class HoloScreenTest {
         fun step() { shadowOf(Looper.getMainLooper()).idle(); val h = all(root).first { it is Hud }; h.layout(0, 0, 1080, 2200); (h as Hud).run { onDraw(canvas) } }
         step(); assertEquals(listOf("Cerrar"), texts())
         for (n in Holos.NAMES) { Stage.scene.value = Stage.Scene(Holos.ready(n), go = "9.9,-84.0"); step() }
-        assertEquals(listOf("Separar", "Color", "En mi cuarto", "Navegar", "Cerrar"), texts())
+        assertEquals(listOf("Separar", "Color", "Con la mano", "Navegar", "Cerrar"), texts())
         all(root).filterIsInstance<TextView>().first { it.text == "Separar" }.performClick(); step(); assertTrue(Stage.explode.value); assertTrue("Juntar" in texts())
         (all(root).first { it is Hud } as Hud).run { pick = HoloView.Holos2("Casco", 1, 24, 100); at = android.graphics.PointF(500f, 900f) }; step()
         Stage.scene.value = Stage.Scene(null, "Pon la taza en el centro", "taza"); step(); assertTrue("Tomar foto (0)" in texts())
         all(root).filterIsInstance<TextView>().first { it.text == "Cerrar" }.performClick(); assertTrue(a.isFinishing); c.pause().stop().destroy(); assertNull(Stage.screen)
+    }
+    @Test fun `los poderes abren y mandan bien el modelo`() {
+        val o = org.json.JSONObject(PowersActivity.json(Holos.ready("carro")!!)); assertEquals("Carro", o.getString("title")); assertTrue(o.getJSONArray("parts").getJSONObject(0).getJSONArray("lines").length() > 100)
+        shadowOf(App.me).grantPermissions(android.Manifest.permission.CAMERA); val c = Robolectric.buildActivity(PowersActivity::class.java).setup(); val w = all(c.get().window.decorView).filterIsInstance<android.webkit.WebView>().single()
+        assertEquals("https://appassets.androidplatform.net/mano.html", shadowOf(w).lastLoadedUrl)
+        fun get(u: String) = shadowOf(w).webViewClient.shouldInterceptRequest(w, object : android.webkit.WebResourceRequest { override fun getUrl() = android.net.Uri.parse(u); override fun isForMainFrame() = false; override fun isRedirect() = false; override fun hasGesture() = false; override fun getMethod() = "GET"; override fun getRequestHeaders() = emptyMap<String, String>() })!!
+        for ((f, t) in mapOf("mano.html" to "text/html", "estudio.js" to "text/javascript", "manual.js" to "text/javascript", "caja.html" to "text/html", "vision/vision_bundle.mjs" to "text/javascript", "vision/wasm/vision_wasm_module_internal.wasm" to "application/wasm", "vision/hand_landmarker.task" to "application/octet-stream")) { val r = get("https://appassets.androidplatform.net/$f"); assertEquals(f, 200, if (r.statusCode == 404) 404 else 200); assertEquals(f, t, r.mimeType) }
+        assertEquals(404, get("https://otra.com/mano.html").statusCode); c.pause().stop().destroy()
     }
 }

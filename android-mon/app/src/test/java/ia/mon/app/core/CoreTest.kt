@@ -225,6 +225,8 @@ class CoreTest {
     @Test fun `hologramas por voz`() {
         fun h(t: String) = Holos.request(t)
         assertEquals(Holos.Request.Show("moto"), h("Hey Mon, ármame un olograma de una moto en la pantalla")); assertEquals(Holos.Request.Show("dragon"), h("hazme un holograma de un dragón")); assertEquals(Holos.Request.Map("san jose"), h("hazme un mapa de San José en holograma")); assertEquals(Holos.Request.Map("paris"), h("holograma del mapa de París")); assertEquals(Holos.Request.Route("mi casa", null), h("ruta a mi casa en holograma")); assertEquals(Holos.Request.Route("teatro nacional", "mi casa"), h("dame una ruta desde mi casa hasta el teatro nacional")); assertEquals(Holos.Request.Capture("taza"), h("toma fotos de mi taza para un holograma")); assertEquals(Holos.Request.Close, h("cierra el holograma")); assertEquals(Holos.Request.Explode, h("sepáralo")); assertEquals(Holos.Request.Help, h("hazme un holograma"))
+        for (t in listOf("Mon poderes", "hey mon abre los poderes", "Mon, poderes del clan peluche")) assertEquals(t, Holos.Request.Powers(), h(t))
+        assertEquals(Holos.Request.Powers("un dragon que escupe fuego"), h("créame un poder de un dragón que escupe fuego"))
         for (t in listOf("abre youtube", "llévame a San José", "pon música", "hazme una pregunta", "abre maps", "dame una idea")) assertNull(t, h(t))
     }
     @Test fun `los modelos caben y son validos`() {

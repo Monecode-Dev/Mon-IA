@@ -41,6 +41,20 @@ App de Android (`android-mon/`, Android 8 o más nuevo) que aparece en «App de 
 - Con fotos sale un relieve por cada foto, colocado alrededor. No es un escaneo 3D completo. Las fotos se guardan en gris y pequeñas, solo en el teléfono.
 - Mapas y edificios: OpenStreetMap (Nominatim y Overpass). Rutas en carro: OSRM, sin tráfico. Solo se envía el lugar pedido y, en una ruta, la salida y la llegada. La casa se guarda al decir «esta es mi casa» con el permiso de ubicación dado.
 
+## Poderes (1.3)
+
+«Hey Mon, poderes» (o el botón de la pantalla principal) abre la cámara y sigue tu mano. Después basta decir la palabra clave: «Orbe», «Púrpura», «Flamas»…
+
+- **Enciclopedia**: 16 poderes listos, once de ellos de Clan Peluche según su canon. El dibujo en pantalla es una interpretación, no canon nuevo.
+- **Crear**: nombre, palabra clave, aspecto (o tu propio dibujo), colores, dónde sale, cuánto dura y una programación por pasos: cada paso espera una señal (puño, mano abierta, pellizco, movimiento rápido) y hace algo (crecer, dividirse, salir disparado, explotar…).
+- **Crear con una IA**: «crea un poder de un dragón que escupe fuego» y Mon IA lo programa (gasta un mensaje de la cuenta). O «Copiar para ChatGPT»: lleva el manual completo a cualquier IA, y su respuesta se pega ahí mismo. También se puede escribir el código a mano. El formato está en `monpc/app/manual.js`.
+- **El código de un poder va encerrado** (`caja.html`): solo dibuja. No tiene internet, cámara, archivos ni los datos de la app, y si falla o se traba se apaga.
+- **Guardar todo en un archivo / Abrir archivo**: exporta e importa poderes y sets. Importar nunca borra lo que ya hay. Los poderes viven solo en el teléfono: si se desinstala la app, se recuperan con ese archivo.
+- **Sets**: «set Poderes de fuego» deja activos solo los suyos; los demás avisan que no están en el set. «Todos los poderes» lo quita. «Basta» apaga el poder y «cierra poderes» sale.
+- **Holograma con la mano**: en un holograma, el botón «Con la mano». Pellizcar en el aire lo gira y con dos manos se acerca.
+- La mano se sigue dentro del equipo con MediaPipe; la imagen de la cámara no se guarda ni se envía. Sin cámara, el poder se mueve con el dedo.
+- El código es compartido con la app de compu: `monpc/app` (`powers.js` motor, `estudio.js` pantalla, `mano.js` manos).
+
 ## Seguridad
 - El historial y los recuerdos viven solo en el teléfono. Con cada pregunta la IA recibe los recuerdos y las últimas 6 vueltas de conversación. No se guardan contraseñas ni tarjetas.
 - El modo activo pasa a texto lo que oye dentro del teléfono y descarta lo que no es para él. Se apaga al reiniciar la app y la notificación avisa de que está puesto.

@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:">
+<script>
+// Aquí corre el código de los poderes hechos por la persona o por una IA. La página se abre aislada (sandbox): sin internet, sin cámara, sin datos de la app. Solo recibe dónde está la mano y devuelve qué dibujar.
+const box = () => {
+  const MAX = 6000; const W = 11; let fn; let memory = {}; let out; let n; let solid; const colors = {}
+  const num = (v, a = -1e5, b = 1e5) => { v = +v; return v === v ? Math.min(b, Math.max(a, v)) : 0 }
+  const rgb = c => { c = String(c); if (colors[c]) return colors[c]; let h = c.replace('#', ''); if (h.length === 3) h = [...h].map(x => x + x).join(''); const v = /^[0-9a-f]{6}/i.test(h) ? [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255) : [1, 1, 1]; return (colors[c] = v) }
+  const hex = c => '#' + rgb(c).map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
+  const add = (...v) => { if (n < MAX) { out.set(v, n * W); n++ } }; const S = o => { if (solid.length < 500) solid.push(o) }
+  const api = {
+    luz: (x, y, tam = 20, color = '#ffffff', fuerza = 1) => add(0, num(x), num(y), num(tam, 0, 900), 0, 0, ...rgb(color), num(fuerza, 0, 1)),
+    linea: (x1, y1, x2, y2, color = '#ffffff', fuerza = 1) => add(1, num(x1), num(y1), num(x2), num(y2), 0, ...rgb(color), num(fuerza, 0, 1)),
+    chispa: (x, y, vx = 0, vy = 0, vida = 0.6, tam = 6, color = '#ffffff', gravedad = 0) => add(2, num(x), num(y), num(vx), num(vy), num(vida, 0.05, 5), ...rgb(color), num(tam, 0, 300), num(gravedad)),
+    circulo: (x, y, r, color = '#ffffff', fuerza = 1) => { const k = Math.max(12, Math.min(90, Math.round(Math.abs(r) / 2))); for (let i = 0; i < k; i++) { const a = i / k * 6.2832; const b = (i + 1) / k * 6.2832; api.linea(x + Math.cos(a) * r, y + Math.sin(a) * r, x + Math.cos(b) * r, y + Math.sin(b) * r, color, fuerza); api.luz(x + Math.cos(a) * r, y + Math.sin(a) * r, 11, color, fuerza * 0.6) } },
+    forma: (puntos, color = '#ffffff', cerrar = false, fuerza = 1) => { const p = [...puntos].slice(0, 400); for (let i = 0; i < p.length - (cerrar ? 0 : 1); i++) { const q = p[(i + 1) % p.length]; api.linea(p[i][0], p[i][1], q[0], q[1], color, fuerza); api.luz(p[i][0], p[i][1], 12, color, fuerza * 0.6) } },
+    relleno: (puntos, color = '#ffffff', alfa = 1) => S({ k: 'p', p: [...puntos].slice(0, 200).flatMap(q => [num(q[0]), num(q[1])]), c: hex(color), a: num(alfa, 0, 1) }),
+    elipse: (x, y, rx, ry, giro = 0, color = '#ffffff', alfa = 1) => S({ k: 'e', v: [num(x), num(y), Math.abs(num(rx)), Math.abs(num(ry)), num(giro)], c: hex(color), a: num(alfa, 0, 1) }),
+    texto: (x, y, tam, texto, color = '#ffffff', alfa = 1, giro = 0) => S({ k: 't', v: [num(x), num(y), num(tam, 1, 800), num(giro)], t: String(texto).slice(0, 80), c: hex(color), a: num(alfa, 0, 1) })
+  }
+  onmessage = ({ data }) => {
+    try {
+      if (data.code != null) { memory = {}; fn = new Function('"use strict";' + data.code + '\n;return typeof dibujar==="function"?dibujar:null')(); postMessage(fn ? { ok: true } : { error: 'Falta la función dibujar(m).' }); return }
+      if (!fn) return; out = new Float32Array(MAX * W); n = 0; solid = []; fn(Object.assign(Object.create(api), data.m, { guardar: memory })); const r = out.slice(0, n * W); postMessage({ draw: r, solid }, [r.buffer])
+    } catch (e) { fn = null; postMessage({ error: String(e && e.message || e).slice(0, 200) }) }
+  }
+}
+const src = URL.createObjectURL(new Blob([`(${box})()`], { type: 'text/javascript' })); let w
+onmessage = e => { if (e.source !== parent) return; if (e.data.code != null) { if (w) w.terminate(); w = new Worker(src); w.onmessage = m => parent.postMessage(m.data, '*'); w.onerror = m => parent.postMessage({ error: String(m.message).slice(0, 200) }, '*') } if (e.data.stop) { if (w) w.terminate(); w = null } else if (w) w.postMessage(e.data) }
+parent.postMessage({ box: true }, '*')
+</script>

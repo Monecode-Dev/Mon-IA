@@ -39,6 +39,7 @@
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
             <intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="monia" android:host="vinculado"/></intent-filter>
         </activity>
+        <activity android:name=".PowersActivity" android:exported="false" android:theme="@style/Mon" android:launchMode="singleTop" android:hardwareAccelerated="true" android:configChanges="orientation|screenSize|keyboard|keyboardHidden|uiMode|screenLayout|smallestScreenSize"/>
         <activity android:name=".HoloActivity" android:exported="false" android:theme="@style/Mon" android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden|uiMode|screenLayout"/>
         <activity android:name=".AssistActivity" android:exported="true" android:theme="@style/Mon.Clear" android:excludeFromRecents="true" android:taskAffinity="">
             <intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
