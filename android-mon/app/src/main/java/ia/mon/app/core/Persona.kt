@@ -15,6 +15,6 @@ object Live {
     fun forMon(text: String, tvRecent: Boolean, mine: List<Routine>): Boolean {
         if (WakePhrase.who(text) != null) return true; val t = Commands.bare(text); if (t.isEmpty()) return false
         if (Routines.find(text, mine) != null) return true; if (t.split(" ").size < 2) return false
-        return Commands.parse(text, tvRecent).let { it != null && it != Command.Stop } || Routines.request(text) != null || Memory.request(text) != null || (t.split(" ").size >= 3 && ASKS.containsMatchIn(t))
+        return Understand.command(text, tvRecent).let { it != null && it != Command.Stop } || Routines.request(text) != null || Modes.request(text) != null || Holos.request(text) != null || Daily.request(text) != null || Memory.request(text) != null || (t.split(" ").size >= 3 && ASKS.containsMatchIn(t))
     }
 }

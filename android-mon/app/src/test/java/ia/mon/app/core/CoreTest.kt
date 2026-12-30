@@ -87,12 +87,12 @@ class CoreTest {
         assertEquals(0, WakePhrase.inPartial("hey mon")); assertEquals(2, WakePhrase.inPartial("hey mon la tele")); assertNull(WakePhrase.inPartial("la casa"))
     }
     @Test fun `todo lo que la guia dice que es directo funciona sin la IA`() {
-        for (s in Guide.ALL.filter { it.free }) for (e in s.examples) assertTrue(e, Commands.parse(e) != null || Routines.request(e) != null || Memory.request(e) != null || WakePhrase.strip(e).isEmpty())
+        for (s in Guide.ALL.filter { it.free }) for (e in s.examples) assertTrue(e, Commands.parse(e) != null || Routines.request(e) != null || Memory.request(e) != null || Modes.request(e) != null || Holos.request(e) != null || Daily.request(e, noon) != null || WakePhrase.strip(e).isEmpty())
         for (s in Guide.ALL.filter { !it.free }) for (e in s.examples) assertNull(e, Commands.parse(e))
         for (r in Routines.IDEAS) { assertNull(r.phrase, Routines.problem(r, emptyList())); for (p in r.steps) assertTrue(p, Commands.parse(p) != null || Routines.wait(p) != null || Routines.say(p) != null) }
     }
     @Test fun `buscar, ir y ajustes`() {
-        assertEquals(Command.Search("youtube", "gatos graciosos"), said("busca gatos graciosos en YouTube")); assertEquals(Command.Search("youtube", "gatos"), said("busca en youtube gatos")); assertEquals(Command.Go("san jose"), said("llévame a San José")); assertEquals(Command.Panel.WIFI, said("activa el wifi")); assertEquals(Command.Panel.BATTERY, said("abre los ajustes de batería")); assertEquals(Command.Panel.ALL, said("abre los ajustes"))
+        assertEquals(Command.Search("youtube", "gatos graciosos"), said("busca gatos graciosos en YouTube")); assertEquals(Command.Search("youtube", "gatos"), said("busca en youtube gatos")); assertEquals(Command.Go("san jose"), said("llévame a San José")); assertEquals(Command.Tile("wifi", true), said("activa el wifi")); assertEquals(Command.Panel.BATTERY, said("abre los ajustes de batería")); assertEquals(Command.Panel.ALL, said("abre los ajustes"))
         assertEquals(Command.Nav.LOCK, said("apaga la pantalla")); assertEquals(Command.TvPower(false), said("apágala", true)); assertEquals(Command.TvPower(true), said("préndela", true)); assertNull(said("apágala")); assertNull(said("apaga la tele en 30 minutos")); assertNull(said("busca un regalo para mi mamá"))
     }
     private val cine = Routine("Modo cine", listOf("enciende la tele")); private val mine = listOf(cine, Routine("Buenas noches", listOf("apaga la tele")))
@@ -166,5 +166,81 @@ class CoreTest {
     }
     @Test fun `texto para la voz`() {
         assertEquals("Soy Mon i a, tengo 5 por ciento", Speech.clean("Soy **Mon IA**, tengo 5% 😀")); val p = Speech.phrases("Hola. " + "palabra ".repeat(80) + ". Fin de todo."); assertTrue(p.all { it.length <= 200 }); assertTrue(p.last().endsWith("Fin de todo."))
+    }
+    @Test fun `linterna y flash de cualquier forma`() {
+        for (t in listOf("enciende el flash", "prende el flash de mi teléfono", "enciende el flash de mi teléfono", "prende la linterna", "activa la linterna del celular", "pon el flash", "Hey Mon, prende la luz del flash", "¿puedes encender la linterna?")) assertEquals(t, Command.Torch(true), Commands.parse(t))
+        for (t in listOf("apaga el flash", "apaga el flash de mi teléfono", "quita la linterna", "apaga la linterna por favor", "desactiva el flash")) assertEquals(t, Command.Torch(false), Commands.parse(t))
+    }
+    @Test fun `corrige palabras que el dictado confunde`() {
+        assertEquals(Command.Volume(delta = -2), Understand.command("base el volumen")); assertEquals(Command.Volume(delta = 2), Understand.command("suv el volumen")); assertEquals(Command.Volume(delta = -2), Understand.command("vaja el bolumen"))
+        assertEquals(Command.TvPower(false), Understand.command("paga la tele")); assertEquals(Command.TvPower(true), Understand.command("entiende la tele")); assertEquals("KEY_VOLDOWN", (Understand.command("base el volumen de la tele") as Command.TvKey).key)
+        assertEquals(Command.Torch(true), Understand.command("aprende la interna")); assertEquals(Command.Torch(true), Understand.command("prende el flat")); assertEquals(Command.Torch(false), Understand.command("apague el clash de mi teléfono")); assertEquals(Command.Volume(delta = -2), Understand.command("baja"))
+    }
+    @Test fun `no adivina lo delicado ni una conversacion`() {
+        for (t in listOf("paga mi teléfono", "apague el teléfonos", "yama a Ana", "el gato pasa por la mesa", "entiende lo que digo", "la base de la pirámide", "¿en qué se basa la teoría?", "quiero pagar la luz", "la pasa bien", "me gusta la causa", "cuéntame algo sobre el sol", "")) { val k = Understand.command(t); assertTrue("$t → $k", k == null) }
+        assertEquals("cuéntame de los volcanes", Understand.pick("cuéntame de los volcanes", "baja el volumen de la")); assertEquals("baja el volumen", Understand.pick("base del volumen", "baja el volumen")); assertEquals("hola qué tal", Understand.pick("hola qué tal", "[unk]")); assertEquals("algo muy distinto y largo", Understand.pick("algo muy distinto y largo", "apaga la tele"))
+    }
+    @Test fun `poner algo en una app`() {
+        fun w(t: String) = Commands.parse(t)
+        assertEquals(Command.Watch("netflix", "thunderbolts"), w("pon Thunderbolts de Netflix")); assertEquals(Command.Watch("netflix", "thunderbolts"), w("Hey Mon, pon la película Thunderbolts en Netflix")); assertEquals(Command.Watch("netflix", "stranger things"), w("quiero ver Stranger Things en Netflix")); assertEquals(Command.Watch("netflix", "merlina"), w("abre Netflix y pon Merlina"))
+        assertEquals(Command.Watch("disney plus", "thunderbolts"), w("pon thunderbolts en Disney")); assertEquals(Command.Watch("netflix", "merlina", true), w("pon Merlina de Netflix en la tele")); assertEquals(Command.Watch("spotify", "despacito"), w("reproduce Despacito en Spotify")); assertEquals(Command.Watch("netflix", "la casa de papel"), w("pon la casa de papel en Netflix"))
+        assertEquals(Command.TvApp("netflix"), w("abre Netflix en la tele")); assertEquals(Command.OpenApp("netflix"), w("abre Netflix")); assertNull(w("pon el capítulo 3 de Merlina en Netflix")); assertNull(w("pon algo bueno en Netflix"))
+    }
+    @Test fun `varias ordenes claras en una frase`() { assertEquals(2, Understand.several("prende el flash y sube el volumen")!!.size); assertEquals(3, Understand.several("apaga la tele, apaga el wifi y pon una alarma a las 7")!!.size); assertNull(Understand.several("abre youtube y busca gatos")); assertNull(Understand.several("cuéntame un chiste y sube el volumen")); assertNull(Understand.several("prende el flash")); assertEquals(2, Understand.several("prende el flat y base el volumen")!!.size) }
+    @Test fun `interruptores del telefono`() { assertEquals(Command.Tile("wifi", false), Commands.parse("apaga el wifi")); assertEquals(Command.Tile("modo avion", true), Commands.parse("activa el modo avión")); assertEquals(Command.Tile("bluetooth", true), Commands.parse("prende el bluetooth")); assertEquals(Command.Panel.WIFI, Commands.parse("abre los ajustes de wifi")) }
+    private fun screen(vararg l: String) = Screen("Netflix", "com.netflix.mediaclient", l.mapIndexed { i, t -> val k = t[0]; Item(i + 1, t.drop(1), if (k == '#') "campo" else if (k == '*') "botón" else "texto", editable = k == '#', clickable = k != ' ') })
+    @Test fun `netflix completo sin que le expliquen los pasos`() {
+        val who = screen(" ¿Quién está viendo?", "*Editar", "*Ana", "*Leo", "*Niños", "*Agregar perfil"); val home = screen("*Buscar", "*Descargas", " Hoy recomendamos", "*Reproducir", "*Mi lista", "*Otra película", "*Merlina", "*Inicio")
+        val find = screen("*Atrás", "#Buscar series, películas", " Búsquedas populares", "*Merlina", "*El juego del calamar"); val typed = screen("*Atrás", "#thunderbolts", "*Tráiler de Thunderbolts", "*Thunderbolts*", "*Thor", " Más como esto"); val page = screen("*Cerrar", " Thunderbolts*", " 2025 · 2 h 6 min", "*Reproducir", "*Descargar", "*Mi lista", "*Calificar")
+        val p = Pilot("thunderbolts", null); val ask = p.next(who) as Pilot.Move.Ask; assertEquals(listOf("Ana", "Leo", "Niños"), ask.names); p.choose("Leo")
+        assertEquals(4, (p.next(who) as Pilot.Move.Tap).id); assertEquals(Pilot.Move.Lost, p.next(who)); assertEquals(1, (p.next(home) as Pilot.Move.Tap).id); assertEquals(Pilot.Move.Type(2, "thunderbolts"), p.next(find)); assertEquals(Pilot.Move.Lost, p.next(find))
+        assertEquals(4, (p.next(typed) as Pilot.Move.Tap).id); assertEquals(Pilot.Move.Lost, p.next(typed)); assertEquals(Pilot.Move.Play(4), p.next(page))
+        assertEquals(4, (Pilot("thunderbolts", "Leo").next(who) as Pilot.Move.Tap).id); assertEquals(2, (Pilot("x", null).next(screen(" ¿Quién está viendo?", "*Ana", "*Agregar perfil")) as Pilot.Move.Tap).id)
+    }
+    @Test fun `no reproduce lo que la app anuncia ni compra nada`() {
+        val home = screen("*Inicio", " Thor", "*Reproducir", "*Mi lista", "*Merlina", "*Novedades"); val p = Pilot("merlina", null); assertEquals(5, (p.next(home) as Pilot.Move.Tap).id); assertEquals(Pilot.Move.Lost, p.next(home))
+        assertEquals(Pilot.Move.Lost, p.next(screen("*Cerrar", " Merlina", "*Comprar", "*Alquilar", "*Suscribirse", " 2022"))); assertEquals(Pilot.Move.Lost, Pilot("thunderbolts", null).next(screen("*Atrás", " No hay resultados")))
+        assertTrue(Pilot.locked(screen(" Ingresa tu PIN para acceder a este perfil"))); assertFalse(Pilot.locked(home)); assertEquals(3, Pilot.firstVideo(screen("*Buscar", "*Anuncio: compra ya - 30 segundos", "*Gatos graciosos - 3 minutos, 20 segundos - reproducir video")))
+    }
+    private val noon = java.time.LocalDateTime.of(2026, 12, 30, 12, 0) // miércoles
+    private fun plan(t: String) = (Daily.request(t, noon, 1) as? Daily.Request.New)?.plan
+    private fun at(p: Plan?) = p?.next(noon)?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime().toString() }
+    @Test fun `recordatorios y horarios`() {
+        val p = plan("recuérdame comprar pan a las 5"); assertEquals("comprar pan", p?.text); assertTrue(p!!.say); assertEquals("2026-12-30T17:00", at(p)); assertEquals("2026-12-31T08:00", at(plan("recuérdame mañana llamar a Ana a las 8 de la mañana"))); assertEquals("2027-01-01T18:30", at(plan("recuérdame el viernes a las 6 y media de la tarde ir al dentista")))
+        assertEquals("2026-12-30T12:20", at(plan("recuérdame en 20 minutos sacar la ropa"))); assertEquals("sacar la ropa", plan("recuérdame en 20 minutos sacar la ropa")?.text); assertEquals("2026-12-30T12:30", at(plan("apaga la tele en 30 minutos")))
+        val r = plan("todos los días a las 10 de la noche apaga la tele"); assertEquals(Plan.Kind.REPEAT, r?.kind); assertEquals("apaga la tele", r?.text); assertFalse(r!!.say); assertEquals("2026-12-30T22:00", at(r)); assertEquals((1..5).toSet(), plan("de lunes a viernes a las 7 de la mañana prende la linterna")?.days); assertEquals(setOf(6), plan("los sábados a las 9 de la mañana recuérdame lavar el carro")?.days)
+        assertEquals(Daily.Request.NeedsTime("comprar pan"), Daily.request("recuérdame comprar pan", noon)); for (t in listOf("pon una alarma a las 7", "¿qué pasó a las 5?", "apaga la tele", "recuerda que mi equipo es Saprissa", "abre youtube")) assertNull(t, Daily.request(t, noon)); assertEquals(listOf(r), Daily.fromJson(Daily.toJson(listOf(r))))
+    }
+    @Test fun `cosas que se activan solas`() {
+        assertEquals(Plan.Kind.HOME, plan("cuando llegue a casa enciende la tele")?.kind); assertEquals("enciende la tele", plan("cuando llegue a casa enciende la tele")?.text); assertEquals(Plan.Kind.CHARGE, plan("cuando conecte el cargador pon el volumen al 20")?.kind); assertEquals(Plan.Kind.HEADSET, plan("abre Spotify cuando conecte los audífonos")?.kind); assertTrue(plan("recuérdame sacar la basura cuando llegue a casa")!!.say); assertEquals(Plan.Kind.UNPLUG, plan("cuando quite el cargador apaga el bluetooth")?.kind)
+    }
+    @Test fun `lista y notas`() {
+        assertEquals(Daily.Request.Add(listOf("leche", "pan")), Daily.request("agrega leche y pan a la lista de compras")); assertEquals(Daily.Request.Shown, Daily.request("¿qué hay en mi lista de compras?")); assertEquals(Daily.Request.Remove("leche"), Daily.request("quita la leche de la lista")); assertEquals(Daily.Request.Note("Un juego de Pingüinos"), Daily.request("anota esta idea Un juego de Pingüinos")); assertEquals(Daily.Request.Note(null), Daily.request("anota esta idea")); assertEquals(Daily.Request.Notes(""), Daily.request("lee mis notas"))
+    }
+    @Test fun `modos por voz`() {
+        fun a(t: String) = Modes.request(t)?.first
+        assertEquals(Modes.Ask.WHO_WROTE, a("¿quién me escribió?")); assertEquals(Modes.Ask.WHERE_ARE_YOU, a("Jarvis, ¿dónde estás?")); assertEquals(Modes.Ask.SONG, a("¿qué canción es esta?")); assertEquals(Modes.Ask.SAFE_ON, a("Mon activa seguridad")); assertEquals(Modes.Ask.SAFE_OFF, a("Mon, todo en orden")); assertEquals(Modes.Ask.GAME_ON, a("Mon, modo gaming")); assertEquals(Modes.Ask.WEATHER to "san jose", Modes.request("cómo está el clima en San José")); assertEquals(Modes.Ask.WEATHER to "", Modes.request("va a llover hoy")); assertEquals(Modes.Ask.TRANSLATE to "ingles", Modes.request("modo traductor")); assertEquals(Modes.Ask.RESULT to "saprissa", Modes.request("cómo va Saprissa")); assertEquals(Modes.Ask.SUMMARY, a("resume este artículo")); assertEquals(Modes.Ask.NEWS, a("dame las noticias")); assertEquals(Modes.Ask.AGENDA to "mañana", Modes.request("qué tengo mañana"))
+        for (t in listOf("hola", "cómo va todo", "apaga la tele", "dónde está Francia", "qué es un volcán", "modo activo")) assertNull(t, Modes.request(t))
+    }
+    @Test fun `hologramas por voz`() {
+        fun h(t: String) = Holos.request(t)
+        assertEquals(Holos.Request.Show("moto"), h("Hey Mon, ármame un olograma de una moto en la pantalla")); assertEquals(Holos.Request.Show("dragon"), h("hazme un holograma de un dragón")); assertEquals(Holos.Request.Map("san jose"), h("hazme un mapa de San José en holograma")); assertEquals(Holos.Request.Map("paris"), h("holograma del mapa de París")); assertEquals(Holos.Request.Route("mi casa", null), h("ruta a mi casa en holograma")); assertEquals(Holos.Request.Route("teatro nacional", "mi casa"), h("dame una ruta desde mi casa hasta el teatro nacional")); assertEquals(Holos.Request.Capture("taza"), h("toma fotos de mi taza para un holograma")); assertEquals(Holos.Request.Close, h("cierra el holograma")); assertEquals(Holos.Request.Explode, h("sepáralo")); assertEquals(Holos.Request.Help, h("hazme un holograma"))
+        for (t in listOf("abre youtube", "llévame a San José", "pon música", "hazme una pregunta", "abre maps", "dame una idea")) assertNull(t, h(t))
+    }
+    @Test fun `los modelos caben y son validos`() {
+        for (n in Holos.NAMES) { val m = Holos.ready(n); assertNotNull(n, m); for (p in m!!.parts) { assertTrue("$n ${p.name}", p.size > 0); assertTrue("$n ${p.name}", (p.lines + p.dots).all { it.isFinite() && it in -1.01f..1.01f }) } }
+        val a = Holos.parse("```json\n{\"titulo\":\"Taza\",\"datos\":[\"Cerámica\"],\"p\":[[\"cilindro\",\"Cuerpo\",0,0,0,1,1,1,0,0,0,0],[\"aro\",\"Asa\",0.6,0,0,0.5,0.5,0.4,0,0,0,1],[\"rara\",\"Base\",0,-0.5,0,1e99,\"x\",1,0,0,0,9],[1]]}\n```", "x"); assertEquals("Taza", a?.title); assertEquals(3, a?.parts?.size)
+        assertEquals(3, Holos.parse("{\"titulo\":\"T\",\"p\":[[\"caja\",\"a\",0,0,0,1,1,1],[\"caja\",\"b\",0,1,0,1,1,1],[\"caja\",\"c\",0,2,0,1,1,1],[\"caj", "x")?.parts?.size); assertNull(Holos.parse("no puedo", "x")); assertNull(Holos.parse("{}", "x"))
+        val f = Holos.photos("x", List(3) { Triple(40, 40, IntArray(1600) { i -> if ((i % 40) in 10..30 && (i / 40) in 10..30) 200 else 0 }) }); assertEquals(6, f.parts.size); assertTrue(f.parts.all { p -> (p.lines + p.dots).all { it.isFinite() } })
+        val c = Holos.city("x", 9.9, -84.0, 300.0, "{\"elements\":[{\"id\":1,\"tags\":{\"building\":\"yes\"},\"geometry\":[{\"lat\":9.9,\"lon\":-84.0},{\"lat\":9.901,\"lon\":-84.0},null]}]}", listOf(9.9 to -84.0, 9.901 to -84.001)); assertEquals(listOf("Edificios", "Salida", "Llegada", "Ruta", "Base"), c?.parts?.map { it.name }); assertNull(Holos.city("x", 9.9, -84.0, 300.0, "{}"))
+    }
+    /** Con MON_DUMP=carpeta guarda los modelos y el dibujo para verlos en un navegador. */
+    @Test fun `exportar hologramas`() {
+        val dir = System.getenv("MON_DUMP") ?: return; fun j(a: FloatArray) = a.joinToString(",", "[", "]") { "%.4f".format(java.util.Locale.US, it) }
+        fun put(n: String, h: Holo) = java.io.File(dir, "$n.json").writeText(org.json.JSONObject().put("v", Holos.VERTEX).put("f", Holos.FRAGMENT).put("title", h.title).toString().dropLast(1) + ",\"parts\":" + h.parts.joinToString(",", "[", "]") { """{"name":"${it.name}","tone":${it.tone},"lines":${j(it.lines)},"dots":${j(it.dots)}}""" } + "}")
+        for (n in Holos.NAMES) put(n, Holos.ready(n)!!)
+        java.io.File(dir, "mapa.osm").takeIf { it.exists() }?.let { put("mapa", Holos.city("San José", 9.9331, -84.0769, 260.0, it.readText())!!) }
+        java.io.File(dir, "ruta.osm").takeIf { it.exists() }?.let { f -> val c = org.json.JSONObject(java.io.File(dir, "osrm.json").readText()).getJSONArray("routes").getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates"); put("ruta", Holos.city("Ruta", 9.9366, -84.0648, 2000.0, f.readText(), (0 until c.length()).map { c.getJSONArray(it).let { p -> p.getDouble(1) to p.getDouble(0) } })!!) }
+        java.io.File(dir, "foto.txt").takeIf { it.exists() }?.let { f -> val l = f.readLines(); val (w, h) = l[0].split(" ").map { it.toInt() }; put("foto", Holos.photos("Foto", listOf(Triple(w, h, l[1].split(" ").map { it.toInt() }.toIntArray())))) }
     }
 }

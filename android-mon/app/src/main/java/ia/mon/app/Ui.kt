@@ -108,7 +108,7 @@ object Ui {
             asks.removeAllViews(); for (yes in listOf(false, true)) asks.addView(Button(context).apply { text = if (yes) "Sí" else "No"; isAllCaps = false; textSize = 18f; setTextColor(if (yes) BG else TEXT); background = press(context, if (yes) ACCENT else 0xFF13233A.toInt(), if (yes) 0 else fade(ACCENT, 120)); stateListAnimator = null; minHeight = context.dp(54); setOnClickListener { Assistant.answer(yes) } }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (yes) marginStart = context.dp(12) })
         }
         /** Al aparecer sube desde abajo. */
-        fun enter() { if (still) return; box.alpha = 0f; box.translationY = context.dp(60).toFloat(); box.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start() }
+        fun enter() { if (still) return; box.alpha = 0f; box.translationY = context.dp(28).toFloat(); box.animate().alpha(1f).translationY(0f).setDuration(110).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start() }
         fun show(v: View) {
             if (jarvis != Prefs.jarvis) { jarvis = Prefs.jarvis; paint() }
             name.text = if (Prefs.jarvis) "JARVIS" else "MON IA"; you.text = if (v.you.isEmpty()) "" else "«${v.you}»"; you.visibility = if (v.you.isEmpty()) GONE else VISIBLE; mon.text = v.mon; mon.visibility = if (v.mon.isEmpty()) GONE else VISIBLE

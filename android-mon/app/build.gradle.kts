@@ -11,7 +11,7 @@ android {
     namespace = "ia.mon.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "1.1"
+        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "1.2"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + if (project.hasProperty("emulador")) listOf("x86_64") else emptyList() }
     }
     signingConfigs { if (keystore != null) create("mon") { storeFile = keystore; storePassword = System.getenv("MON_KEYSTORE_PASSWORD"); keyAlias = "monia"; keyPassword = System.getenv("MON_KEYSTORE_PASSWORD") } }
@@ -19,7 +19,7 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     packaging { jniLibs { useLegacyPackaging = true } }
-    testOptions { unitTests { isReturnDefaultValues = true; all { it.systemProperty("jna.encoding", "UTF-8"); it.systemProperty("file.encoding", "UTF-8") } } }
+    testOptions { unitTests { isReturnDefaultValues = true; isIncludeAndroidResources = true; all { it.systemProperty("jna.encoding", "UTF-8"); it.systemProperty("file.encoding", "UTF-8") } } }
     lint { checkReleaseBuilds = false }
 }
 dependencies {
@@ -29,6 +29,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1") { exclude(group = "org.robolectric", module = "nativeruntime-dist-compat") }
     testImplementation("net.java.dev.jna:jna:5.18.1")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

@@ -33,6 +33,25 @@ object Phone {
         val pkg = Commands.bestApp(name, apps) ?: return null
         return if (go(pm.getLaunchIntentForPackage(pkg) ?: return null)) apps.first { it.second == pkg }.first else null
     }
+    /** Abre la app y devuelve su nombre y su paquete, para comprobar luego que la pantalla es la suya. */
+    fun launch(name: String): Pair<String, String>? {
+        val pm = App.me.packageManager; val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+        val pkg = Commands.bestApp(name, apps) ?: (if (name == "hbo max") Commands.bestApp("max", apps) else null) ?: return null
+        // Desde cero: así empieza en el inicio y no en lo último que quedó abierto.
+        val i = pm.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK) ?: return null; return if (go(i)) apps.first { it.second == pkg } else null
+    }
+    /** Spotify y otras apps de música ponen directamente lo que se les pide. */
+    fun playSearch(pkg: String, q: String) = go(Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(pkg).putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*").putExtra(android.app.SearchManager.QUERY, q))
+    /** La pantalla de ajustes de un interruptor, cuando no se puede cambiar directo. */
+    fun tileSettings(name: String) = go(Intent(when { name.startsWith("wi") -> Settings.ACTION_WIFI_SETTINGS; name == "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS; name.startsWith("datos") -> Settings.ACTION_DATA_ROAMING_SETTINGS; name == "modo avion" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS; name == "ubicacion" || name == "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS; name.contains("ahorro") -> Settings.ACTION_BATTERY_SAVER_SETTINGS; name.startsWith("rotacion") || name == "modo oscuro" -> Settings.ACTION_DISPLAY_SETTINGS; else -> Settings.ACTION_SETTINGS }))
+    /** Enciende o apaga la luz de la cámara. Prueba primero la de atrás. */
+    private fun torch(on: Boolean): String {
+        val m = App.me.getSystemService(CameraManager::class.java)
+        val ids = runCatching { m.cameraIdList.filter { m.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }.sortedByDescending { m.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK } }.getOrDefault(emptyList())
+        if (ids.isEmpty()) return "Este teléfono no tiene flash."; var why: Throwable? = null
+        for (id in ids) { runCatching { m.setTorchMode(id, on) }.onSuccess { return if (on) "Linterna encendida." else "Linterna apagada." }.onFailure { why = it } }
+        return if ((why as? android.hardware.camera2.CameraAccessException)?.reason in setOf(android.hardware.camera2.CameraAccessException.CAMERA_IN_USE, android.hardware.camera2.CameraAccessException.MAX_CAMERAS_IN_USE)) "Otra app está usando la cámara. Ciérrala y lo intento otra vez." else "No pude usar la linterna."
+    }
     fun run(k: Command): String = when (k) {
         is Command.Search -> { val q = Uri.encode(k.query); val (pkg, url) = when (k.app) { "youtube" -> "com.google.android.youtube" to "https://www.youtube.com/results?search_query=$q"; "spotify" -> "com.spotify.music" to "spotify:search:$q"; "maps" -> "com.google.android.apps.maps" to "geo:0,0?q=$q"; "play store" -> "com.android.vending" to "market://search?q=$q"; else -> null to "https://www.google.com/search?q=$q" }
             val i = { Intent(Intent.ACTION_VIEW, Uri.parse(url)) }; if ((pkg != null && go(i().setPackage(pkg))) || go(i())) "Busco ${k.query}." else "No pude abrir ${k.app}." }
@@ -45,7 +64,7 @@ object Phone {
         is Command.Alarm -> if (go(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, k.hour).putExtra(AlarmClock.EXTRA_MINUTES, k.minute).putExtra(AlarmClock.EXTRA_SKIP_UI, true))) "Listo, alarma a ${time(k.hour, k.minute)}." else "No encontré una app de reloj que ponga alarmas."
         is Command.Timer -> if (go(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, k.seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, true))) "Temporizador en marcha." else "No encontré una app de reloj con temporizador."
         is Command.Volume -> { val a = App.me.getSystemService(AudioManager::class.java); val s = AudioManager.STREAM_MUSIC; val max = a.getStreamMaxVolume(s); a.setStreamVolume(s, (k.percent?.let { Math.round(it * max / 100f) } ?: (a.getStreamVolume(s) + k.delta)).coerceIn(0, max), AudioManager.FLAG_SHOW_UI); if (k.percent == 0) "Silencio." else "Listo." }
-        is Command.Torch -> runCatching { val m = App.me.getSystemService(CameraManager::class.java); m.setTorchMode(m.cameraIdList.first { m.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }, k.on) }.fold({ if (k.on) "Linterna encendida." else "Linterna apagada." }, { "No pude usar la linterna." })
+        is Command.Torch -> torch(k.on)
         is Command.Media -> { val a = App.me.getSystemService(AudioManager::class.java); val code = when (k) { Command.Media.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY; Command.Media.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE; Command.Media.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT; Command.Media.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS }
             for (x in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) a.dispatchMediaKeyEvent(KeyEvent(x, code)); "Listo." }
         is Command.Nav -> { val h = HandsService.me; val action = when (k) { Command.Nav.BACK -> 1; Command.Nav.HOME -> 2; Command.Nav.RECENTS -> 3; Command.Nav.NOTIFICATIONS -> 4; Command.Nav.LOCK -> if (android.os.Build.VERSION.SDK_INT >= 28) AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN else 0; Command.Nav.SCREENSHOT -> if (android.os.Build.VERSION.SDK_INT >= 28) AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT else 0 }

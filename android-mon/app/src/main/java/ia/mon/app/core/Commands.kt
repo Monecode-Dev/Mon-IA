@@ -23,6 +23,10 @@ sealed interface Command {
     data class Go(val place: String) : Command
     enum class Panel : Command { WIFI, BLUETOOTH, SCREEN, SOUND, BATTERY, ALL }
     data object Stop : Command
+    /** Poner algo dentro de una app: «pon Thunderbolts de Netflix». */
+    data class Watch(val app: String, val title: String, val tv: Boolean = false) : Command
+    /** Un interruptor de los ajustes rápidos: wifi, datos, modo avión… */
+    data class Tile(val name: String, val on: Boolean) : Command
     /** Una cuenta ya resuelta por la calculadora. */
     data class Sum(val answer: String) : Command
     /** Activo: escucha sin que lo llamen. Pasivo: solo atiende si lo llaman. */
@@ -48,7 +52,7 @@ object Commands {
     private val TV = Regex("\\b(?:(?:en|de|a|por) )?(?:la |el |mi )?(?:tele|television|televisor|tv|smart tv)\\b")
     private val POLITE = Regex("^(?:por favor |oye |mon |puedes |podrias |me puedes |quiero que |necesito que )+|(?: por favor| porfa| gracias)+$")
     private val INFINITIVE = mapOf("abrir" to "abre", "poner" to "pon", "ponerme" to "pon", "ponme" to "pon", "subir" to "sube", "bajar" to "baja", "subele" to "sube", "bajale" to "baja", "apagar" to "apaga", "encender" to "enciende", "prende" to "enciende", "prender" to "enciende", "llamar" to "llama", "cambiar" to "cambia", "pausar" to "pausa", "quitar" to "quita", "abreme" to "abre", "escribir" to "escribe", "buscar" to "busca", "buscame" to "busca", "llevarme" to "llevame",
-        "apagame" to "apaga", "prendeme" to "enciende", "enciendeme" to "enciende", "apagues" to "apaga", "enciendas" to "enciende", "prendas" to "enciende", "abras" to "abre", "pongas" to "pon", "subas" to "sube", "bajes" to "baja", "llames" to "llama", "pauses" to "pausa", "silencies" to "silencia", "prendela" to "enciendela", "prendelo" to "enciendela")
+        "apagame" to "apaga", "prendeme" to "enciende", "enciendeme" to "enciende", "apagues" to "apaga", "enciendas" to "enciende", "prendas" to "enciende", "abras" to "abre", "pongas" to "pon", "subas" to "sube", "bajes" to "baja", "llames" to "llama", "pauses" to "pausa", "silencies" to "silencia", "bajalo" to "baja", "subelo" to "sube", "prendo" to "enciende", "prendan" to "enciende", "dale" to "dale", "miremos" to "pon", "veamos" to "pon", "ponte" to "pon", "colocar" to "pon", "coloca" to "pon", "prendela" to "enciendela", "prendelo" to "enciendela")
     /** La orden limpia: sin la llamada, tildes, signos ni cortesías. */
     fun bare(raw: String): String { var t = plain(WakePhrase.strip(raw)); var before: String; do { before = t; t = t.replace(POLITE, "").trim() } while (t != before); return t }
     /** Teclas del control Samsung por como se piden. */
@@ -83,9 +87,11 @@ object Commands {
         if (Regex("^(?:modo |activa (?:el modo |a )?|se |habla como |actua como |conviertete en |cambia a )(?:jarvis|yarvis|jarbis)$").matches(t)) return Command.Speak(true)
         if (Regex("^(?:modo |vuelve a ser |se |habla como |actua como |conviertete en |cambia a )(?:mon|mon ia)$").matches(t)) return Command.Speak(false)
         if (Regex("^(?:para|callate|silencio|cancela|cancelar|detente|olvidalo|nada|ya no|adios|chao)$").matches(t) && !(tvRecent && t == "silencio")) return Command.Stop
+        WATCH_IN.find(t)?.let { m -> title(m.groupValues[1], m.groupValues[2], m.groupValues[3])?.let { return it } }
         // Dos órdenes en una («abre YouTube y busca gatos») las resuelve la IA paso a paso.
         if (Regex(" (?:y|e) (?:luego |despues )?(?:busca|pon|abre|escribe|manda|envia|toca|dile|reproduce|sube|baja|apaga|enciende|llama|entra|ve|dime|cierra|quita|activa|desactiva|cambia|borra|mira|lee|dale|sigue|crea|comparte|responde|contesta)(?:le|lo|la|me)?\\b").containsMatchIn(t)) return null
         val tv = TV.containsMatchIn(t)
+        watch(t)?.let { return it }
         if (tv) { val r = t.replace(TV, " ").replace(Regex("\\s+"), " ").trim(); return tv(r, true) }
         if (tvRecent) tv(t, false)?.let { return it }
         return phone(t)
@@ -119,6 +125,19 @@ object Commands {
         return null
     }
 
+    private const val STREAM = "netflix|disney plus|disney|prime video|amazon prime|prime|hbo max|max|hbo|crunchyroll|vix|paramount plus|paramount|apple tv|pluto tv|tubi|youtube|you tube|spotify|youtube music"
+    private val WATCH = Regex("^(?:pon|reproduce|quiero ver|quiero oir|quiero escuchar|ver|mira|vamos a ver|busca y pon|dale play a) (?:la pelicula |la serie |el video |la cancion |el anime |la musica )?(?:de )?(.{2,80}?) (?:en|de|por|desde) (?:el |la )?(?:app de )?($STREAM)((?: (?:en|de|a) (?:la |el |mi )?(?:tele|television|televisor|tv|smart tv))?)$")
+    private val WATCH_IN = Regex("^(?:pon|abre|entra a|entra en|en) ($STREAM) y (?:pon|reproduce|busca y pon|ponme) (?:la pelicula |la serie |el video |la cancion )?(.{2,80}?)((?: en (?:la |el |mi )?(?:tele|television|televisor|tv))?)$")
+    private val NAMES = mapOf("disney" to "disney plus", "prime" to "prime video", "amazon prime" to "prime video", "max" to "hbo max", "hbo" to "hbo max", "you tube" to "youtube", "paramount" to "paramount plus")
+    private fun watch(t: String): Command? {
+        val m = WATCH.find(t) ?: return null; return title(m.groupValues[2], m.groupValues[1], m.groupValues[3])
+    }
+    private fun title(app: String, title: String, tv: String): Command? {
+        // Un capítulo concreto, «el primer video» o algo relativo pide pensar.
+        if (Regex("\\b(?:capitulo|episodio|temporada|primer|primera|segundo|segunda|ultimo|ultima|algo|cualquier|recomend\\w*|volumen|que|quien)\\b").containsMatchIn(title)) return null
+        return Command.Watch(NAMES[app] ?: app, title, tv.isNotEmpty())
+    }
+
     private val APPS = mapOf("youtube" to "youtube", "google" to "google", "internet" to "google", "spotify" to "spotify", "maps" to "maps", "google maps" to "maps", "el mapa" to "maps", "la play store" to "play store", "play store" to "play store")
     private val WHERE = APPS.keys.sortedByDescending { it.length }.joinToString("|")
     private val SEARCH = Regex("^(?:busca|pon|reproduce|quiero ver|quiero oir|quiero escuchar) (.{2,120}) en ($WHERE)$")
@@ -133,7 +152,10 @@ object Commands {
         if (Regex("^(?:quita el volumen|silencia (?:el telefono|el celular)|quita el sonido)$").matches(t)) return Command.Volume(percent = 0)
         if (Regex("^apaga (?:el |mi |este )?(?:telefono|celular|movil|cel)$").matches(t)) return Command.Power(false)
         if (Regex("^(?:reinicia|reiniciar) (?:el |mi |este )?(?:telefono|celular|movil|cel)$").matches(t)) return Command.Power(true)
-        Regex("^(enciende|apaga|quita|activa|desactiva) (?:la )?(?:linterna|lampara)$").find(t)?.let { return Command.Torch(it.groupValues[1] in setOf("enciende", "activa")) }
+        Regex("^(enciende|apaga|quita|activa|desactiva|pon|saca) (?:el |la |mi |un )?(?:linterna|lampara|flash|foco|luz(?= d)|flashlight)(?: (?:de |del )?(?:el |la |mi )?(?:flash|linterna|camara))?(?: (?:de |del |en |a )?(?:el |la |mi |este )?(?:telefono|celular|movil|cel|camara))?$").find(t)?.let { return Command.Torch(it.groupValues[1] in setOf("enciende", "activa", "pon")) }
+        if (Regex("^(?:alumbra|alumbrame|dame luz)$").matches(t)) return Command.Torch(true)
+        Regex("^(sube|baja)(?: (?:un poco|un poquito|mas|mucho|le|al volumen))?$").find(t)?.let { return Command.Volume(delta = (if (t.endsWith("mucho")) 5 else 2) * if (it.groupValues[1] == "sube") 1 else -1) }
+        Regex("^(enciende|activa|pon|apaga|desactiva|quita) (?:el |la |los |las )?(wifi|wi fi|bluetooth|datos(?: moviles)?|modo avion|no molestar|modo no molestar|ahorro de bateria|modo ahorro|rotacion(?: automatica)?|ubicacion|gps|modo oscuro|punto de acceso|hotspot)$").find(t)?.let { return Command.Tile(it.groupValues[2], it.groupValues[1] in setOf("enciende", "activa", "pon")) }
         when {
             Regex("^(?:pausa|pausa (?:la musica|el video|la cancion)|para la musica|quita la musica)$").matches(t) -> return Command.Media.PAUSE
             Regex("^(?:play|reproduce|sigue la musica|continua la musica|reproduce la musica)$").matches(t) -> return Command.Media.PLAY

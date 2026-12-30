@@ -80,6 +80,9 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 33) step(has(Manifest.permission.POST_NOTIFICATIONS), "Notificación", "Muestra cuándo está escuchando") { ask(Manifest.permission.POST_NOTIFICATIONS) }
             step(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName), "Batería sin restricciones", "Para que el teléfono no lo duerma") { open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null))) }
             step(HandsService.me != null, "Control del teléfono", "Para tocar y escribir por ti en otras apps") { hands() }
+            step(NoticeService.me != null, "Leer notificaciones", "Opcional. Para «¿quién me escribió?» y responder con tu permiso") { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            step(Geo.allowed(), "Ubicación", "Opcional. Para rutas y mapas de donde estás") { ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION) }
+            step(has(Manifest.permission.READ_CALENDAR), "Calendario", "Opcional. Para «¿qué tengo mañana?»") { ask(Manifest.permission.READ_CALENDAR) }
             step(has(Manifest.permission.READ_CONTACTS) && has(Manifest.permission.CALL_PHONE), "Contactos y llamadas", "Para «llama a mamá». Siempre pregunta antes") { ask(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE) }
         }
         if (mine && Build.MANUFACTURER.lowercase() in setOf("samsung", "xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "vivo", "oneplus", "tecno", "infinix")) panel("Si deja de oírte al rato") {
@@ -102,6 +105,10 @@ class MainActivity : Activity() {
             button("Crear un comando", all.isEmpty()) { edit(null, Routine("", emptyList())) }
             val ideas = Routines.IDEAS.filter { i -> all.none { Routines.key(it.phrase) == Routines.key(i.phrase) } }
             if (ideas.isNotEmpty()) { addView(text("Ideas para empezar", 15f, Ui.TEXT, 16)); for (i in ideas) row(i.phrase, i.steps.joinToString(" → "), "+ Usar", "Usar la idea ${i.phrase}", { edit(null, i) }) { edit(null, i) } }
+        }
+        panel("Programado") {
+            val all = Prefs.plans; addView(text(if (all.isEmpty()) "Dile «Hey Mon, recuérdame comprar pan a las 5» o «todos los días a las 10 de la noche apaga la tele»." else "Lo que haré solo:", top = 4))
+            for (p in all) row(p.text.replaceFirstChar { it.uppercase() }, p.whenText(), "Borrar", "Borrar ${p.text}", {}) { sure("¿Lo borro?", "${p.text}, ${p.whenText()}", "Borrar") { Plans.remove(p); draw() } }
         }
         panel("Qué puedes decirle") {
             addView(text("Primero «Hey Mon» y después, por ejemplo:", top = 4))
@@ -138,6 +145,8 @@ class MainActivity : Activity() {
             val all = Prefs.facts; addView(text(if (all.isEmpty()) "Dime «Hey Mon, recuerda que mi equipo es Saprissa» y lo tendré en cuenta siempre. No guardo contraseñas." else "Lo tengo en cuenta en cada respuesta.", top = 4))
             for (f in all) row(f, "Me pediste recordarlo", "Olvidar", "Olvidar: $f", {}) { sure("¿Olvido esto?", f, "Olvidar") { Prefs.facts = Prefs.facts - f; draw() } }
         }
+        panel("Lista de compras") { val all = Prefs.shopping; if (all.isEmpty()) addView(text("Dile «agrega leche a la lista de compras».", top = 4)); for (x in all) row(x, "", "Quitar", "Quitar $x", {}) { Prefs.shopping = Prefs.shopping - x; draw() } }
+        panel("Notas") { val all = Prefs.notes.reversed(); if (all.isEmpty()) addView(text("Dile «anota esta idea».", top = 4)); for (x in all.take(50)) row(x.take(80), if (x.length > 80) "Toca para leerla completa" else "", "Borrar", "Borrar nota", { AlertDialog.Builder(this@MainActivity).setMessage(x).setPositiveButton("Cerrar", null).glass() }) { sure("¿Borro esta nota?", x.take(200), "Borrar") { Prefs.notes = Prefs.notes - x; draw() } } }
         panel("Historial") {
             toggle("Guardar lo que hablamos", "Queda en este teléfono. Sirve para seguir la conversación", Prefs.remember) { Prefs.remember = it }
             val all = Memo.talks.takeLast(60).reversed(); if (all.isEmpty()) addView(text("Aún no hay nada. Lo que me digas aparecerá aquí.", top = 12))

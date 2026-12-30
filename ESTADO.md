@@ -2,6 +2,7 @@
 
 ## Mon IA como asistente del teléfono (29 dic 2026)
 - 🧪 **App para Android** (`android-mon/`): sale en «App de asistente digital», despierta con «Hey Mon» o «Mon IA» en segundo plano, hace órdenes directas y tareas de varios pasos con permiso, y controla teles Samsung por wifi. Probada en un Android 13 virtual y con una tele simulada; falta probarla en un teléfono y una tele reales. Guía: `docs/MON-ASISTENTE.md`.
+- 🧪 **Versión 1.2**: entiende mejor, varias órdenes en una frase, poner series y películas paso a paso, automatizaciones, notas, listas, clima, notificaciones, modo gaming, modo seguridad y hologramas (modelos, mapas, rutas y fotos). Lo nuevo se probó en un Android virtual salvo los hologramas, que se probaron con el mismo código gráfico en un navegador y con pruebas automáticas; falta el teléfono real.
 - 🧪 **Versión 1.1**: comandos rápidos, guía dentro de la app, Jarvis, modo activo y pasivo, memoria e historial, calculadora exacta, permisos con botones Sí y No, apagar el teléfono, infrarrojo de respaldo para la tele, oído más fino, respuestas más rápidas y aspecto nuevo.
 - 🧪 **«Hey Mon»**: con 5 voces sintéticas oyó 33 de 40 llamadas y se despertó por error 1 vez en 500 frases.
 - ✅ **Voces de Cody, Phony, Tabsy, Calc y Arduy** en el modo voz, original o humana (63 MB, una vez).

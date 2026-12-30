@@ -43,14 +43,16 @@ object Ear {
         if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); throw IllegalStateException("El micrófono está ocupado") }
         return r.also { it.startRecording() }
     }
-    fun transcribe(pcm: ShortArray): String = WakeSpotter.transcribe(model(), pcm)
+    fun transcribe(pcm: ShortArray): String = WakeSpotter.order(model(), pcm)
+    /** Las otras versiones de lo último que se dictó, para que la IA pueda deducir una palabra mal oída. */
+    @Volatile var doubts: List<String> = emptyList()
 
     // ───── Lo que se dice después de la llamada ─────
     /** Escucha una frase y la devuelve en texto ("" si nadie habló). Usa el dictado de Google si está y, si falla, el del teléfono. */
     /** @param order se espera una orden: puede cortar antes de tiempo y elegir entre lo que dudó el dictado. Para un permiso va en false y se toma tal cual. */
     suspend fun listen(order: Boolean, partial: (String) -> Unit, level: (Float) -> Unit): String {
         script?.let { delay(300); val t = it.removeFirstOrNull().orEmpty(); if (t == "(espera)") { delay(40_000); return "" }; return t }
-        if (!allowed()) return ""
+        doubts = emptyList(); if (!allowed()) return ""
         google()?.let { c -> runCatching { withTimeoutOrNull(20_000) { fromGoogle(c, order, partial, level) } }.onFailure { if (it is CancellationException) throw it }.getOrNull()?.let { return it } }
         val pcm = withContext(Dispatchers.IO) { record(level) { isActive } }; if (pcm.isEmpty()) return ""
         return withContext(Dispatchers.Default) { transcribe(pcm) }
@@ -58,9 +60,11 @@ object Ear {
     /** Repasa con el dictado de Google una frase ya grabada (Android 13 en adelante, si lo admite). Null si no se puede: queda lo que entendió el teléfono. */
     suspend fun better(pcm: ShortArray): String? {
         if (android.os.Build.VERSION.SDK_INT < 33 || misses >= 2) return null; val c = google() ?: return null
-        val t = runCatching { withTimeoutOrNull(3500) { fromGoogle(c, false, {}, {}, pcm) } }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        val t = runCatching { withTimeoutOrNull(2800) { fromGoogle(c, false, {}, {}, pcm) } }.onFailure { if (it is CancellationException) throw it }.getOrNull()
         if (t.isNullOrBlank()) misses++ else misses = 0; return t?.ifBlank { null }
     }
+    /** Otro idioma para el dictado, solo mientras traduce. */
+    @Volatile var lang: String? = null
     private var misses = 0
     private fun google(): ComponentName? = App.me.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0).map { it.serviceInfo }.filter { it.packageName != App.me.packageName }
         .let { all -> listOf("com.google.android.googlequicksearchbox", "com.google.android.tts", "com.google.android.as").firstNotNullOfOrNull { p -> all.firstOrNull { it.packageName == p } } }?.let { ComponentName(it.packageName, it.name) }
@@ -75,16 +79,16 @@ object Ear {
             override fun onReadyForSpeech(p: Bundle?) {}; override fun onBeginningOfSpeech() {}; override fun onBufferReceived(b: ByteArray?) {}; override fun onEndOfSpeech() {}; override fun onEvent(t: Int, p: Bundle?) {}
             override fun onRmsChanged(v: Float) = ((v + 2) / 12).coerceIn(0f, 1f).let { l -> top = maxOf(top * 0.995f, l); if (l > top * 0.55f) loudAt = System.currentTimeMillis(); level(l) }
             override fun onPartialResults(b: Bundle?) { all(b).firstOrNull()?.takeIf { it.isNotEmpty() }?.let { if (it != last) { last = it; since = System.currentTimeMillis() }; partial(it) } }
-            override fun onResults(b: Bundle?) { out.complete(all(b).let { if (order) Choose.best(it, mine) else it.firstOrNull().orEmpty() }) }
+            override fun onResults(b: Bundle?) { out.complete(all(b).let { doubts = it.drop(1).take(3); if (order) Choose.best(it, mine) else it.firstOrNull().orEmpty() }) }
             override fun onError(e: Int) { out.complete(if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "" else null) }
         })
-        val lang = Locale.getDefault().takeIf { it.language == "es" }?.toLanguageTag() ?: "es-US"
+        val lang = Ear.lang ?: Locale.getDefault().takeIf { it.language == "es" }?.toLanguageTag() ?: "es-US"
         try {
             val pipe = if (pcm != null && android.os.Build.VERSION.SDK_INT >= 33) android.os.ParcelFileDescriptor.createPipe() else null
             if (pipe != null) launch(Dispatchers.IO) { runCatching { android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { o -> val b = java.nio.ByteBuffer.allocate(pcm!!.size * 2 + RATE).order(java.nio.ByteOrder.LITTLE_ENDIAN); for (x in pcm) b.putShort(x); o.write(b.array()) } } }
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-                .apply { if (android.os.Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(listOf("Hey Mon", "Mon IA", "Jarvis", "Mon activo", "Mon pasivo", "la tele", "Netflix", "YouTube") + mine.map { it.phrase }))
+                .apply { if (android.os.Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(listOf("Hey Mon", "Mon IA", "Jarvis", "Mon activo", "Mon pasivo", "la tele", "Netflix", "YouTube", "Spotify", "WhatsApp", "baja el volumen", "sube el volumen", "baja", "sube", "apaga", "enciende", "prende el flash", "apaga el flash", "la linterna", "pon", "bloquea mi teléfono") + mine.map { it.phrase }))
                     if (pipe != null) putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0]).putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1).putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT).putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RATE) }.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, App.me.packageName))
             out.await()
         } finally { early?.cancel(); runCatching { r.cancel() }; r.destroy() }

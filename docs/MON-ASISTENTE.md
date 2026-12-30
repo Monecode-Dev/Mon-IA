@@ -23,6 +23,24 @@ App de Android (`android-mon/`, Android 8 o más nuevo) que aparece en «App de 
 - «Mon, bloquea mi teléfono» y «Mon, apaga mi teléfono» (pregunta antes). Android no deja que una app lo apague: se abre su menú y se toca el botón, así que depende del modelo.
 - La lista completa sale en la app («Qué puedes decirle»), de `core/Guide.kt`; una prueba comprueba que cada ejemplo directo funcione.
 
+## Novedades de la 1.2
+
+- **Entiende mejor**: corrige palabras mal oídas («base el volumen» → «baja»), separa varias órdenes en una frase y nunca adivina en llamadas, apagado ni búsquedas.
+- **Ver algo**: «pon Thunderbolts de Netflix» abre la app, elige el perfil (pregunta la primera vez y lo recuerda), busca, evita tráileres y le da a reproducir.
+- **Automatizaciones**: recordatorios, horarios («todos los días a las 10 apaga la tele») y disparadores (cargador, audífonos, llegar a casa).
+- **Del día a día**: lista de compras, notas, clima, titulares, agenda (solo lectura), «¿quién me escribió?» y responder, «¿dónde estás?», traductor, notas de reunión con aviso visible.
+- **Modo gaming**: panel y mira fija. No apunta solo ni toca el juego.
+- **Seguridad**: «activa seguridad» bloquea el teléfono y lo vuelve a bloquear si alguien lo abre, hasta «todo en orden». Cinco desbloqueos con PIN en 3 minutos o un reinicio la quitan, para que el dueño nunca quede fuera.
+
+## Hologramas
+
+«Hazme un holograma de una armadura», «mapa de San José en holograma», «ruta a mi casa en holograma», «toma fotos de mi taza para un holograma» y luego «holograma de mi taza».
+
+- Se gira arrastrando, se acerca pellizcando, se toca una pieza para ver su nombre y, manteniéndola, se mueve. «Sepáralo» y «júntalo» lo abren y lo cierran. «En mi cuarto» pone la cámara detrás.
+- Diez modelos vienen hechos y funcionan sin internet. Lo demás lo diseña la IA con piezas simples: se reconoce, pero no es un plano exacto.
+- Con fotos sale un relieve por cada foto, colocado alrededor. No es un escaneo 3D completo. Las fotos se guardan en gris y pequeñas, solo en el teléfono.
+- Mapas y edificios: OpenStreetMap (Nominatim y Overpass). Rutas en carro: OSRM, sin tráfico. Solo se envía el lugar pedido y, en una ruta, la salida y la llegada. La casa se guarda al decir «esta es mi casa» con el permiso de ubicación dado.
+
 ## Seguridad
 - El historial y los recuerdos viven solo en el teléfono. Con cada pregunta la IA recibe los recuerdos y las últimas 6 vueltas de conversación. No se guardan contraseñas ni tarjetas.
 - El modo activo pasa a texto lo que oye dentro del teléfono y descarta lo que no es para él. Se apaga al reiniciar la app y la notificación avisa de que está puesto.

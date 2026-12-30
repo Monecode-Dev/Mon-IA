@@ -85,6 +85,8 @@ object Speaker {
             if (prepare()) for (p in parts.drop(said)) device(p, who)
         } finally { audio.abandonAudioFocusRequest(focus) }
     }
+    /** Dice algo en otro idioma con la voz del teléfono y vuelve al español. */
+    suspend fun foreign(text: String, code: String) { if (!prepare()) return; val t = tts ?: return; if (t.setLanguage(Locale.forLanguageTag(code)) < TextToSpeech.LANG_AVAILABLE) { spanish(); return }; try { for (p in Speech.phrases(text)) device(p, Mascot.SISTEMA) } finally { spanish() } }
     @Volatile private var slowUntil = 0L
     private val maker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     fun warm() { maker.launch { runCatching { prepare() } }; if (Prefs.human && HumanVoice.ready) maker.launch { runCatching { HumanVoice.load() } } }

@@ -46,13 +46,13 @@ object Cloud {
     }
     /** Solo en pruebas: respuestas preparadas en vez de la IA. */
     var script: ArrayDeque<String>? = null
-    fun ask(system: String, messages: List<Msg>, fast: Boolean = true): String {
-        if (!fast || script != null) return ask(MODEL, system, messages)
+    fun ask(system: String, messages: List<Msg>, fast: Boolean = true, tokens: Int = 500): String {
+        if (!fast || script != null) return ask(MODEL, system, messages, tokens)
         val t = System.currentTimeMillis(); return try { ask(FAST, system, messages) } catch (e: CloudException) { if (!linked || System.currentTimeMillis() - t > 20_000) throw e; ask(MODEL, system, messages) }
     }
     /** Deja la sesión lista mientras la persona todavía habla. */
     fun warm() { if (linked) runCatching { token() } }
-    private fun ask(model: String, system: String, messages: List<Msg>): String = script?.let { android.util.Log.i("MonPrueba", messages.last().content); it.removeFirst() } ?: fn("appAI", JSONObject().put("model", model).put("appName", "Mon asistente").put("system", system).put("maxTokens", 500)
+    private fun ask(model: String, system: String, messages: List<Msg>, tokens: Int = 500): String = script?.let { android.util.Log.i("MonPrueba", messages.last().content); it.removeFirst() } ?: fn("appAI", JSONObject().put("model", model).put("appName", "Mon asistente").put("system", system).put("maxTokens", tokens)
         .put("messages", JSONArray(messages.takeLast(30).dropWhile { it.role != "user" }.map { JSONObject().put("role", it.role).put("content", it.content) })), token()).getString("text")
 
     private fun fn(name: String, data: JSONObject, token: String?): JSONObject {

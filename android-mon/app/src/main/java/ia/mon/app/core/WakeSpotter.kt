@@ -5,7 +5,7 @@ import org.vosk.Model
 import org.vosk.Recognizer
 
 /** Lo llamaron: con qué orden en la misma frase ("" si ninguna) y a cuál de los dos. */
-data class Call(val order: String, val jarvis: Boolean)
+data class Call(val order: String, val jarvis: Boolean, val pcm: ShortArray? = null)
 
 /** Busca la llamada en el audio que le van pasando. */
 class WakeSpotter(private val model: Model) {
@@ -18,6 +18,8 @@ class WakeSpotter(private val model: Model) {
     private var text = ""; private var still = 0
     /** Lo último que entendió, para enseñarlo en la app cuando alguien duda de si lo oye. */
     @Volatile var last = ""; private set
+    /** Ya se oyó la llamada, aunque la frase no haya terminado: sirve para mostrar el panel cuanto antes. */
+    @Volatile var near = false; private set
     fun feed(pcm: ShortArray, n: Int): Call? {
         val chunk = pcm.copyOf(n); val v = loud.isVoice(chunk, n)
         if (said.isEmpty()) {
@@ -27,12 +29,13 @@ class WakeSpotter(private val model: Model) {
         push(chunk); quiet = if (v) 0 else quiet + 1
         val now = (words.map { it.text } + JSONObject(rec.partialResult).optString("partial")).joinToString(" ").trim()
         if (now == text) still++ else { text = now; still = 0; WakePhrase.inPartial(now)?.let { heard = true; after = it } }
+        near = heard && whole && (still >= 1 || after > 0) && WakePhrase.starts(now)
         // Si solo lo llamaron responde enseguida; si venía una orden detrás, espera a que la termine. Con la tele o música de fondo nunca hay
         // silencio: entonces basta con que dejen de aparecer palabras nuevas.
         val end = if (heard && after == 0) LONE else if (heard) 6 else 6
         val done = quiet >= end || (heard && still >= if (after == 0) 6 else 10)
         if (!done && said.size < if (heard) 100 else 50) return null
-        val cut = quiet < end; val got = words + heardWords(rec.finalResult); val all = join(said)
+        near = false; val cut = quiet < end; val got = words + heardWords(rec.finalResult); val all = join(said)
         // Si sonó parecido pero no quedó claro, lo repasa desde cero: así acierta más sin aflojar la regla.
         val hit = WakePhrase.find(got, whole) ?: if (got.any { it.text in NEAR }) WakePhrase.find(listenAgain(model, all), whole) else null
         // Una frase cortada a medias deja su final para la siguiente vuelta: la llamada podía caer justo en el corte.
@@ -41,8 +44,8 @@ class WakeSpotter(private val model: Model) {
         if (text.isNotBlank() && text != "[unk]") last = text
         if (hit == null) return null
         val from = (hit.end * RATE).toInt().coerceIn(0, all.size)
-        val rest = if (hit.more && all.size - from > RATE * 0.6) transcribe(model, all.copyOfRange(from, all.size)) else ""
-        return Call("${hit.verb} $rest".trim(), hit.jarvis)
+        val tail2 = all.copyOfRange(from, all.size); val rest = if (hit.more && tail2.size > RATE * 0.6) order(model, tail2) else ""
+        return Call("${hit.verb} $rest".trim(), hit.jarvis, if (rest.isEmpty()) null else all)
     }
     private fun push(c: ShortArray) { said.add(c); fed += c.size; if (rec.acceptWaveForm(c, c.size)) words.addAll(heardWords(rec.result)) }
     private fun heardWords(json: String) = (base.toDouble() / RATE).let { t -> WakePhrase.words(json).map { Word(it.text, it.start - t, it.end - t) } }
@@ -55,6 +58,9 @@ class WakeSpotter(private val model: Model) {
         /** Las palabras que el oído de la llamada entiende en una grabación. */
         fun callWords(model: Model, pcm: ShortArray): List<String> = listenAgain(model, pcm).map { it.text }
         private fun listenAgain(model: Model, pcm: ShortArray): List<Word> = Recognizer(model, RATE.toFloat(), WakePhrase.GRAMMAR).use { r -> r.setWords(true); val out = ArrayList<Word>(); run(r, pcm + ShortArray(RATE / 2)) { out.addAll(WakePhrase.words(it)) }; out }
+        /** Una orden: la oye libre y, si no queda clara, otra vez solo con palabras de órdenes. */
+        fun order(model: Model, pcm: ShortArray): String { val free = transcribe(model, pcm); if (Commands.parse(free) != null) return free
+            return Understand.pick(free, Recognizer(model, RATE.toFloat(), Understand.GRAMMAR).use { r -> val o = StringBuilder(); run(r, pcm) { o.append(JSONObject(it).optString("text")).append(' ') }; o.toString().trim().replace(Regex("\\s+"), " ") }) }
         fun transcribe(model: Model, pcm: ShortArray): String = Recognizer(model, RATE.toFloat()).use { r -> val out = StringBuilder(); run(r, pcm) { out.append(JSONObject(it).optString("text")).append(' ') }; out.toString().trim().replace(Regex("\\s+"), " ") }
     }
 }

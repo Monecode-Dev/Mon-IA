@@ -31,11 +31,12 @@ class MonSession(c: Context) : VoiceInteractionSession(c) {
     override fun onCreateContentView(): android.view.View = Ui.Card(context) { Assistant.stop(); hide() }.also { card = it }
     private var card: Ui.Card? = null
     override fun onShow(args: Bundle?, flags: Int) {
-        super.onShow(args, flags); MonInteractionService.session = this; scope?.cancel(); card?.enter()
+        super.onShow(args, flags); MonInteractionService.session = this; scope?.cancel(); if (!shown) card?.enter(); shown = true // el panel puede haber salido ya, mientras te oía
         scope = CoroutineScope(Dispatchers.Main).also { s -> s.launch { Assistant.view.collect { card?.show(it) } } }
         if (args?.getBoolean("voz") != true) Assistant.open()
     }
-    override fun onHide() { scope?.cancel(); super.onHide() }
+    private var shown = false
+    override fun onHide() { shown = false; scope?.cancel(); super.onHide() }
     override fun onBackPressed() { Assistant.stop(); super.onBackPressed() }
     override fun onDestroy() { if (MonInteractionService.session === this) MonInteractionService.session = null; super.onDestroy() }
 }

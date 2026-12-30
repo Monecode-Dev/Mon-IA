@@ -52,6 +52,15 @@ class HandsService : AccessibilityService() {
     @Synchronized fun type(id: Int, text: String): Boolean { val n = same(id) ?: return false; if (!n.isEditable || n.isPassword) return false; n.performAction(AccessibilityNodeInfo.ACTION_FOCUS); return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }).also { if (it) nodes[id] = n to text } }
     /** Toca en cualquier ventana, también las del sistema, lo que se llame así. Solo se usa para el menú de apagado, después de un «sí». */
     fun press(name: Regex): Boolean = windows.any { w -> fun dig(n: AccessibilityNodeInfo, d: Int): Boolean { if (d > 30) return false; if (name.matches(own(n).trim())) { var p: AccessibilityNodeInfo? = n; while (p != null) { if (p.isClickable) return p.performAction(AccessibilityNodeInfo.ACTION_CLICK); p = p.parent } }; for (i in 0 until n.childCount) if (n.getChild(i)?.let { dig(it, d + 1) } == true) return true; return false }; w.root?.let { dig(it, 0) } == true }
+    /** Un interruptor de los ajustes rápidos. true = quedó pulsado, false = ya estaba así, null = no lo encontró o no se sabe cómo está. */
+    fun tile(name: Regex, on: Boolean): Boolean? {
+        for (w in windows) { val r = w.root ?: continue; if (r.packageName?.contains("systemui") != true) continue
+            fun find(n: AccessibilityNodeInfo, d: Int): AccessibilityNodeInfo? { if (d > 30) return null; if (n.isClickable && n.isVisibleToUser && listOf(n.contentDescription?.toString().orEmpty(), label(n)).any { name.containsMatchIn(ia.mon.app.core.Commands.plain(it)) }) return n; for (i in 0 until n.childCount) n.getChild(i)?.let { find(it, d + 1) }?.let { return it }; return null }
+            val n = find(r, 0) ?: continue; val said = ia.mon.app.core.Commands.plain((if (android.os.Build.VERSION.SDK_INT >= 30) n.stateDescription?.toString().orEmpty() else "") + " " + n.contentDescription + " " + label(n))
+            val now = when { n.isCheckable -> n.isChecked; Regex("\\b(?:desactivad[oa]|apagad[oa]|inactiv[oa]|off|no activad[oa])\\b").containsMatchIn(said) -> false; Regex("\\b(?:activad[oa]|encendid[oa]|activ[oa]|conectad[oa]|on)\\b").containsMatchIn(said) -> true; else -> return null }
+            if (now == on) return false; return if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) true else null }
+        return null
+    }
     /** Buscar o intro del teclado. Existe desde Android 11. */
     @Synchronized fun enter(id: Int): Boolean { val n = same(id) ?: return false; return n.isEditable && android.os.Build.VERSION.SDK_INT >= 30 && n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
     fun scroll(down: Boolean): Boolean {
