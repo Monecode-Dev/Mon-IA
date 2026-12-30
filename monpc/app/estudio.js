@@ -8,7 +8,11 @@ const book = new Book(localStorage); const fx = new Stage($('fx'), $('solid')); 
 
 // ───── Avisos ─────
 let tt; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('on'), 2600) }
-const status = () => { if (mode === 'holo') { $('info').textContent = ready ? 'Pellizca en el aire para girarlo. Con dos manos lo acercas.' : camError || 'Preparando la cámara'; return } const w = fx.power; $('title').textContent = w ? w.name : 'Mon Poderes'; const set = book.set ? `Set: ${book.set.name}` : 'Todos los poderes'; $('info').textContent = w?.steps.length ? w.steps.filter((s, i) => i === 0 || s.when !== 'ya').slice(0, 3).map(s => `${WHENS[s.when]}: ${DOES[s.do].toLowerCase()}`).join('. ') : camError || set }
+const hasCam = () => localStorage.getItem('mon.camara') !== 'no'
+const GUIDE = phone ? 'Mueve el poder con el dedo.' : 'Mueve el poder con el mouse.'
+/** Sin cámara, el mouse o el dedo hacen de mano: mantener es cerrar el puño y soltar es abrirla. */
+const HAND = { ya: WHENS.ya, puño: phone ? 'Al mantener el dedo' : 'Al mantener el clic', abierta: 'Al soltar', pellizco: phone ? 'Al tocar' : 'Al hacer clic', rapido: phone ? 'Al tocar' : 'Al hacer clic' }
+const status = () => { if (mode === 'holo') { $('info').textContent = camError ? (phone ? 'Arrástralo con el dedo para girarlo.' : 'Arrástralo con el mouse para girarlo. Con la rueda lo acercas.') : ready ? 'Pellizca en el aire para girarlo. Con dos manos lo acercas.' : 'Preparando la cámara'; return } const w = fx.power; $('title').textContent = w ? w.name : 'Mon Poderes'; const set = book.set ? `Set: ${book.set.name}` : 'Todos los poderes'; $('info').textContent = w?.steps.length ? w.steps.filter((s, i) => i === 0 || s.when !== 'ya').slice(0, 3).map(s => `${(camError ? HAND : WHENS)[s.when]}: ${DOES[s.do].toLowerCase()}`).join('. ') : camError || set }
 fx.onEnd = status
 
 // ───── Voz ─────
@@ -28,10 +32,10 @@ const leave = () => { stopCam(); app.close?.() }
 const mirror = () => facing === 'user'
 const stopCam = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; cam.classList.remove('on') }
 async function startCam () {
-  stopCam(); camError = ''
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }); cam.srcObject = stream; cam.classList.toggle('mirror', mirror()); await cam.play(); cam.classList.add('on') } catch (e) { camError = e.name === 'NotAllowedError' ? 'Sin permiso de cámara. Mueve el poder con el dedo.' : 'No encontré la cámara. Mueve el poder con el dedo.' } status()
+  stopCam(); camError = ''; if (!hasCam()) { camError = 'Cámara apagada. ' + GUIDE; fx.hands.list = []; status(); bar(); return }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }); cam.srcObject = stream; cam.classList.toggle('mirror', mirror()); await cam.play(); cam.classList.add('on'); if (!worker) track() } catch (e) { camError = e.name === 'NotAllowedError' ? 'Sin permiso de cámara. ' + GUIDE : 'No encontré la cámara. ' + GUIDE } status()
 }
-function track () { worker = new Worker('mano.js', { type: 'module' }); worker.onmessage = ({ data }) => { if (data.ready) { ready = true; status() } if (data.error) { console.warn('manos', data.error); if (!ready) { camError = 'Este equipo no puede seguir la mano. Mueve el poder con el dedo.'; status() } } if (data.hands) { asked = 0; fx.hands.read(data.hands, toScreen, performance.now()) } }; worker.onerror = e => { console.warn(e.message); camError = 'Este equipo no puede seguir la mano. Mueve el poder con el dedo.'; status() }; worker.postMessage({ start: true, gpu: true }) }
+function track () { worker = new Worker('mano.js', { type: 'module' }); worker.onmessage = ({ data }) => { if (data.ready) { ready = true; status() } if (data.error) { console.warn('manos', data.error); if (!ready) { camError = 'Este equipo no puede seguir la mano. ' + GUIDE; status() } } if (data.hands) { asked = 0; fx.hands.read(data.hands, toScreen, performance.now()) } }; worker.onerror = e => { console.warn(e.message); camError = 'Este equipo no puede seguir la mano. ' + GUIDE; status() }; worker.postMessage({ start: true, gpu: true }) }
 /** De la imagen de la cámara (recortada para llenar la pantalla) al punto en la pantalla. */
 const toScreen = (x, y) => { const W = innerWidth; const H = innerHeight; const vw = cam.videoWidth || W; const vh = cam.videoHeight || H; const k = Math.max(W / vw, H / vh); const X = (x - .5) * vw * k + W / 2; return { x: mirror() ? W - X : X, y: (y - .5) * vh * k + H / 2 } }
 let frameAt = 0
@@ -50,8 +54,8 @@ window.monHolo = h => { mode = 'holo'; fx.power = null; $('title').textContent =
 
 // ───── Barra ─────
 function bar () {
-  const b = (t, f, main) => el('button', { textContent: t, onclick: f, className: main ? 'main' : '' }); const flip = phone ? b('Voltear', () => { facing = facing === 'user' ? 'environment' : 'user'; startCam() }) : null
-  $('bar').replaceChildren(...(mode === 'holo' ? [b(view.explode ? 'Juntar' : 'Separar', () => { view.explode = !view.explode; bar() }, true), b('Color', () => { view.gold = !view.gold }), flip] : [b('Enciclopedia', encyclopedia, true), b('Crear', make), b('Sets', sets), flip]).filter(Boolean))
+  const b = (t, f, main) => el('button', { textContent: t, onclick: f, className: main ? 'main' : '' }); const eye = b(hasCam() ? 'Apagar cámara' : 'Usar cámara', () => { localStorage.setItem('mon.camara', hasCam() ? 'no' : 'si'); startCam(); bar() }); const flip = phone && hasCam() ? b('Voltear', () => { facing = facing === 'user' ? 'environment' : 'user'; startCam() }) : null
+  $('bar').replaceChildren(...(mode === 'holo' ? [b(view.explode ? 'Juntar' : 'Separar', () => { view.explode = !view.explode; bar() }, true), b('Color', () => { view.gold = !view.gold }), flip, eye] : [b('Enciclopedia', encyclopedia, true), b('Crear', make), b('Sets', sets), flip, eye]).filter(Boolean))
 }
 const open = (title, back, ...kids) => { $('sheetTitle').textContent = title; $('body').replaceChildren(...kids); $('back').onclick = back; $('sheet').hidden = false; $('sheet').scrollTop = 0 }
 const shut = () => { $('sheet').hidden = true; sendWords(); status() }
@@ -60,7 +64,7 @@ const card = (w, f, off) => { const i = el('i'); i.style.setProperty('--a', w.co
 const group = l => el('div', { className: 'list' }, ...l.map(w => card(w, () => detail(w), !book.allowed(w.id))))
 function encyclopedia () { open('Enciclopedia de poderes', shut, el('div', { className: 'row' }, el('button', { textContent: 'Guardar todo en un archivo', onclick: () => save(book.pack(), 'Mis poderes') }), el('button', { textContent: 'Abrir archivo', onclick: load })), ...(book.set ? [el('p', { className: 'note', textContent: `Set activo: ${book.set.name}. Los apagados no se pueden usar hasta decir «todos los poderes».` })] : []), ...(book.mine.length ? [el('h3', { textContent: 'Míos' }), group(book.mine)] : []), ...[['Clan Peluche', w => w.who], ['Para empezar', w => !w.who]].flatMap(([t, f]) => [el('h3', { textContent: t }), group(book.all.filter(w => w.preset && f(w)))])) }
 function detail (w) {
-  open(w.name, encyclopedia, el('p', { textContent: w.desc || 'Sin descripción.' }), el('p', { className: 'note', textContent: `Palabra clave: «${w.key}». Sale en: ${ANCHORS[w.anchor].toLowerCase()}. Para apagarlo di «basta».` }), ...(w.steps.length ? [el('h3', { textContent: 'Cómo funciona' }), el('ol', {}, ...w.steps.map(s => el('li', { textContent: `${WHENS[s.when]}: ${DOES[s.do].toLowerCase()} (${s.s} s)` })))] : []),
+  open(w.name, encyclopedia, el('p', { textContent: w.desc || 'Sin descripción.' }), el('p', { className: 'note', textContent: `Palabra clave: «${w.key}». Sale en: ${ANCHORS[w.anchor].toLowerCase()}. Para apagarlo di «basta».` }), ...(w.steps.length ? [el('h3', { textContent: 'Cómo funciona' }), el('ol', {}, ...w.steps.map(s => el('li', { textContent: `${(camError ? HAND : WHENS)[s.when]}: ${DOES[s.do].toLowerCase()} (${s.s} s)` })))] : []),
     el('div', { className: 'row' }, el('button', { className: 'main', textContent: 'Usar', onclick: () => { if (!book.allowed(w.id)) return blocked(w); shut(); launch(w) } }), el('button', { textContent: w.preset ? 'Copiar y cambiar' : 'Editar', onclick: () => editor(w.preset ?  { ...w, id: '', name: w.name + ' mío', key: '', preset: false } : w) }), w.preset ? null : el('button', { textContent: 'Exportar', onclick: () => save(book.pack([w], []), w.name) }), w.preset ? null : el('button', { className: 'bad', textContent: 'Borrar', onclick: e => { if (e.target.dataset.sure) { book.remove(w.id); encyclopedia() } else { e.target.dataset.sure = 1; e.target.textContent = '¿Borrar? Toca otra vez' } } })))
 }
 
@@ -110,7 +114,7 @@ function setPage (from) {
 }
 
 // ───── Todo junto ─────
-const c = $('fx'); const move = e => { if (e.clientX || e.clientY) fx.touch = { x: e.clientX, y: e.clientY } }; c.onpointerdown = e => { move(e); fx.tap = true; fx.downAt = e.timeStamp }; c.onpointermove = e => { if (e.buttons || !phone) move(e) }; $('close').onclick = leave; $('holo').hidden = true
+const c = $('fx'); const move = e => { if (e.clientX || e.clientY) fx.touch = { ...fx.touch, x: e.clientX, y: e.clientY } }; c.onpointerdown = e => { move(e); fx.tap = true; fx.touch = { ...fx.touch, pose: 'puño' }; c.setPointerCapture(e.pointerId) }; c.onpointerup = c.onpointercancel = () => { if (fx.touch) fx.touch.pose = 'abierta' }; c.onpointermove = e => { if (e.buttons || !phone) move(e) }; $('close').onclick = leave; $('holo').hidden = true
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); else startCam() })
 const loop = now => { if (!document.hidden) { look(now); fx.pre = view && mode === 'holo' ? handHolo : null; fx.frame(now) } requestAnimationFrame(loop) }
-bar(); status(); sendWords(); startCam(); track(); requestAnimationFrame(loop); window.mon = { fx, book, launch, toScreen, get ready () { return ready }, get view () { return view } }; const model = app.model?.(); if (model) window.monHolo(typeof model === 'string' ? JSON.parse(model) : model); const wish = app.idea?.(); if (wish) invent(wish)
+bar(); status(); sendWords(); startCam(); requestAnimationFrame(loop); window.mon = { fx, book, launch, toScreen, get ready () { return ready }, get view () { return view } }; const model = app.model?.(); if (model) window.monHolo(typeof model === 'string' ? JSON.parse(model) : model); const wish = app.idea?.(); if (wish) invent(wish)

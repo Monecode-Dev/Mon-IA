@@ -61,6 +61,7 @@ App de Electron con el mismo motor de hologramas y poderes que el teléfono. Se 
 
 - **Sin gastar IA**: abrir y cerrar apps, buscar en YouTube, Google, Netflix, Spotify…, volumen, música, captura, minimizar, bloquear, suspender, hora, cuentas, temporizadores, hologramas listos, mapas, rutas y poderes. Apagar, reiniciar y suspender piden un «sí».
 - **Con la cuenta vinculada**: conversar, hologramas y poderes inventados. La IA solo puede pedir acciones de la lista `SAFE` de `app/orders.js`; nunca apagar, cerrar ni bloquear.
+- **La cámara es opcional**: se apaga en Ajustes o en la pantalla de poderes. Sin ella, el mouse hace de mano (mantener el clic es cerrar el puño y soltarlo, abrirla) y los hologramas de objetos salen de fotos guardadas.
 - **Oído**: Vosk dentro de la compu. Medido con las mismas grabaciones del teléfono: 37 de 39 llamadas y 3 falsas de 228 frases parecidas.
 - **Seguridad**: los programas de PowerShell son fijos y lo dicho llega solo como dato; solo se abren páginas https; la sesión se guarda cifrada con Windows (`safeStorage`).
 - **Construir**: `npm ci && node modelo.cjs && npx electron-builder --win nsis`. GitHub lo construye, lo abre con `--prueba` en Windows y deja `mon-pc-windows`. El instalador no lleva firma de editor, así que Windows avisa la primera vez.
