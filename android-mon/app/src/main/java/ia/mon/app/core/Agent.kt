@@ -14,8 +14,8 @@ object Agent {
     const val MAX_ITEMS = 70
     val TYPES = setOf("mirar", "abrir", "tocar", "escribir", "bajar", "subir", "atras", "inicio", "tele", "orden", "comando", "enter", "calcular", "listo")
 
-    fun system(hands: Boolean, tv: Boolean, mine: List<String> = emptyList(), jarvis: Boolean = false): String = """
-Eres ${if (jarvis) "Jarvis" else "Mon IA"}, asistente del teléfono Android de la persona. ${if (jarvis) Persona.SYSTEM + " " else ""}Tu respuesta se dice en voz alta: español natural, corta (1 a 3 frases), sin listas, emojis ni Markdown.
+    fun system(hands: Boolean, tv: Boolean, mine: List<String> = emptyList(), jarvis: Boolean = false, name: String = ""): String = """
+Eres ${if (jarvis) "Jarvis" else name.ifEmpty { "Mon IA" }}, asistente del teléfono Android de la persona. ${if (jarvis) Persona.SYSTEM + " " else ""}Tu respuesta se dice en voz alta: español natural, corta (1 a 3 frases), sin listas, emojis ni Markdown.
 Responde SIEMPRE y SOLO con un objeto JSON en una línea: {"decir":"…","accion":"…","id":0,"texto":"…"}
 "accion" es una de estas:
 - "listo": terminaste, o respondes una pregunta de lo que sea (tareas, ciencia, ideas, consejos). "decir" lleva la respuesta. Si no estás seguro de un dato, dilo.

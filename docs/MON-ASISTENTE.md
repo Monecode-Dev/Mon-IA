@@ -66,6 +66,14 @@ App de Electron con el mismo motor de hologramas y poderes que el teléfono. Se 
 - **Seguridad**: los programas de PowerShell son fijos y lo dicho llega solo como dato; solo se abren páginas https; la sesión se guarda cifrada con Windows (`safeStorage`).
 - **Construir**: `npm ci && node modelo.cjs && npx electron-builder --win nsis`. GitHub lo construye, lo abre con `--prueba` en Windows y deja `mon-pc-windows`. El instalador no lleva firma de editor, así que Windows avisa la primera vez.
 
+## Nombre propio y palabras que el oído no conoce
+
+El reconocedor (Vosk) solo oye palabras de su diccionario y cambia en silencio las que le faltan: «antigravedad» salía como «enredadera» o «jarabe». `monpc/app/sonido.js` y `core/Sound.kt` (el mismo algoritmo) escriben cada palabra nueva con otras que sí conoce y suenan igual («anti gravedad»), con la lista `monpc/app/voces.txt`, sacada del modelo `vosk-model-small-es-0.42`. Si se cambia el modelo hay que volver a sacarla.
+
+- Las palabras clave de los poderes pasan por ahí, también las que inventa la persona.
+- El nombre propio se pone en la app o diciendo «te llamas Nova». «Hey Mon» y «Jarvis» siguen valiendo. El nombre a secas solo despierta si se dice solo o antes de una orden.
+- Medido con siete nombres y cuatro voces grabadas: 100 de 112 llamadas oídas y 12 falsas de 966 frases trampa.
+
 ## Seguridad
 - El historial y los recuerdos viven solo en el teléfono. Con cada pregunta la IA recibe los recuerdos y las últimas 6 vueltas de conversación. No se guardan contraseñas ni tarjetas.
 - El modo activo pasa a texto lo que oye dentro del teléfono y descarta lo que no es para él. Se apaga al reiniciar la app y la notificación avisa de que está puesto.

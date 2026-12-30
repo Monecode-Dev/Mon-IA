@@ -49,7 +49,12 @@ export class Book {
     this.save(); return { powers: n, sets: m, added }
   }
   remove (id) { this.mine = this.mine.filter(x => x.id !== id); for (const s of this.sets) s.ids = s.ids.filter(x => x !== id); this.save() }
-  words () { return [...new Set([...this.all.map(x => plain(x.key)), ...this.sets.map(s => 'set ' + plain(s.name)), 'todos los poderes', 'quita el set', 'basta', 'detente', 'cierra poderes', 'mon cierra'])] }
+  /** Con el diccionario del oído, cada palabra clave se pide como él sabe oírla. */
+  hearing (voices) { this.voices = voices }
+  words () { const l = this.plainWords(); if (!this.voices) return l; const real = new Map(this.all.map(x => [plain(x.key), x.key])); for (const s of this.sets) real.set('set ' + plain(s.name), 'set ' + s.name); this.alias = new Map(); const out = []; for (const k of l) for (const f of this.voices.forms(real.get(k) || k)) { const t = plain(f); if (t !== k && (l.includes(t) || this.alias.has(t))) continue; if (t !== k) this.alias.set(t, k); out.push(f) } return [...new Set(out)] }
+  /** Lo oído, con las palabras clave escritas como son: «anti gravedad» → «antigravedad». */
+  said (t) { if (!this.alias?.size) return t; let x = ` ${t} `; for (const [a, k] of [...this.alias].sort((a, b) => b[0].length - a[0].length)) if (x.includes(` ${a} `)) x = x.replace(` ${a} `, ` ${k} `); return x.trim() }
+  plainWords () { return [...new Set([...this.all.map(x => plain(x.key)), ...this.sets.map(s => 'set ' + plain(s.name)), 'todos los poderes', 'quita el set', 'basta', 'detente', 'cierra poderes', 'mon cierra'])] }
 }
 export function clean (w) {
   if (!w || typeof w !== 'object') return null; const col = (c, d) => /^#[0-9a-f]{6}$/i.test(c) ? c : d; const num = (v, a, b, d) => Number.isFinite(+v) ? Math.min(b, Math.max(a, +v)) : d; const pick = (v, o, d) => v in o ? v : d
@@ -59,7 +64,7 @@ export function clean (w) {
 const lev = (a, b) => { let r = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const n = [i]; for (let j = 1; j <= b.length; j++) n[j] = Math.min(r[j] + 1, n[j - 1] + 1, r[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); r = n } return r[b.length] }
 /** Qué pidió la voz. Con `exact` (lo que todavía se está diciendo) no se perdona ninguna letra. */
 export function hear (book, text, exact = false) {
-  const t = plain(text).replace(/^(?:(?:hey|oye|ok) )?(?:mon|jarvis) (?!cierra)/, ''); if (!t) return null
+  const t = book.said(plain(text)).replace(/^(?:(?:hey|oye|ok) )?(?:mon|jarvis) (?!cierra)/, ''); if (!t) return null
   const idea = !exact && /^(?:crea|creame|haz|hazme|inventa|inventame|programa|programame) (?:un |el )?(?:nuevo )?poder (?:de |que |con )?(.{3,200})$/.exec(t); if (idea) return { do: 'crear', idea: idea[1] }
   if (/^(?:mon )?cierra(?: (?:los )?poderes)?$/.test(t)) return { do: 'cerrar' }; if (/^(?:basta|detente|para|apaga(?: el poder)?|fin)$/.test(t)) return { do: 'parar' }; if (/^(?:todos los poderes|quita el set|sin set)$/.test(t)) return { do: 'set', set: null }
   const same = (a, b) => a === b || (!exact && Math.min(a.length, b.length) >= 5 && lev(a, b) <= (Math.max(a.length, b.length) >= 9 ? 2 : 1)); const w = t.split(' ')

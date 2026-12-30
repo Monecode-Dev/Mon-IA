@@ -8,8 +8,22 @@ import ia.mon.app.core.Routine
 import ia.mon.app.core.Routines
 import ia.mon.app.core.Tv
 
-class App : Application() { override fun onCreate() { super.onCreate(); me = this; runCatching { org.vosk.LibVosk.setLogLevel(org.vosk.LogLevel.WARNINGS) } }
+class App : Application() { override fun onCreate() { super.onCreate(); me = this; Named.load(); runCatching { org.vosk.LibVosk.setLogLevel(org.vosk.LogLevel.WARNINGS) } }
     companion object { lateinit var me: App private set } }
+
+/** El nombre propio: lo guarda y le enseña al oído cómo suena. */
+object Named {
+    val shown get() = Prefs.name.ifEmpty { "Mon" }
+    private val words by lazy { ia.mon.app.core.Voices(App.me.assets.open("estudio/voces.txt").use { String(it.readBytes()) }) }
+    @Synchronized private fun apply() = ia.mon.app.core.WakePhrase.call(Prefs.name, if (Prefs.name.isEmpty()) null else words)
+    fun load() { if (Prefs.name.isNotEmpty()) kotlin.concurrent.thread(name = "mon-nombre") { runCatching { apply() }.onFailure { android.util.Log.e("Mon", "nombre", it) } } }
+    /** Tarda un momento: se llama fuera de la pantalla. Devuelve lo que hay que contestar. */
+    fun set(raw: String): String {
+        val n = raw.trim().replace(Regex("\\s+"), " ").split(" ").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }; val own = if (n.equals("Mon", true) || n.equals("Mon IA", true)) "" else n
+        if (own.isNotEmpty()) ia.mon.app.core.Sound.problem(own)?.let { return it }
+        Prefs.name = own; Prefs.jarvis = false; apply(); return if (own.isEmpty()) "Listo, vuelvo a ser Mon." else "Listo, ahora me llamo $own. Di: Hey $own. También sigo respondiendo a Hey Mon."
+    }
+}
 
 /** Lo que Mon recuerda en este teléfono. No sale en copias de seguridad (allowBackup=false). */
 object Prefs {
@@ -37,6 +51,8 @@ object Prefs {
     var jarvis: Boolean get() = p.getBoolean("jarvis", false); set(v) = p.edit().putBoolean("jarvis", v).apply()
     /** Cómo le suena «Hey Mon» con tu voz: solo palabras, nunca audio. */
     var calls: Set<List<String>> get() = p.getStringSet("llamadas", null).orEmpty().map { it.split(" ") }.toSet(); set(v) = p.edit().putStringSet("llamadas", v.map { it.joinToString(" ") }.toSet()).apply()
+    /** El nombre propio que la persona le puso. Vacío: Mon. */
+    var name: String get() = p.getString("nombre", "").orEmpty(); set(v) = p.edit().putString("nombre", v).apply()
     var refresh: String? get() = p.getString("refresh", null); set(v) = p.edit().putString("refresh", v).apply()
     var verifier: String? get() = p.getString("verifier", null); set(v) = p.edit().putString("verifier", v).apply()
 }

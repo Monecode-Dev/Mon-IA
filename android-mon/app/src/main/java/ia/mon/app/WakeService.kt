@@ -28,23 +28,25 @@ class WakeService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, WakeService::class.java).setAction("parar"), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("escucha", "Mon está escuchando", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
-        val n = Notification.Builder(this, "escucha").setSmallIcon(R.drawable.ic_stat).setContentTitle(if (Assistant.live) "Modo activo: te estoy escuchando" else "Di «Hey Mon», «Mon IA» o «Jarvis»").setContentText(if (Assistant.live) "Di «Mon pasivo» para que solo atienda cuando lo llames." else "Escucho dentro del teléfono. Nada se envía hasta que me llames.").setOngoing(true).setContentIntent(open).apply { if (Assistant.live) addAction(Notification.Action.Builder(null, "Modo pasivo", PendingIntent.getService(this@WakeService, 3, Intent(this@WakeService, WakeService::class.java).setAction("pasivo"), PendingIntent.FLAG_IMMUTABLE)).build()) }.addAction(Notification.Action.Builder(null, "Dejar de escuchar", stop).build()).build()
+        val n = Notification.Builder(this, "escucha").setSmallIcon(R.drawable.ic_stat).setContentTitle(if (Assistant.live) "Modo activo: te estoy escuchando" else if (Prefs.name.isNotEmpty()) "Di «Hey ${Prefs.name}» o «Hey Mon»" else "Di «Hey Mon», «Mon IA» o «Jarvis»").setContentText(if (Assistant.live) "Di «Mon pasivo» para que solo atienda cuando lo llames." else "Escucho dentro del teléfono. Nada se envía hasta que me llames.").setOngoing(true).setContentIntent(open).apply { if (Assistant.live) addAction(Notification.Action.Builder(null, "Modo pasivo", PendingIntent.getService(this@WakeService, 3, Intent(this@WakeService, WakeService::class.java).setAction("pasivo"), PendingIntent.FLAG_IMMUTABLE)).build()) }.addAction(Notification.Action.Builder(null, "Dejar de escuchar", stop).build()).build()
         return n
     }
     @Volatile private var worker: Thread? = null; @Volatile private var over = false
     private fun loop() {
-        var spot: WakeSpotter? = null
+        var ear: WakeSpotter? = null
         // Con la pantalla apagada el procesador se duerme y dejaría de oír.
         val awake = getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "monia:oido").apply { setReferenceCounted(false) }
         try {
             @Suppress("WakelockTimeout") awake.acquire()
-            ia.mon.app.core.WakePhrase.mine = Prefs.calls; spot = WakeSpotter(Ear.model()); Log.i("Mon", "escuchando")
+            ia.mon.app.core.WakePhrase.mine = Prefs.calls; var spot = WakeSpotter(Ear.model()); ear = spot; Log.i("Mon", "escuchando")
+            var known = ia.mon.app.core.WakePhrase.grammar
             while (!over) {
+                if (known !== ia.mon.app.core.WakePhrase.grammar) { known = ia.mon.app.core.WakePhrase.grammar; ear = null; spot.close(); spot = WakeSpotter(Ear.model()); ear = spot } // le cambiaron el nombre
                 if (held > 0 || Assistant.busy) { Thread.sleep(40); continue }
                 val mic = try { Ear.mic() } catch (e: Exception) { Thread.sleep(3000); continue }
                 val b = ShortArray(Ear.CHUNK); var call: ia.mon.app.core.Call? = null; val live = Assistant.live; val open = OpenEar(); var zeros = 0; var peeking = false
                 try {
-                    while (!over && held == 0 && !Assistant.busy && call == null && live == Assistant.live) {
+                    while (!over && held == 0 && !Assistant.busy && call == null && live == Assistant.live && known === ia.mon.app.core.WakePhrase.grammar) {
                         val k = mic.read(b, 0, b.size); if (k <= 0) { Thread.sleep(500); break }
                         // Todo ceros: Android le dio el micrófono a otra app (una llamada, una grabadora).
                         zeros = if ((0 until k).all { b[it].toInt() == 0 }) zeros + 1 else 0; state = if (zeros > 20) "Otra app está usando el micrófono" else ""
@@ -56,7 +58,7 @@ class WakeService : Service() {
                 } finally { runCatching { mic.stop() }; mic.release(); if (peeking && call == null && !Assistant.busy) Assistant.peek(false) }
                 call?.let { Log.i("Mon", "me llamaron"); Assistant.wake(it.order, it.jarvis, it.pcm); Thread.sleep(150) }
             }
-        } catch (e: Throwable) { Log.e("Mon", "oído", e) } finally { spot?.close(); if (awake.isHeld) awake.release() }
+        } catch (e: Throwable) { Log.e("Mon", "oído", e) } finally { ear?.close(); if (awake.isHeld) awake.release() }
     }
     private var watcher: Watcher? = null
     override fun onDestroy() { over = true; watcher?.stop(); watcher = null; running = false; if (me === this) me = null; super.onDestroy() }

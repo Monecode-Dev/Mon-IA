@@ -1,16 +1,29 @@
 // Lo que Mon entiende en la compu sin gastar la IA. Cada orden sale como un objeto { do, … } que app.js ejecuta.
 import { plain } from './powers.js'
+import { far, sound } from './sonido.js'
 const HELLO = ['hey', 'ey', 'oye', 'ok', 'hola']; const VERBS = ['activo', 'pasivo', 'bloquea', 'apaga', 'abre', 'busca', 'escucha', 'activa', 'poderes']
 /** Lo que oye mientras espera que lo llamen: las llamadas y palabras parecidas, para no confundir «monte» con «mon». */
 export const DECOYS = `montaña monte monitor montón ramón mónica moneda monedas mono mona limón jamón jabón salmón camión demonio armonía ceremonia amoniaco montar montamos mucho mundo millón corazón razón común sermón mamá amor man no me mi muy más hay hoy ahí ay ya yo tú que qué de la el los las un una unos en y a es está son por para con se te lo le al del si sí como cómo pero hermano harina bonito tres dos uno tele casa oye hey hola bueno mira ven vamos tengo tiene esto eso ese esa monja mover moto modo momento mañana simón pon sube baja llama dime modo basta suave cuidado jarabe javier jardín servicio travis elvis harvey carlos martes vis bis volumen teléfono luz`.split(' ')
-export const PHRASES = [...HELLO.flatMap(h => [`${h} mon`, `${h} jarvis`]), 'mon ia', 'mon modo activo', 'mon modo pasivo', 'jarvis', ...VERBS.map(v => `mon ${v}`)]
-const CALL = new RegExp(`(?:^| )(?:(?:${HELLO.join('|')}) (?:mon|jarvis)|mon ia|mon(?= (?:${VERBS.join('|')}|modo (?:activo|pasivo))(?: |$))|jarvis)(?= |$)`)
+/** El nombre propio: cómo se escribe, cómo lo oye el reconocedor y las palabras que se le parecen. */
+let own = { name: '', forms: [], near: [] }; let CALL
+export const phrases = () => [...['mon', 'jarvis', ...own.forms].flatMap(n => HELLO.map(h => `${h} ${n}`)), 'mon ia', 'jarvis', ...own.forms, ...['mon', ...own.forms].flatMap(n => [...VERBS.map(v => `${n} ${v}`), `${n} modo activo`, `${n} modo pasivo`])]
+/** Las parecidas al nombre, menos el nombre mismo. */
+export const decoys = () => { const f = own.forms.map(plain); return [...DECOYS, ...own.near].filter(w => !f.includes(plain(w))) }
+export function setName (name = '', forms = [], near = []) {
+  own = { name: plain(name), forms, near }; const mine = [...new Set([own.name, ...forms.map(plain)])].filter(Boolean).sort((a, b) => b.length - a.length); const all = ['mon', 'jarvis', ...mine].join('|')
+  CALL = new RegExp(`(?:^| )(?:(?:${HELLO.join('|')}) (?:${all})|mon ia|(?:${['mon', ...mine].join('|')})(?= (?:${VERBS.join('|')}|modo (?:activo|pasivo))(?: |$))|jarvis${mine.length ? `|(?:${mine.join('|')})$` : ''})(?= |$)`)
+}
+setName()
+/** Solo lo llamaron, sin pedir nada todavía. */
+export const lone = t => called(t) && strip(t) === ''
 /** Solo vale al empezar a hablar: así «el salmón abre» no lo despierta. zzz es algo que no se entendió. */
 export const called = text => { const t = plain(text); const m = CALL.exec(t); return !!m && (m.index === 0 || (/^(?:zzz )+$/.test(t.slice(0, m.index + 1)) && HELLO.includes(m[0].trim().split(' ')[0]))) }
+/** Quita el nombre propio aunque el oído libre lo escriba a su manera: «ey novak abre» → «abre». */
+const noName = t => { if (!own.name) return t; const w = t.split(' '); let i = 0; while (i < 2 && HELLO.concat('el', 'eh', 'e', 'y', 'a', 'he', 'hay', 'ay').includes(w[i])) i++; const s = sound(own.name); for (const n of [3, 2, 1]) if (w.length >= i + n && far(sound(w.slice(i, i + n).join('')), s) <= Math.max(1, s.length * .34)) return w.slice(i + n).join(' '); return t }
 /** Lo dicho justo después de despertar: el oído libre escribe el nombre a su manera («hemón», «ey món»). */
-export const tail = text => strip(plain(text).replace(/^(?:(?:el|eh|e|y|a|he|hey|ey|hay|ay|oye|ok|hola|si) )*(?:\w{0,3}mon[dt]?|mom|jarvi\w*|harvis|charvis)(?: (?:ia|i a|y a))?(?= |$)/, ''))
+export const tail = text => strip(plain(text).replace(/^(?:(?:el|eh|e|y|a|he|hey|ey|hay|ay|oye|ok|hola|si) )*(?:\w{0,3}mon[dt]?|mom|jarvi\w*|harvis|charvis)(?: (?:ia|i a|y a))?(?= |$)/, '').replace(/^.*$/, noName))
 /** Quita la llamada y lo que se oyó antes: «eh hey mon abre youtube» → «abre youtube». */
-export const strip = text => { const t = plain(text); const m = CALL.exec(t); return (m ? t.slice(m.index + m[0].length) : t.replace(/^(?:hey )?(?:mon|mom|jarvis) (?:ia )?/, '')).trim().replace(/^(?:por favor|porfa|podrias|puedes|quiero que) /, '').replace(/ (?:por favor|porfa|please)$/, '') }
+export const strip = text => { const t = plain(text); const m = CALL.exec(t); return (m ? t.slice(m.index + m[0].length) : t.replace(new RegExp(`^(?:hey )?(?:mon|mom|jarvis${own.name ? '|' + own.name : ''}) (?:ia )?`), '')).trim().replace(/^(?:por favor|porfa|podrias|puedes|quiero que) /, '').replace(/ (?:por favor|porfa|please)$/, '') }
 export const SITES = { youtube: 'https://www.youtube.com', netflix: 'https://www.netflix.com', whatsapp: 'https://web.whatsapp.com', gmail: 'https://mail.google.com', correo: 'https://mail.google.com', google: 'https://www.google.com', spotify: 'https://open.spotify.com', chatgpt: 'https://chatgpt.com', claude: 'https://claude.ai', facebook: 'https://www.facebook.com', instagram: 'https://www.instagram.com', tiktok: 'https://www.tiktok.com', twitter: 'https://x.com', discord: 'https://discord.com/app', twitch: 'https://www.twitch.tv', disney: 'https://www.disneyplus.com', roblox: 'https://www.roblox.com', drive: 'https://drive.google.com', maps: 'https://maps.google.com', github: 'https://github.com', 'mon ia': 'https://mon-ia-system.vercel.app' }
 const SEARCH = { youtube: 'https://www.youtube.com/results?search_query=', google: 'https://www.google.com/search?q=', netflix: 'https://www.netflix.com/search?q=', spotify: 'https://open.spotify.com/search/', wikipedia: 'https://es.wikipedia.org/w/index.php?search=', maps: 'https://www.google.com/maps/search/', imagenes: 'https://www.google.com/search?udm=2&q=', tiktok: 'https://www.tiktok.com/search?q=' }
 export const searchUrl = (q, where = 'google') => (SEARCH[where] || SEARCH.google) + encodeURIComponent(q)
@@ -71,3 +84,6 @@ export function understand (said) {
 }
 /** Lo que la IA puede pedir por su cuenta con «HAZ: …». Nada de apagar, cerrar ni bloquear. */
 export const SAFE = new Set(['abrir', 'buscar', 'volumen', 'tecla', 'captura', 'minimizar', 'holo', 'mapa', 'ruta', 'poderes', 'timer', 'hora', 'fecha', 'cuenta'])
+
+/** «Te llamas Nova», «quiero llamarte Nova». */
+export const rename = text => { const m = /^(?:(?:ahora|desde ahora|a partir de ahora|desde hoy) )?(?:te llamas|te llamaras|tu nombre es|tu nombre sera|quiero llamarte|quiero que te llames|te voy a llamar|cambia tu nombre a|ponte de nombre) ([a-zñ ]{2,24})$/.exec(strip(text)); return m && !/^(?:como|asi|que)\b/.test(m[1]) ? m[1] : null }

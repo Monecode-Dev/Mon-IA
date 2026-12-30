@@ -1,6 +1,7 @@
 // La pantalla de los poderes (y del holograma con la mano). La usan el teléfono, dentro de un WebView, y la compu.
 import { MANUAL, read } from './manual.js'
 import { ANCHORS, Book, Box, DOES, STYLES, Stage, WHENS, clean, hear } from './powers.js'
+import { Voices } from './sonido.js'
 import { HoloView } from './holo.js'
 const $ = id => document.getElementById(id); const app = window.MonApp || (window.parent !== window && window.parent.monApp) || {}; const phone = !!app.phone
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e }
@@ -17,6 +18,7 @@ fx.onEnd = status
 
 // ───── Voz ─────
 const sendWords = () => app.words?.(JSON.stringify(book.words()))
+fetch('voces.txt').then(r => r.text()).then(t => { book.hearing(new Voices(t)); sendWords() }).catch(e => console.warn('voces', e))
 window.monWords = sendWords
 /** Lo llaman el teléfono y la compu con lo que van oyendo. */
 window.monHear = (text, partial) => {

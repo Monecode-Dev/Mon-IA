@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { best, calc, called, strip, tail, understand } from './app/orders.js'
+import { best, calc, called, lone, phrases, rename, setName, strip, tail, understand } from './app/orders.js'
+import { Voices, nameProblem } from './app/sonido.js'
+import { readFileSync } from 'node:fs'
 import { city, fit, parse, photos, ready, NAMES } from './app/shapes.js'
 const u = s => { const r = understand(s); return r && r.map(x => { const { do: d, ...o } = x; return [d, ...Object.values(o)].join(':') }).join(' | ') }
 test('despierta con su nombre y no con palabras parecidas', () => { for (const s of ['hey mon', 'oye mon abre youtube', 'mon ia', 'jarvis', 'mon poderes', 'zzz hey jarvis']) assert.ok(called(s), s); for (const s of ['montaña', 'ramón abre', 'monte', 'el mon', 'hey', 'hola mamá', 'mono activo', 'zzz mon abre', 'el mon abre la puerta']) assert.ok(!called(s), s); for (const s of ['hemón abre youtube', 'ey món abre youtube', 'hey mon abre youtube', 'mon ia abre youtube', 'jarvis abre youtube']) assert.equal(tail(s), 'abre youtube', s); assert.equal(tail('hemón'), ''); assert.equal(strip('eh hey mon abre youtube por favor'), 'abre youtube') })
@@ -12,3 +14,9 @@ test('hologramas, mapas, rutas y poderes', () => { for (const [s, e] of Object.e
 test('calculadora', () => { assert.equal(calc('2 más 3 por 4'), 14); assert.equal(calc('cinco al cuadrado'), 25); assert.equal(calc('raíz cuadrada de 81'), 9); assert.equal(calc('mil doscientos entre tres'), 400); assert.equal(calc('1 entre 0'), null); assert.equal(calc('alert(1)'), null) })
 test('elige la app que más se parece', () => { const a = ['Google Chrome', 'Spotify', 'Visual Studio Code', 'Bloc de notas', 'Calculadora', 'Minecraft Launcher', 'Desinstalar Spotify']; for (const [s, e] of [['chrome', 'Google Chrome'], ['spotifai', null], ['spotify', 'Spotify'], ['espotify', 'Spotify'], ['minecraft', 'Minecraft Launcher'], ['la calculadora', 'Calculadora'], ['fortnite', null]]) assert.equal(best(s, a), e, s) })
 test('los modelos se arman', () => { for (const n of NAMES) { const h = ready(n); assert.ok(h.parts.length && h.parts.every(p => [...p.lines, ...p.dots].every(Number.isFinite)), n) } assert.equal(parse('no', 'x'), null); assert.equal(parse('{"titulo":"T","p":[["caja","a",0,0,0,1,1,1],["cono","b",0,1,0,1,1,1],["esfera","c",0,2,0,1,1,1]]}', 'x').parts.length, 3); const g = new Uint8Array(400).map((_, i) => i % 20 < 10 ? 20 : 220); assert.equal(photos('Taza', [{ w: 20, h: 20, g }]).facts[0], '1 vista'); assert.ok(fit); assert.equal(city('x', 9, -84, 260, []), null) })
+
+test('nombre propio', () => {
+  const v = new Voices(readFileSync(new URL('./app/voces.txt', import.meta.url), 'utf8')); assert.ok(!called('hey nova')); setName('Nova', v.forms('Nova'), ['novia'])
+  try { for (const s of ['hey nova', 'nova', 'nova abre youtube', 'hey mon', 'jarvis']) assert.ok(called(s), s); for (const s of ['nova estaba ahi', 'la nova', 'novia']) assert.ok(!called(s), s); assert.ok(lone('hey nova') && lone('nova') && lone('hey mon') && !lone('nova abre')); assert.ok(phrases().includes('hey nova')); assert.equal(strip('hey nova abre youtube'), 'abre youtube'); assert.equal(tail('ey noba abre youtube'), 'abre youtube'); assert.equal(tail('hemón abre youtube'), 'abre youtube') } finally { setName() }
+  assert.ok(!called('hey nova')); assert.equal(rename('Hey Mon, te llamas Nova'), 'nova'); assert.equal(rename('cómo te llamas'), null); assert.ok(nameProblem('yo')); assert.ok(nameProblem('hola')); assert.equal(nameProblem('Nova'), null)
+})

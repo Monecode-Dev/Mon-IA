@@ -22,6 +22,21 @@ class CoreTest {
     @Test fun `quita la llamada de lo dictado`() {
         assertEquals("apaga la tele", WakePhrase.strip("Hey Mon, apaga la tele")); assertEquals("qué hora es", WakePhrase.strip("mon ia qué hora es")); assertEquals("", WakePhrase.strip("Mon IA")); assertEquals("montaña rusa", WakePhrase.strip("montaña rusa"))
     }
+    private val voices by lazy { Voices(java.io.File("../../monpc/app/voces.txt").readText()) }
+    @Test fun `lo que el oido no conoce se escribe como suena`() {
+        assertEquals("anti gravedad", voices.forms("antigravedad").first()); assertEquals("in finito", voices.forms("Infinito").first()); assertTrue("púrpura" in voices.forms("purpura")); assertEquals(listOf("enredadera"), voices.forms("enredadera"))
+        assertEquals("baka", Sound.of("vaca")); assertNotNull(Sound.problem("yo")); assertNotNull(Sound.problem("Hola")); assertNull(Sound.problem("Nova"))
+    }
+    @Test fun `atiende por el nombre que le pusieron`() {
+        fun say(t: String) = WakePhrase.find(t.split(" ").mapIndexed { i, w -> Word(w, i * .3, i * .3 + .28) })
+        try {
+            assertNull(say("hey nova")); WakePhrase.call("Nova", voices)
+            assertNotNull(say("hey nova")); assertNotNull(say("nova")); assertEquals("apaga", say("nova apaga la tele")!!.verb); assertNull(say("nova estaba en el parque")); assertNotNull(say("hey mon")); assertNotNull(say("jarvis"))
+            assertEquals("abre YouTube", WakePhrase.strip("Hey Nova, abre YouTube")); assertEquals("abre YouTube", WakePhrase.strip("oye noba abre YouTube")); assertEquals("apaga la tele", WakePhrase.strip("Nova apaga la tele")); assertEquals("hola mamá cómo estás", WakePhrase.strip("hola mamá cómo estás")); assertEquals(false, WakePhrase.who("Hey Nova, hola"))
+            WakePhrase.call("Zorry", voices); assertEquals("qué hora es", WakePhrase.strip("hey sorry qué hora es")); assertNull(say("hey nova"))
+        } finally { WakePhrase.call("", null) }
+        assertNull(say("hey zorry")); assertEquals("nova", Persona.rename("Hey Mon, te llamas Nova")); assertEquals("luna", Persona.rename("quiero llamarte Luna")); assertNull(Persona.rename("cómo te llamas")); assertNull(Persona.rename("te llamas como mi perro"))
+    }
     @Test fun `el silencio y el ruido parejo no cuentan como voz`() {
         val l = Loudness(); val quiet = ShortArray(1600) { (it % 7 * 5).toShort() }; repeat(30) { l.isVoice(quiet, 1600) }
         assertFalse(l.isVoice(quiet, 1600)); assertTrue(l.isVoice(ShortArray(1600) { (3000 * Math.sin(it / 5.0)).toInt().toShort() }, 1600)); assertFalse(l.isVoice(quiet, 0))

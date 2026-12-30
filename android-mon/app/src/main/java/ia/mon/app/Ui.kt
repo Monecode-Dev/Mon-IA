@@ -111,7 +111,7 @@ object Ui {
         fun enter() { if (still) return; box.alpha = 0f; box.translationY = context.dp(28).toFloat(); box.animate().alpha(1f).translationY(0f).setDuration(110).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start() }
         fun show(v: View) {
             if (jarvis != Prefs.jarvis) { jarvis = Prefs.jarvis; paint() }
-            name.text = if (Prefs.jarvis) "JARVIS" else "MON IA"; you.text = if (v.you.isEmpty()) "" else "«${v.you}»"; you.visibility = if (v.you.isEmpty()) GONE else VISIBLE; mon.text = v.mon; mon.visibility = if (v.mon.isEmpty()) GONE else VISIBLE
+            name.text = if (Prefs.jarvis) "JARVIS" else Prefs.name.uppercase().ifEmpty { "MON IA" }; you.text = if (v.you.isEmpty()) "" else "«${v.you}»"; you.visibility = if (v.you.isEmpty()) GONE else VISIBLE; mon.text = v.mon; mon.visibility = if (v.mon.isEmpty()) GONE else VISIBLE
             state.text = label(if (v.ask) "¿Sí o no?" else when (v.mood) { Mood.LISTENING -> "Escuchando"; Mood.THINKING -> "Pensando"; Mood.SPEAKING -> "Hablando"; Mood.QUIET -> "" }); asks.visibility = if (v.ask) VISIBLE else GONE; hint.visibility = if (v.ask) GONE else VISIBLE; core.set(v.mood, v.level)
         }
     }

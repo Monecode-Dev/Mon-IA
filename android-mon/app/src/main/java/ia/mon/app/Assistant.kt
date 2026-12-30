@@ -97,6 +97,7 @@ object Assistant {
     private suspend fun handle(said: String, inside: Boolean = false): String {
         if (!inside) {
             set(Mood.THINKING, you = WakePhrase.strip(said), mon = "")
+            Persona.rename(said)?.let { n -> return withContext(Dispatchers.Default) { Named.set(n) } }
             Routines.request(said)?.let { return if (Phone.locked()) "Desbloquea el teléfono y te ayudo con eso." else manage(it) }
             Holos.request(said)?.let { return holo(it) }
             Modes.request(said)?.let { q -> mode(q, said)?.let { return it } }
@@ -110,7 +111,7 @@ object Assistant {
         if (k == null) return if (Phone.locked()) "Desbloquea el teléfono y te ayudo con eso." else think(said, inside)
         if (k == Command.Stop) return ""
         if (k is Command.Mode) { mode(k.active); return if (k.active) "Modo activo. Te escucho sin que me llames, hasta que digas Mon pasivo." else "Modo pasivo. Llámame cuando me necesites." }
-        if (k is Command.Speak) { Prefs.jarvis = k.jarvis; return if (k.jarvis) "Jarvis a su servicio." else "¡Listo, soy Mon otra vez!" }
+        if (k is Command.Speak) { Prefs.jarvis = k.jarvis; return if (k.jarvis) "Jarvis a su servicio." else "¡Listo, soy ${Named.shown} otra vez!" }
         if (isTv(k)) { tvAt = System.currentTimeMillis(); return withContext(Dispatchers.IO) { TvLink.run(k) } }
         // Con el teléfono bloqueado cualquiera podría hablarle: solo lo que no abre ni muestra nada tuyo.
         if (Phone.locked() && (k is Command.OpenApp || k is Command.Call || k is Command.Power || k is Command.Search || k is Command.Go || k is Command.Panel || k is Command.Watch || k is Command.Tile || k == Command.Nav.NOTIFICATIONS || k == Command.Nav.SCREENSHOT || k == Command.Nav.RECENTS)) return "Desbloquea el teléfono y te ayudo con eso."
@@ -224,7 +225,7 @@ object Assistant {
     internal suspend fun think(said: String, inside: Boolean, quick: Boolean = true): String {
         val doubts = Ear.doubts.filter { it != said }; Ear.doubts = emptyList()
         val turn = ArrayList<Msg>(); turn.add(Msg("user", if (doubts.isEmpty()) said else "$said\n(El dictado dudó y también oyó: ${doubts.joinToString(" / ")})")); var screen: Screen? = null; var typed = ""; var pill = false
-        val system = Agent.system(HandsService.me != null, Prefs.tv != null || Ir.has, if (inside) emptyList() else Prefs.routines.map { it.phrase }, Prefs.jarvis)
+        val system = Agent.system(HandsService.me != null, Prefs.tv != null || Ir.has, if (inside) emptyList() else Prefs.routines.map { it.phrase }, Prefs.jarvis, Prefs.name)
         val past = Memory.context(Prefs.facts, Memo.talks).flatMap { (you, mon) -> listOf(Msg("user", you), Msg("assistant", org.json.JSONObject().put("decir", mon).put("accion", "listo").toString())) }; var next: Step? = null
         fun back(t: String) { turn.add(Msg("user", t)) }
         suspend fun see(note: String) { // las pantallas viejas ya no sirven: se quitan para no gastar de más

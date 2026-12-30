@@ -61,14 +61,14 @@ class MainActivity : Activity() {
     }
     @SuppressLint("BatteryLife") private fun home(mine: Boolean, on: Boolean) {
         list.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL
-            addView(text(if (Prefs.jarvis) "JARVIS" else "MON IA", 22f, Ui.TEXT, bold = true).apply { letterSpacing = 0.2f; isAccessibilityHeading(this) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text(if (Prefs.jarvis) "JARVIS" else Prefs.name.uppercase().ifEmpty { "MON IA" }, 22f, Ui.TEXT, bold = true).apply { letterSpacing = 0.2f; isAccessibilityHeading(this) }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(android.view.View(context).apply { background = Ui.dot(if (on && mine) Ui.OK else if (on) Ui.ACCENT else Ui.BAD) }, dp(9), dp(9)); addView(text(if (on && Assistant.live) "Modo activo" else if (on) "Escuchando" else "Apagado", 14f, Ui.TEXT).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(-2, -2)) })
-        core = Ui.Core(this).apply { contentDescription = "Hablar con ${if (Prefs.jarvis) "Jarvis" else "Mon"}"; isClickable = true; isFocusable = true; accessibilityDelegate = object : android.view.View.AccessibilityDelegate() { override fun onInitializeAccessibilityNodeInfo(h: android.view.View, i: android.view.accessibility.AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(h, i); i.className = Button::class.java.name } }; setOnClickListener { if (!Ear.allowed()) ask(Manifest.permission.RECORD_AUDIO) else startActivity(Intent(this@MainActivity, AssistActivity::class.java)) } }
+        core = Ui.Core(this).apply { contentDescription = "Hablar con ${if (Prefs.jarvis) "Jarvis" else Named.shown}"; isClickable = true; isFocusable = true; accessibilityDelegate = object : android.view.View.AccessibilityDelegate() { override fun onInitializeAccessibilityNodeInfo(h: android.view.View, i: android.view.accessibility.AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(h, i); i.className = Button::class.java.name } }; setOnClickListener { if (!Ear.allowed()) ask(Manifest.permission.RECORD_AUDIO) else startActivity(Intent(this@MainActivity, AssistActivity::class.java)) } }
         list.addView(core, LinearLayout.LayoutParams(dp(250), dp(250)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(6) })
-        list.addView(text(if (!on) "Completa los pasos de abajo para que te escuche." else if (Assistant.live) "Háblame directo. Di «Mon pasivo» para descansar." else "Toca el núcleo o di «Hey Mon», «Mon IA» o «Jarvis».", 16f, Ui.TEXT, 6).apply { gravity = Gravity.CENTER })
+        list.addView(text(if (!on) "Completa los pasos de abajo para que te escuche." else if (Assistant.live) "Háblame directo. Di «Mon pasivo» para descansar." else if (Prefs.name.isNotEmpty()) "Toca el núcleo o di «Hey ${Prefs.name}»." else "Toca el núcleo o di «Hey Mon», «Mon IA» o «Jarvis».", 16f, Ui.TEXT, 6).apply { gravity = Gravity.CENTER })
         ear = text(hearing(), 14f, Ui.SOFT, 6).apply { gravity = Gravity.CENTER; minLines = 2 }; list.addView(ear)
         if (on && !mine) list.addView(text("Sin el paso «App de asistente digital», Android me quita el micrófono cuando sales de la app.", 14f, Ui.BAD, 4).apply { gravity = Gravity.CENTER })
-        list.addView(LinearLayout(this).apply { for (j in listOf(false, true)) { val sel = Prefs.jarvis == j; addView(Button(context).apply { text = if (j) "Jarvis" else "Mon"; isAllCaps = false; textSize = 16f; isSelected = sel; setTextColor(if (sel) Ui.BG else Ui.TEXT); background = Ui.press(context, if (sel) Ui.ACCENT else 0xFF101E33.toInt(), if (sel) 0 else Ui.fade(Ui.ACCENT, 90)); minHeight = dp(50); stateListAnimator = null; setOnClickListener { Prefs.jarvis = j; draw(); hear(if (j) Mascot.JARVIS else Prefs.voice) } }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (j) marginStart = dp(10) }) } }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        list.addView(LinearLayout(this).apply { for (j in listOf(false, true)) { val sel = Prefs.jarvis == j; addView(Button(context).apply { text = if (j) "Jarvis" else Named.shown; isAllCaps = false; textSize = 16f; isSelected = sel; setTextColor(if (sel) Ui.BG else Ui.TEXT); background = Ui.press(context, if (sel) Ui.ACCENT else 0xFF101E33.toInt(), if (sel) 0 else Ui.fade(Ui.ACCENT, 90)); minHeight = dp(50); stateListAnimator = null; setOnClickListener { Prefs.jarvis = j; draw(); hear(if (j) Mascot.JARVIS else Prefs.voice) } }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (j) marginStart = dp(10) }) } }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         panel("Poderes y hologramas") {
             addView(text("Di «Hey Mon, poderes» o «hazme un holograma de una moto». Con la cámara salen de tu mano.", top = 4))
             button("Abrir los poderes", true) { PowersActivity.open(null) }
@@ -92,7 +92,10 @@ class MainActivity : Activity() {
         if (mine && Build.MANUFACTURER.lowercase() in setOf("samsung", "xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "vivo", "oneplus", "tecno", "infinix")) panel("Si deja de oírte al rato") {
             addView(text(if (Build.MANUFACTURER.equals("samsung", true)) "Tu Samsung puede dormir las apps. En Ajustes → Batería → Límites de uso en segundo plano → Apps que nunca se suspenden, agrega Mon IA." else "Algunos teléfonos cierran las apps para ahorrar. En la información de la app, activa «Inicio automático» y pon la batería «Sin restricciones».", top = 4)); button("Abrir info de la app") { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
         }
-        panel("Tu forma de decir «Hey Mon»") {
+        panel("Su nombre") {
+            addView(text(if (Prefs.name.isEmpty()) "Ponle el nombre que quieras y llámalo así. También por voz: «Hey Mon, te llamas Nova»." else "Se llama ${Prefs.name}. Di «Hey ${Prefs.name}». «Hey Mon» sigue funcionando.", top = 4)); button(if (Prefs.name.isEmpty()) "Ponerle nombre" else "Cambiar nombre") { rename() }
+        }
+        panel("Tu forma de decir «Hey ${Named.shown}»") {
             addView(text(if (teach.isNotEmpty()) teach else "Si no te oye o entiende otra cosa, como «Simón», dilo cuatro veces y se acostumbra a tu voz. Solo guarda cómo le suena, no el audio.", 15f, if (teach.isNotEmpty()) Ui.ACCENT else Ui.SOFT, 4))
             if (!teaching) button(if (Prefs.calls.isEmpty()) "Enseñarle mi voz" else "Enseñarle otra vez") { if (!Ear.allowed()) ask(Manifest.permission.RECORD_AUDIO) else teach() }
         }
@@ -168,6 +171,12 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL; background = Ui.press(context, 0xFF0F1B2E.toInt(), Ui.fade(Ui.ACCENT, 45)); setPadding(dp(12), dp(8), dp(4), dp(8)); minimumHeight = dp(52); isClickable = true; setOnClickListener { on() }
         addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(text(title, 16f, Ui.TEXT, bold = true)); addView(text(desc, 13f)) }, LinearLayout.LayoutParams(0, -2, 1f))
         if (action != null) addView(text(action, 15f, Ui.ACCENT).apply { setPadding(dp(14), dp(14), dp(12), dp(14)); contentDescription = spoken; setOnClickListener { act() } }, LinearLayout.LayoutParams(-2, -2)) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    private fun rename() {
+        val f = EditText(this).apply { hint = "Nova"; setText(Prefs.name); textSize = 16f; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0); addView(f); addView(text("Los nombres de dos o más sílabas se oyen mejor. Déjalo vacío para volver a Mon.", 13f, top = 8)) }
+        fun save(n: String) { scope.launch { toast(withContext(Dispatchers.Default) { runCatching { Named.set(n) }.getOrDefault("No pude cambiar el nombre.") }); draw() } }
+        AlertDialog.Builder(this).setTitle("¿Cómo se llama?").setView(box).setPositiveButton("Guardar") { _, _ -> save(f.text.toString()) }.setNegativeButton("Cancelar", null).glass()
+    }
     /** @param old el que se cambia, o null si es nuevo. */
     private fun edit(old: Routine?, from: Routine) {
         fun field(hint: String, value: String, lines: Int) = EditText(this).apply { this.hint = hint; setText(value); textSize = 16f; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or (if (lines > 1) android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0); if (lines > 1) { minLines = lines; gravity = Gravity.TOP } }
@@ -185,9 +194,9 @@ class MainActivity : Activity() {
         WakeService.hold(true)
         try {
             delay(400); val takes = ArrayList<List<String>>()
-            for (n in 1..4) { teach = "Di «Hey Mon» ahora ($n de 4)"; draw(); val pcm = withContext(Dispatchers.IO) { Ear.record { isActive } }; teach = "Un momento…"; draw(); takes.add(if (pcm.isEmpty()) emptyList() else withContext(Dispatchers.Default) { WakeSpotter.callWords(Ear.model(), pcm) }); delay(350) }
+            for (n in 1..4) { teach = "Di «Hey ${Named.shown}» ahora ($n de 4)"; draw(); val pcm = withContext(Dispatchers.IO) { Ear.record { isActive } }; teach = "Un momento…"; draw(); takes.add(if (pcm.isEmpty()) emptyList() else withContext(Dispatchers.Default) { WakeSpotter.callWords(Ear.model(), pcm) }); delay(350) }
             val said = takes.filter { it.isNotEmpty() }; val already = said.count { WakePhrase.known(it) }; val more = WakePhrase.learn(said); Prefs.calls = Prefs.calls + more; WakePhrase.mine = Prefs.calls
-            teach = when { said.isEmpty() -> "No te oí. Acércate un poco e inténtalo otra vez."; already == 4 -> "Te entendí las cuatro veces. ¡Ya está listo!"; more.isNotEmpty() -> "Aprendí tu forma de decirlo. Pruébalo: «Hey Mon»."; already > 0 -> "Te entendí $already de 4. Prueba más despacio, separando un poco: «Hey… Mon»."; else -> "Todavía no lo distingo bien. Prueba más cerca y despacio, o di «Mon IA»." }
+            teach = when { said.isEmpty() -> "No te oí. Acércate un poco e inténtalo otra vez."; already == 4 -> "Te entendí las cuatro veces. ¡Ya está listo!"; more.isNotEmpty() -> "Aprendí tu forma de decirlo. Pruébalo: «Hey ${Named.shown}»."; already > 0 -> "Te entendí $already de 4. Prueba más despacio, separando un poco: «Hey… ${Named.shown}»."; else -> "Todavía no lo distingo bien. Prueba más cerca y despacio, o di «Mon IA»." }
         } catch (e: CancellationException) { throw e } catch (e: Throwable) { teach = "No pude usar el micrófono. Inténtalo otra vez." }
         finally { WakeService.hold(false); teaching = false; if (!isDestroyed) draw() }
     } }

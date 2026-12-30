@@ -72,7 +72,7 @@ class HandsService : AccessibilityService() {
     fun showPill(on: Boolean) { working = on; pillNow(on) }
     private fun pillNow(on: Boolean) = mainExecutor.execute {
         val wm = getSystemService(WindowManager::class.java); pill?.let { runCatching { wm.removeView(it) } }; pill = null; if (!on) return@execute
-        val d = resources.displayMetrics.density; val v = TextView(this).apply { text = (if (Prefs.jarvis) "Jarvis" else "Mon") + " está usando el teléfono · Parar"; setTextColor(Ui.BG); textSize = 14f; setPadding((18 * d).toInt(), (11 * d).toInt(), (18 * d).toInt(), (11 * d).toInt()); background = Ui.press(this@HandsService, Ui.ACCENT, 0); setOnClickListener { Assistant.stop() } }
+        val d = resources.displayMetrics.density; val v = TextView(this).apply { text = (if (Prefs.jarvis) "Jarvis" else Named.shown) + " está usando el teléfono · Parar"; setTextColor(Ui.BG); textSize = 14f; setPadding((18 * d).toInt(), (11 * d).toInt(), (18 * d).toInt(), (11 * d).toInt()); background = Ui.press(this@HandsService, Ui.ACCENT, 0); setOnClickListener { Assistant.stop() } }
         runCatching { wm.addView(v, WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (40 * d).toInt() }); pill = v }
     }
     companion object { @Volatile var me: HandsService? = null; private set }

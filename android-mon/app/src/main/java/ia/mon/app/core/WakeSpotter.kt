@@ -9,7 +9,7 @@ data class Call(val order: String, val jarvis: Boolean, val pcm: ShortArray? = n
 
 /** Busca la llamada en el audio que le van pasando. */
 class WakeSpotter(private val model: Model) {
-    private fun fresh() = Recognizer(model, RATE.toFloat(), WakePhrase.GRAMMAR).apply { setWords(true) }
+    private fun fresh() = Recognizer(model, RATE.toFloat(), WakePhrase.grammar).apply { setWords(true) }
     private var rec = fresh()
     // Vosk cuenta el tiempo desde que se creó, no desde cada frase: por eso se lleva la cuenta de lo ya oído.
     private var fed = 0L; private var base = 0L; private val words = ArrayList<Word>()
@@ -37,7 +37,7 @@ class WakeSpotter(private val model: Model) {
         if (!done && said.size < if (heard) 100 else 50) return null
         near = false; val cut = quiet < end; val got = words + heardWords(rec.finalResult); val all = join(said)
         // Si sonó parecido pero no quedó claro, lo repasa desde cero: así acierta más sin aflojar la regla.
-        val hit = WakePhrase.find(got, whole) ?: if (got.any { it.text in NEAR }) WakePhrase.find(listenAgain(model, all), whole) else null
+        val hit = WakePhrase.find(got, whole) ?: if (got.any { it.text in NEAR } || WakePhrase.close(got)) WakePhrase.find(listenAgain(model, all), whole) else null
         // Una frase cortada a medias deja su final para la siguiente vuelta: la llamada podía caer justo en el corte.
         val tail = if (cut && hit == null) said.takeLast(8) else emptyList(); said.clear(); pre.clear(); pre.addAll(tail)
         if (fed > RATE * 3600L) { rec.close(); rec = fresh(); fed = 0 } else rec.reset(); whole = !cut
@@ -57,7 +57,7 @@ class WakeSpotter(private val model: Model) {
         private fun run(r: Recognizer, pcm: ShortArray, f: (String) -> Unit) { var i = 0; while (i < pcm.size) { val n = minOf(CHUNK, pcm.size - i); if (r.acceptWaveForm(pcm.copyOfRange(i, i + n), n)) f(r.result); i += n }; f(r.finalResult) }
         /** Las palabras que el oído de la llamada entiende en una grabación. */
         fun callWords(model: Model, pcm: ShortArray): List<String> = listenAgain(model, pcm).map { it.text }
-        private fun listenAgain(model: Model, pcm: ShortArray): List<Word> = Recognizer(model, RATE.toFloat(), WakePhrase.GRAMMAR).use { r -> r.setWords(true); val out = ArrayList<Word>(); run(r, pcm + ShortArray(RATE / 2)) { out.addAll(WakePhrase.words(it)) }; out }
+        private fun listenAgain(model: Model, pcm: ShortArray): List<Word> = Recognizer(model, RATE.toFloat(), WakePhrase.grammar).use { r -> r.setWords(true); val out = ArrayList<Word>(); run(r, pcm + ShortArray(RATE / 2)) { out.addAll(WakePhrase.words(it)) }; out }
         /** Una orden: la oye libre y, si no queda clara, otra vez solo con palabras de órdenes. */
         fun order(model: Model, pcm: ShortArray): String { val free = transcribe(model, pcm); if (Commands.parse(free) != null) return free
             return Understand.pick(free, Recognizer(model, RATE.toFloat(), Understand.GRAMMAR).use { r -> val o = StringBuilder(); run(r, pcm) { o.append(JSONObject(it).optString("text")).append(' ') }; o.toString().trim().replace(Regex("\\s+"), " ") }) }

@@ -11,7 +11,7 @@ android {
     namespace = "ia.mon.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "1.3"
+        applicationId = "ia.mon.app"; minSdk = 26; targetSdk = 35; versionCode = 5; versionName = "1.3.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + if (project.hasProperty("emulador")) listOf("x86_64") else emptyList() }
     }
     signingConfigs { if (keystore != null) create("mon") { storeFile = keystore; storePassword = System.getenv("MON_KEYSTORE_PASSWORD"); keyAlias = "monia"; keyPassword = System.getenv("MON_KEYSTORE_PASSWORD") } }
@@ -57,7 +57,7 @@ android.sourceSets.getByName("main").assets.srcDir(voskDir)
 // Los poderes y el holograma con la mano: la misma página que usa la app de compu, con MediaPipe (Apache 2.0) dentro para seguir la mano sin internet.
 val studioDir = layout.buildDirectory.dir("generated/estudio")
 val studio by tasks.registering {
-    val page = rootProject.file("../monpc/app"); val files = listOf("mano.html", "mano.js", "estudio.js", "estudio.css", "powers.js", "holo.js", "manual.js", "caja.html")
+    val page = rootProject.file("../monpc/app"); val files = listOf("mano.html", "mano.js", "estudio.js", "estudio.css", "powers.js", "sonido.js", "voces.txt", "holo.js", "manual.js", "caja.html")
     inputs.files(files.map { page.resolve(it) }); outputs.dir(studioDir)
     doLast {
         fun get(name: String, url: String, sha: String): File { val f = temporaryDir.resolve(name); fun hash() = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
