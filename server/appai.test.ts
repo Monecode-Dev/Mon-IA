@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APP_AI_DEFAULT_CAP, APP_AI_MAX_CAP, AppAiInputError, appSystemPrompt, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages } from "./appai.js";
+import { APP_AI_DEFAULT_CAP, APP_AI_MAX_CAP, AppAiInputError, appSystemPrompt, buildAppMessages, cleanSystem, isAppAiModel, normalizeCap, normalizeMaxTokens, parseAppMessages , parseAppImage, withImage } from "./appai.js";
 import { modelsForPlan } from "./plans.js";
 
 describe("IA dentro de las apps: modelos del plan", () => {
@@ -55,5 +55,15 @@ describe("IA dentro de las apps: mensajes", () => {
     expect(p.indexOf("Instrucciones del creador")).toBeGreaterThan(p.indexOf("contraseñas"));
     const m = buildAppMessages("Dragones", "", [{ role: "user", content: "hola" }]);
     expect(m[0].role).toBe("system"); expect(m[m.length - 1]).toMatchObject({ role: "user", content: "hola" });
+  });
+});
+
+describe("la imagen que manda la app de Android cuando juega por la persona", () => {
+  it("va junto al último mensaje y solo si es una foto de verdad", () => {
+    const img = "data:image/jpeg;base64,AAAA";
+    expect(parseAppImage(undefined)).toBeNull(); expect(parseAppImage(img)).toBe(img);
+    for (const bad of ["https://sitio.com/a.jpg", "data:text/html;base64,AAAA", 5, "data:image/jpeg;base64," + "A".repeat(900_000)]) expect(() => parseAppImage(bad)).toThrow(AppAiInputError);
+    const m = buildAppMessages("Mon asistente", "", [{ role: "user", content: "uno" }, { role: "assistant", content: "dos" }, { role: "user", content: "tres" }]);
+    expect(withImage(m, null)).toBe(m); const w = withImage(m, img); expect(w.length).toBe(m.length); expect(w[1].content).toBe("uno"); expect(w[3].content).toEqual([{ type: "text", text: "tres" }, { type: "image_url", image_url: { url: img } }]);
   });
 });
